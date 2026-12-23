@@ -1,7 +1,7 @@
 NAVIGATION = r"""const $=id=>document.getElementById(id);const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const labels=Object.assign({bedroom:'仙居楼互动',talent:'NPC天赋',items:'NPC物品',pill:'炼丹',forge:'炼器',event:'奇遇',quest:'支线'},(LANG==='en'?DATA.labels_en:DATA.labels)||{});let active=store.get('worldapart.active.tab.v2',DATA.enabled[0]||'');if(!DATA.enabled.includes(active))active=DATA.enabled[0]||'';
-function shortSave(name){const s=String(name||'');if(!s)return '';const base=s.replace(/\.msgpack(\.bin)?$/i,'').replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i,'').replace(/_gameworld$/i,'');const mo=base.match(/^slots_(auto|manual)(?:_(\d+))?$/i);if(mo)return (mo[1].toLowerCase()==='auto'?'自动存档':'手动存档')+(mo[2]?' '+parseInt(mo[2],10):'');return base||s}
+function shortSave(name){const s=String(name||'');if(!s)return '';const base=s.replace(/\.msgpack(\.bin)?$/i,'').replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/i,'').replace(/_gameworld$/i,'');const mo=base.match(/^slots_(auto|manual)(?:_(\d+))?$/i);if(mo)return (mo[1].toLowerCase()==='auto'?(LANG==='en'?'Auto':'自动存档'):(LANG==='en'?'Manual':'手动存档'))+(mo[2]?' '+parseInt(mo[2],10):'');return base||s}
 // 副本可能已经是几小时前的：把「更新」补上相对时间，过期时点亮，避免拿旧数据做决策。
 function agoText(stamp,L){const t=Number(stamp)||0;if(!t)return '';const s=Math.max(0,Date.now()/1000-t);if(s<600)return '';if(s<3600)return ' · '+Math.floor(s/60)+(L?' min ago':' 分钟前');if(s<86400)return ' · '+Math.floor(s/3600)+(L?' h ago':' 小时前');return ' · '+Math.floor(s/86400)+(L?' d ago':' 天前')}
 // 角色身份放到标题右侧：它不属于某一份存档，而是整页共用的「这是谁的数据」。
@@ -23,22 +23,58 @@ window.PROGRESS_SYNC_STATUS=function(message){
  $('save-sync-status').textContent=message||'';
 };
 
+const tabGroups=[
+ ['修行成长','Cultivation',['routine','realm','martial','pet','talent']],
+ ['剧情游历','Journeys',['quest','event','hongchen','explore','scene_collect','memoria']],
+ ['人物宗门','People & sects',['rolebook','reputation','sect','hall','bedroom']],
+ ['物品工坊','Items & crafts',['items','pill','forge','auction','gamble']]
+];
+const tabIcons={
+ routine:'M5 5h14v16H5z M8 3v4m8-4v4M8 14l3 3 5-6',
+ realm:'M2 19l8-15 5 9 3-5 5 11z M7 10l3 2 3-2',
+ martial:'M5 19L19 5l2-2-1 6L9 19M4 13l7 7M3 21l4-4',
+ pet:'M6 18q6-12 12 0q0 4-6 2-6 2-6-2z M4 9v3m5-8v3m6-3v3m5 2v3',
+ talent:'M12 2l2 7 7 3-7 2-2 8-3-8-7-2 7-3z',
+ quest:'M6 3h14v15H8V6a3 3 0 0 0-6 0h6M8 18a3 3 0 0 1-6 0h6M11 8h6m-6 4h4',
+ event:'M12 2l9 10-9 10L3 12z M12 9v4m0 3v.1',
+ hongchen:'M12 21C-8 8 7 0 12 8c5-8 20 0 0 13z',
+ explore:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M16 8l-3 6-6 3 3-6z',
+ scene_collect:'M5 19Q1 6 21 3q-1 19-16 16z M3 22l12-12',
+ memoria:'M3 4h18v16H3z M10 8l6 4-6 4z',
+ rolebook:'M5 3h15v18H5z M3 8h4m-4 8h4M15 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0M9 17q4-7 8 0',
+ reputation:'M19 9a7 7 0 1 1-14 0 7 7 0 0 1 14 0M7 14v8l5-3 5 3v-8',
+ sect:'M2 9l10-6 10 6H2M5 12v7m7-7v7m7-7v7M2 21h20',
+ hall:'M3 5h18M2 9h20M6 5v16m12-16v16M9 13h6v7H9z',
+ bedroom:'M2 12L12 3l10 9M5 10v11h14V10M10 21v-7h4v7',
+ items:'M3 8h18v12H3z M8 8V4h8v4M3 12h18m-9-1v3',
+ pill:'M7 4h10M9 4v4a7 7 0 1 0 6 0V4M6 14h12',
+ forge:'M4 20L15 9M9 6l4-4 9 9-4 4z M2 22h7',
+ auction:'M3 20h18M12 4v16M4 7l16-2M4 7l-3 7h6zM20 5l-3 7h6z',
+ gamble:'M2 9l5-6h10l5 6-10 12zM2 9h20M8 9l4 12 4-12-4-6z'
+};
+function tabIcon(key){
+ return `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${tabIcons[key]||'M4 4h16v16H4z'}"/></svg>`;
+}
 function renderTabs(){
  const host=$('tabs'), keys=DATA.enabled||[];
  const pinned=new Set(pinnedTabs.filter(key=>keys.includes(key)));
  const frequent=keys.filter(key=>pinned.has(key)||key===active);
  const english=LANG==='en';
- const tab=key=>`<button type="button" class="tab${key===active?' active':''}" data-tab="${esc(key)}"${key===active?' aria-current="page"':''}>${esc(labels[key]||key)}</button>`;
+ const tab=key=>`<button type="button" class="tab${key===active?' active':''}" data-tab="${esc(key)}"${key===active?' aria-current="page"':''}>${tabIcon(key)}${esc(labels[key]||key)}</button>`;
  const search=english?'Features, characters, items, quests or materials':'搜功能、人物、物品、支线或突破材料';
  host.innerHTML=`<div class="tab-bar">${frequent.map(tab).join('')}
   <button type="button" class="tab tab-catalog" aria-controls="tab-picker" aria-expanded="false">${english?'Search / All features':'搜索 / 全部功能'} ▾</button></div>
   <div id="tab-picker" class="tab-picker" hidden>
    <input class="tab-filter" type="search" placeholder="${search}" aria-label="${search}">
-   <div class="tab-list">${keys.map(key=>{
+   <div class="tab-list">${[...tabGroups,['其他','Other',keys.filter(k=>!tabGroups.some(g=>g[2].includes(k)))]].map(([zh,en,group])=>{
+    const members=group.filter(k=>keys.includes(k));
+    if(!members.length)return '';
+    return `<section class="tab-section"><h3>${english?en:zh}</h3>${members.map(key=>{
     const fixed=pinned.has(key);
     const title=english?(fixed?'Unpin':'Pin'):(fixed?'取消固定':'固定');
     return `<div class="tab-choice">${tab(key)}<button type="button" class="tab-pin" aria-pressed="${fixed}"
       aria-label="${esc(title+' '+(labels[key]||key))}" data-pin="${esc(key)}">${title}</button></div>`;
+   }).join('')}</section>`;
    }).join('')}</div>
    <div class="xy-results" aria-live="polite"></div>
    <p hidden>${english?'No matching features':'没有匹配的功能'}</p></div>`;
