@@ -472,6 +472,167 @@ function qName(q){var v=parseInt(q,10);if(!isFinite(v)||v<0)return '';return QUA
 const LANG=DATA.lang||'zh',EN=DATA.i18n||{};
 // 先匹配完整说法，再做通用词替换：避免「第 54 天」先被「天」拆成「第 54 days」。
 const TR_FIRST=[
+ // ---- 灵宠与留影石「红尘」动态整句：放在所有通用词替换之前，避免半中半英；配置专名用“”包住 ----
+ [/任务[「“]([^”」]+)[”」]\s*·\s*(.+)$/g,function(m,q,st){
+  const map={'进行中':'in progress','已完成':'completed','已提交':'submitted','已放弃':'abandoned','待提交':'ready to submit','未接取':'not accepted'};
+  return 'Quest “'+q+'” · '+(map[st]||st);
+ }],
+ [/出自[「“]([^”」]+)[”」]$/g,'From “$1”'],
+ [/任务[「“]([^”」]+)[”」]$/g,'Quest “$1”'],
+ [/最近 (\d{4}-\d{2}-\d{2})$/g,'Latest $1'],
+ [/^([^：]{1,20})：(\d+) 篇 · 已收录 (\d+)\/(\d+) 段(?: · 未看 (\d+) 段)?(?: · (.+))?$/g,function(m,t,c,got,total,unseen,sub){
+  const name=t==='红尘'?'Red Dust':t;
+  let s=name+': '+c+' chapters · '+got+'/'+total+' collected';
+  if(unseen)s+=' · '+unseen+' unseen';
+  if(sub)s+=' · “'+sub+'”';
+  return s;
+ }],
+ [/共 (\d+) 段 · 可达 (\d+)$/g,'$1 total · $2 reachable'],
+ [/共 (\d+) (段|位|桩)$/g,'$1 total'],
+ [/(\d+) 条往事$/g,'$1 memories'],
+ [/未看 (\d+)$/g,'$1 unseen'],
+ [/(\d+) 人$/g,'$1'],
+ [/(.+)·留影(.+) 等 · 点此查看$/g,function(m,n,s){return '“'+n+'” · “'+s+'” etc. · Click to view'}],
+ // 灵宠：徽标、槽位与等阶
+ [/[A-Za-z]{1,4} 档/g,function(m){return m.replace(' 档','') }],
+ [/等阶[：:]\s*(.+?)（当前满阶）$/g,'Rank: $1 (Max)'],
+ [/等阶[：:]\s*(.+)$/g,'Rank: $1'],
+ [/(.+) · 被动槽 (\d+)$/g,'$1 · Passive slot $2'],
+ [/(.{1,8})开放$/g,function(m,p){return p.indexOf('未')>=0?m:'Unlocks at '+p}],
+ [/· 结契$/g,'· Bonds'],
+ [/(\d+)年(\d+)月$/g,'Y$1 M$2'],
+ // 灵宠：突破、被动说明与状态
+ [/突破至(.+)后：$/g,function(m,r){return 'After breakthrough to '+r+': '}],
+ [/突破至(.+)，解锁本阶被动灵技及对应槽位。$/g,'Break through to “$1” to unlock this rank passive skills and slots.'],
+ [/突破至(.+)暂未开放$/g,'Breakthrough to “$1” not open yet'],
+ [/当前版本最高等阶[：:]\s*(.+)$/g,'Current version max rank: “$1”'],
+ [/培养突破至 (.+)$/g,'Train to break through to $1'],
+ [/^(.+?)：同名被动不能装在两个槽位$/g,function(m,p){return (EN[p]||p)+': the same passive cannot be equipped in two slots'}],
+ [/种类归属 (.+)$/g,'Lineage: $1'],
+ [/好感 (\d+)$/g,'Affinity $1'],
+ [/当前：(.+)$/g,'Current: $1'],
+ [/出没：(.+)$/g,'Habitat: $1'],
+ [/互动去处[：:]\s*(.+)$/g,function(m,p){return 'Where to find: '+p.replace(/（\s*前往\s*/g,' (go to ').replace(/前往/g,'go to ').replace(/）/g,')')}],
+ [/抚摸可领 \+(\d+) 好感$/g,'Pet for +$1 affinity'],
+ [/抚摸(冷却中（下个月可摸）|冷却时间未知|功能未开启|已不在当前世界)$/g,function(m,t){
+  const map={'冷却中（下个月可摸）':'On cooldown (next month)','冷却时间未知':'Cooldown unknown','功能未开启':'Feature locked','已不在当前世界':'No longer in this world'};
+  return map[t]||m;
+ }],
+ [/结契后原出没地「(.+)」可能不再出现；若正处于相关任务中也可能在任务点出现。$/g,
+  'Original habitat “$1” may no longer appear after bonding; may still appear at quest spots during related quests.'],
+ // 灵宠：顶栏与抚摸提示
+ [/本月可摸 \+(\d+) 好感（(\d+) 只）[：:]$/g,'Pet for +$1 affinity this month ($2 pets):'],
+ [/全部 (\d+) 只$/g,'All $1'],
+ [/^收起$/g,'Collapse'],
+ [/前往 (.+) 抚摸$/g,'Go to “$1” to pet'],
+ [/（原 (\d+)）$/g,'(was $1)'],
+ [/材料来源：$/g,'Material sources: '],
+ [/官方来源：$/g,'Sources: '],
+ [/官方说明：$/g,'Official description: '],
+ [/命中：$/g,'Matches: '],
+ [/产出参考：$/g,'Yields: '],
+ [/^· 稀有预览：$/g,'· Rare preview: '],
+ [/^收录 (\d{4}-\d{2}-\d{2})$/g,'Recorded $1'],
+ [/灵石为游戏通用货币，当前持有$/g,'Spirit Stones (universal currency) held: '],
+ [/\/ 需要 (\d+)。$/g,'/ need $1.'],
+ // 灵宠：结契信物获取（购买 / 索要 / 偷窃）
+ [/需该角色好感达标，满足条件必得且成功后扣等额好感(?: · (本月|本周期)每角色限 (\d+) 次)? · 你当前(.+?)，索要折算系数 (\d+)%(?:（天赋另减 (\d+)%）)?$/g,
+  function(m,cyc,lim,layer,mult,disc){
+   let s='Requires affinity threshold; guaranteed on success and deducts equal affinity';
+   if(cyc)s+=' · max '+lim+'/character per '+(cyc==='本月'?'month':'cycle');
+   s+=' · your realm: '+layer+' · request scaling '+mult+'%';
+   if(disc)s+=' (talent -'+disc+'%)';
+   return s;
+  }],
+ [/· 存货 (\d+)(?: · 参考 (\d+) 灵石\/个)?$/g,function(m,cnt,pr){return '· stock '+cnt+(pr?' · ref '+pr+' stones/ea':'')}],
+ [/另有 (\d+) 位角色货架\/交易中也有此物$/g,'$1 more characters sell it on shelves or in trade'],
+ [/另有 (\d+) 位角色身上有货（好感达 (\d+) 即可索要）$/g,'$1 more characters carry it (affinity $2 to request)'],
+ [/另有 (\d+) 位角色身上有货$/g,'$1 more characters have it'],
+ [/好感 (\d+) \/ 需 (\d+)（差 (\d+)） · 扣 (\d+)$/g,'Affinity $1 / need $2 (short $3) · cost $4'],
+ [/好感 (\d+) \/ 需 (\d+) · 扣 (\d+)$/g,'Affinity $1 / need $2 · cost $3'],
+ [/（扣后剩 (\d+)）$/g,'($1 left after)'],
+ [/（需你达 (.+)）$/g,'(requires $1)'],
+ [/（(本月|本周期)剩 (\d+) 次）$/g,function(m,cyc,num){return '('+num+' left this '+(cyc==='本月'?'month':'cycle')+')'}],
+ [/^条件：修炼境界过低$/g,'Requirement: realm too low'],
+ [/^条件：(.+)$/g,'Requirement: “$1”'],
+ [/已享御兽(?:「(.+)」|(天赋))减免：(.+)少耗 (\d+) 个（原需 (\d+)）。$/g,function(m,tn,tf,it,fewer,orig){
+  const src=tn?('“'+tn+'”'):'talent';
+  return 'Beast Mastery bonus from '+src+': '+it+' needs '+fewer+' fewer (was '+orig+').';
+ }],
+ [/关联任务：$/g,'Related quests: '],
+ [/^·\s*(已完成|进行中|已放弃|未接取|已提交|待提交)$/g,function(m,st){
+  const map={'已完成':'Completed','进行中':'In progress','已放弃':'Abandoned','未接取':'Not accepted','已提交':'Submitted','待提交':'Ready to submit'};
+  return '· '+(map[st]||st);
+ }],
+ [/比武大会（天宗论剑）名次奖励每次可获 (\d+)~(\d+) 枚(?:；索要则需你达 (.+) 且好感 ≥(\d+))?。$/g,function(m,a,b,rl,aff){
+  let s='Tournament ranking reward: '+a+'–'+b+' each time';
+  if(rl)s+='; request requires you to reach '+rl+' and affinity ≥'+aff;
+  return s+'.';
+ }],
+ [/抚摸好感：(.+)（每只每周期 \+(\d+) 好感，无需结契，可在上方位置直接抚摸）$/g,function(m,lb,g){
+  const map={'本月可抚摸':'can pet this month','冷却中（下个月可摸）':'on cooldown (next month)','冷却时间未知':'cooldown unknown',
+   '已不在当前世界':'no longer in this world','功能未开启':'feature locked'};
+  return 'Pet affinity: '+(map[lb]||lb)+' (+'+g+' affinity per pet per cycle, no bond needed — pet directly at the spot above)';
+ }],
+ [/结缘往事（(\d+) 条(?: · (.+))?）$/g,function(m,c,st){return 'Bond memories ('+c+(st?' · “'+st+'”':'')+')'}],
+ // 灵宠：列表与筛选下拉
+ [/(.+) · (待选被动|可突破|满阶|培养中)$/g,function(m,r,s){
+  const map={'待选被动':'Pick passive','可突破':'Can breakthrough','满阶':'Max rank','培养中':'Training'};
+  return r+' · '+map[s];
+ }],
+ [/显示 (\d+) \/ (\d+) 只灵宠(?:（含用途匹配）)?$/g,function(m,a,b){
+  return 'Showing '+a+' / '+b+' pets'+(m.indexOf('含用途匹配')>=0?' (incl. effect matches)':'');
+ }],
+ [/(.+) ×(\d+) · 持 (\d+)$/g,'$1 ×$2 · have $3'],
+ [/^(回血 \/ 护盾续航|增伤 \/ 攻击强化|暴击强化|减伤 \/ 防御|异常 \/ 属性附加|速度 \/ 灵力上限|削韧 \/ 破韧)（(\d+)）$/g,
+  function(m,l,c){
+   const map={'回血 / 护盾续航':'Heal / Shield','增伤 / 攻击强化':'Damage / ATK','暴击强化':'Crit boost','减伤 / 防御':'DR / DEF',
+    '异常 / 属性附加':'Debuff / Status','速度 / 灵力上限':'Speed / Spirit cap','削韧 / 破韧':'Break / Poise'};
+   return (map[l]||l)+' ('+c+')';
+  }],
+ [/更多筛选（(\d+)）$/g,'More filters ($1)'],
+ // 灵宠：御兽天赋与派遣
+ [/消耗 (\d+) 点 · 前置：(.+)$/g,function(m,c,names){return 'Cost '+c+' pt'+(c==='1'?'':'s')+' · Before: “'+names+'”'}],
+ [/消耗 (\d+) 点 · 起始节点$/g,function(m,c){return 'Cost '+c+' pt'+(c==='1'?'':'s')+' · Root node'}],
+ [/共同前置主干（先按顺序点完下方 (\d+) 个节点，再分分支）$/g,'Shared prerequisites (learn the $1 nodes below in order before branching)'],
+ [/分支 (\d+)：(.*)$/g,function(m,i,names){return 'Branch '+i+': '+(names?('“'+names+'”'):'')}],
+ [/当前版本受限：(.+)突破未开放，化形相关效果暂难达成；其他不受影响的词条仍正常生效。$/g,
+  'Limited in this version: $1 breakthrough is not open, so evolution perks are hard to reach; other unaffected nodes still work.'],
+ [/已领悟「(.+)」，飞舟台「灵宠」派遣已开放。$/g,'Learned “$1”: Flying Ark Dock pet dispatch is now open.'],
+ [/尚未领悟「(.+)」：沿前置链全部点满需累计 (\d+) 点（该节点本身 (\d+) 点）。$/g,
+  'Not learned “$1” yet: completing its prerequisite chain costs $2 pts total (this node itself costs $3).'],
+ [/([✓○])\s*种类[:：]\s*(.+)$/g,function(m,c,v){return c+' Species: '+v}],
+ [/([✓○])\s*五行[:：]\s*(.+)$/g,function(m,c,v){return c+' Element: '+v}],
+ [/([✓○])\s*指定灵宠[:：]\s*(.+)$/g,function(m,c,v){return c+' Specific pet: '+v}],
+ [/([✓○])\s*等阶 ≥\s*(.+)$/g,function(m,c,v){return c+' Rank ≥ '+v}],
+ [/([✓○])\s*品质 ≥\s*(.+)$/g,function(m,c,v){return c+' Quality ≥ '+v}],
+ [/([✓○])\s*组合[:：]\s*(.+)$/g,function(m,c,v){return c+' Combo: '+v.replace(/等阶 ≥/g,'rank ≥').replace(/品质 ≥/g,'quality ≥')}],
+ [/推荐小队（(\d+)只）：$/g,'Suggested team ($1): '],
+ [/^· 满足词条 (\d+)\/(\d+)$/g,'· Matches $1/$2'],
+ [/已结契灵宠不足最低编队人数（需 (\d+) 只）$/g,function(m,n){return 'Bonded pets below minimum crew (needs '+n+')'}],
+ [/编队 (\d+)~(\d+) 只$/g,'Crew $1–$2'],
+ [/全部灵宠差事（(\d+)）$/g,'All pet errands ($1)'],
+ [/已结契 (\d+) 只 · 派遣条件按种类\/品质\(凡玄地天\)\/等阶\/五行\/指定灵宠判定$/g,
+  'Bonded: $1 · needs check species / quality / rank / element / specific pet'],
+ [/稀有奖励「化形秘藏」需天赋「(.+)」及化形灵宠参与：(当前版本.+突破未开放，秘藏稀有奖励暂不可满额获取。|以当前化形灵宠数量结算。)$/g,
+  function(m,tn,tail){
+   const t2=tail.indexOf('当前版本')===0?'Currently evo breakthrough is closed, so rare rewards cannot reach full payout':'Paid based on current evolved pet count';
+   return 'Rare reward “Evolved Trove” needs talent “'+tn+'” and evolved pets: '+t2;
+  }],
+ [/化形秘藏：(当前版本.+突破未开放，秘藏稀有奖励暂不可满额获取。|以当前化形灵宠数量结算。)$/g,
+  function(m,tail){
+   return tail.indexOf('当前版本')===0
+    ? 'Evolved Trove: currently evo breakthrough is closed, so rare rewards cannot reach full payout.'
+    : 'Evolved Trove: paid based on current evolved pet count.';
+  }],
+ [/开启方式：与第一只灵兽结契，或完成灵宠引导任务(?:「([^」]*)」)?(?:（前往 (.+) 触发）)?。$/g,function(m,q,loc){
+  let s='Unlock: bond your first spirit beast, or complete the pet guide quest';
+  if(q)s+=' “'+q+'”';
+  if(loc)s+=' (go to “'+loc+'”)';
+  return s+'.';
+ }],
+ [/任务目标：$/g,'Objective: '],
+ [/（当前状态：(.+)）$/g,function(m,st){return '(status: '+(EN[st]||st)+')'}],
  // 次序敏感的整句：必须在「到地点即可触发」「开启条件」这些短句之前命中。
  [/无额外开启条件[，,]?\s*到地点即可触发/g,'No extra unlock condition; just go there'],
  [/无额外开启条件/g,'No extra unlock condition'],
@@ -1353,10 +1514,11 @@ function localize(root){
    const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null);
    const nodes=[];
    while(walker.nextNode())nodes.push(walker.currentNode);
-   nodes.forEach(function(node){const next=trText(node.nodeValue);if(next!==node.nodeValue)node.nodeValue=next});
+   const rawSkip=function(el){return !!(el&&el.closest&&el.closest('[data-loc="raw"]'))};
+   nodes.forEach(function(node){if(rawSkip(node.parentElement))return;const next=trText(node.nodeValue);if(next!==node.nodeValue)node.nodeValue=next});
    const attrs=['title','placeholder','aria-label'];
    const scan=function(el){
-     if(!el.getAttribute)return;
+     if(!el.getAttribute||rawSkip(el))return;
      attrs.forEach(function(name){
        const value=el.getAttribute(name);
        if(!value)return;
@@ -1599,7 +1761,7 @@ restoreScroll();
 
 /* ---- 英文界面：渲染后按词条翻译固定文案，游戏数据保持中文 ---- */
 if(LANG==='en'){
- const trNode=function(node){const next=trText(node.nodeValue);if(next!==node.nodeValue)node.nodeValue=next};
+ const trNode=function(node){const p=node.parentElement;if(p&&p.closest&&p.closest('[data-loc="raw"]'))return;const next=trText(node.nodeValue);if(next!==node.nodeValue)node.nodeValue=next};
  ['warnings','tabs','webbar'].forEach(function(id){const el=document.getElementById(id);if(el)localize(el)});
  let localizing=false;
  try{

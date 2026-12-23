@@ -317,7 +317,7 @@ function cgBranchHtml(node,q){
  const label=node.option_label||node.title||'分支';
  const subTitle=node.option_label&&node.title&&node.title!==node.option_label?node.title:'';
  return `<div class="mem-cg-branch${node.got?' on':''}">
-  <div class="mem-cg-bline"><span class="mem-cg-opt">${esc(label)}</span>${subTitle?`<span class="mem-cg-btitle">${hi(subTitle,q)}</span>`:''}${stateBadge(node.got,node.viewed)}${node.got&&node.date?`<span class="mem-date">${esc(node.date)}</span>`:''}</div>
+  <div class="mem-cg-bline"><span class="mem-cg-opt">${esc(label)}</span>${subTitle?`<span class="mem-cg-btitle" data-loc="raw">${hi(subTitle,q)}</span>`:''}${stateBadge(node.got,node.viewed)}${node.got&&node.date?`<span class="mem-date">${esc(node.date)}</span>`:''}</div>
   ${!node.got&&node.hint?`<div class="mem-cg-bhint">${esc(node.hint)}</div>`:''}
  </div>`;
 }
@@ -327,7 +327,7 @@ function cgMainHtml(node,childrenOf,q){
  return `<div class="mem-cg-unit">
   <div class="mem-cg-node${node.got?' on':''}">
    <div class="mem-cg-line"><span class="mem-cg-title">${hi(node.title,q)}</span>${stateBadge(node.got,node.viewed)}${node.got&&node.date?`<span class="mem-date">收录 ${esc(node.date)}</span>`:''}${!node.got&&node.hint?`<span class="mem-cg-hint">${esc(node.hint)}</span>`:''}</div>
-   ${desc?`<div class="mem-cg-desc">${hi(desc,q)}</div>`:''}
+   ${desc?`<div class="mem-cg-desc" data-loc="raw">${hi(desc,q)}</div>`:''}
   </div>
   ${children.length?`<div class="mem-cg-branches">${children.map(b=>cgBranchHtml(b,q)).join('')}</div>`:''}
  </div>`;
@@ -361,12 +361,12 @@ function renderQuestCg(q){
   const tailText=c.done?(labels.tail_done||'此篇已终'):(c.got>0?(labels.tail_ongoing||'前路未竟'):'尚未开启');
   const sgName=subLabels[String(c.sub_group)]||'';
   const dates=(c.nodes||[]).map(n=>n.date).filter(Boolean).sort();
-  const subBits=[c.npc_title,tailText,dates.length?`最近 ${dates[dates.length-1]}`:''].filter(Boolean).join(' · ');
+  const subBits=[c.npc_title,tailText,dates.length?`最近 ${dates[dates.length-1]}`:''].filter(Boolean);
   const cls=c.total>0&&c.got===c.total?' is-done':(c.got>0?' has-got':'');
   return `<details class="mem-npc mem-cg-card${cls}"${open?' open':''}><summary>
    ${avatarHtml(c.npc_name,c.avatar)}
    <span class="mem-id"><span class="mem-name">${hi(c.title,q)}${badge(c.npc_name)}${sgName?badge(sgName,'dao'):''}${c.unseen>0?badge(`未看 ${c.unseen}`,'warn'):''}</span>
-    <span class="mem-sub">${esc(subBits)}</span>
+    <span class="mem-sub">${subBits.map(b=>`<span>${esc(b)}</span>`).join(' · ')}</span>
     <span class="mem-bar"><i style="width:${pct(c.got,c.total)}%"></i></span></span>
    <span class="mem-pct">${c.got}/${c.total}<small>${c.total>0&&c.got===c.total?'已集齐':(c.got?'收录中':'未开启')}</small></span>
   </summary><div class="mem-cg-body">${mains.length?mains.map(m=>cgMainHtml(m,childrenOf,q)).join(''):'<div class="mem-cg-desc">本篇暂无剧情段配置</div>'}</div></details>`;
