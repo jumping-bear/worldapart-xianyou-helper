@@ -574,6 +574,10 @@ def scan(obj, meta_obj, state=None):
     rows = scan_items(obj, meta_obj)
     if isinstance(state, dict):
         player = obj.get("playerModel") if isinstance(obj, dict) else None
+        from app.modules.quest.scan import DONE_STATES, DOING_STATES
+        states = (_quest_states(player) or {}) if isinstance(player, dict) else {}
+        state["finished"] = {k for k, status in states.items() if status in DONE_STATES}
+        state["active"] = {k for k, status in states.items() if status in DOING_STATES}
         counts = {}
         if isinstance(player, dict) and "bag" in player:
             for slot in _bag_records(player["bag"]):
@@ -609,6 +613,10 @@ def enrich(module, meta_obj, state=None):
         row = catalog[key]
         fields = ("name", "type", "quality", "desc", "sources", "uses")
         data = dict(row) if key in used else {k: row.get(k) for k in fields}
+        if data.get("uses"):
+            data["uses"] = [dict(use, done=use["id"] in (state or {}).get("finished", ()),
+                                 active=use["id"] in (state or {}).get("active", ()))
+                            for use in data["uses"]]
         return dict(data, id=int(key), npc_listed=key in used,
                     owned=inventory.get(key, 0) if inventory is not None else None)
 

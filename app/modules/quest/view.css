@@ -244,3 +244,8 @@
 .sq-sn:hover{border-color:#4c7fb5;background:var(--btn-bg)}
 .sq-sn-nm{font-weight:600;color:var(--text)}
 .sq-sn-line{flex:1;min-width:0;color:var(--ink);overflow-wrap:anywhere}
+
+#quest #qdelivery[hidden],#quest #qstatus[hidden]{display:none}
+#quest .sq-delivery-status{margin-left:8px;color:var(--text-muted);font-weight:400}
+#quest .sq-history{color:var(--text-muted);margin:4px 0}
+#quest [data-delivery]{scroll-margin-top:60px}

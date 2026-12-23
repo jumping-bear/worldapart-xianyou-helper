@@ -217,16 +217,42 @@ function initQuest(){
      `</div>`;
  }
  const deliveries=st.deliveries||{};
+ const deliveryList=Object.values(deliveries);
+ const missing=d=>d.targets.some(t=>t.needs.some(n=>n.id&&n.count>n.have));
+ const deliveryFilters=[
+   ['all',L('全部','All'),()=>true],
+   ['active',L('当前任务','Active'),d=>d.active],
+   ['short',L('当前缺料','Missing items'),d=>d.active&&missing(d)],
+   ['main',L('主线交付','Main story'),d=>d.main],
+   ['history',L('已完成','Completed'),d=>d.done]
+ ];
+ const deliveryRank=d=>d.active?(missing(d)?0:1):d.done?3:2;
+ function renderDeliveries(list){
+   const found=deliveryList.filter(d=>!query()||[d.name,...d.targets.flatMap(t=>
+     [t.text,...t.needs.flatMap(n=>[n.name,n.npc,...(n.sources||[])])])].join(' ').toLowerCase().includes(query()));
+   const current=deliveryFilters.find(([k])=>k===state.delivery)||deliveryFilters[0];
+   $('qdelivery').innerHTML=deliveryFilters.map(([k,label,keep])=>
+     `<button class="chip${current[0]===k?' on':''}" data-filter="${k}" aria-pressed="${current[0]===k}">${label}<i>${found.filter(keep).length}</i></button>`).join('');
+   const data=found.filter(current[2]).sort((a,b)=>deliveryRank(a)-deliveryRank(b));
+   $('qcount').textContent=L('主线交付与支线目标','Main deliveries and side objectives')+' · '+data.length;
+   list.innerHTML=data.map(d=>{
+     const status=STATUS[d.status]||L('未记录','No record');
+     return `<section data-delivery="${d.id}"><div class="sq-sec">${d.main?L('主线','Main'):L('支线','Side')} · ${esc(d.name)}
+       <span class="sq-delivery-status">${esc(status)}</span></div>${targetCards(d)}</section>`;
+   }).join('')||`<div class="empty">${L('没有匹配的交付目标','No matching objectives')}</div>`;
+ }
  function targetCards(d){
    if(!d)return '';
    return d.targets.map(t=>`<div class="sq-hint"><strong>${esc(t.text)}</strong>`+
      t.needs.map(n=>{
        const gap=Math.max(0,n.count-n.have);
        if(!n.id||!n.count)return '<div>'+L('数量或物品随剧情条件变化','Item or quantity depends on story progress')+'</div>';
+       const lookup=DATA.enabled?.includes('items')?`<button class="chip" data-source="${n.id}">${L('去哪获取 ↗','Sources ↗')}</button>`:'';
+       if(d.done)return `<div class="sq-history">${L('当时所需','Required then')} · ${esc(n.name)} ×${n.count} ${lookup}</div>`;
        return `<div style="margin-top:5px">${n.submit?L('需提交','Submit'):L('需收集','Collect')} <b>${esc(n.name)} ×${n.count}</b>
          · ${L('背包已有','In bag')} ${n.have} · <strong style="color:var(${gap?'--gold':'--ok'})">${gap?L('还差 ','Missing ')+gap:L('已备齐','Ready')}</strong>
          ${n.npc?' · '+esc(n.npc):''} ${esc(n.option||'')}</div>
-         <div><button class="chip" data-source="${n.id}">${L('去哪获取 ↗','Sources ↗')}</button> ${esc(n.sources.join(' / ')||L('查看道具来源与相关剧情','See sources and related quests'))}</div>`;
+         <div>${lookup} ${esc(n.sources.join(' / ')||L('查看道具来源与相关剧情','See sources and related quests'))}</div>`;
      }).join('')+'</div>').join('');
  }
  function bodyHtml(r){
@@ -524,10 +550,9 @@ function initQuest(){
    const q=$('qs');if(q.value!==state.q)q.value=state.q;
    const list=$('qlist');
    $('qstatus').hidden=state.view==='delivery';
+   $('qdelivery').hidden=state.view!=='delivery';
    if(state.view==='delivery'){
-     const data=Object.values(deliveries).filter(d=>!query()||[d.name,...d.targets.flatMap(t=>[t.text,...t.needs.flatMap(n=>[n.name,n.npc])])].join(' ').toLowerCase().includes(query()));
-     $('qcount').textContent=L('主线交付与支线目标','Main deliveries and side objectives')+' · '+data.length;
-     list.innerHTML=data.map(d=>`<section data-delivery="${d.id}"><div class="sq-sec">${d.main?L('主线','Main'):L('支线','Side')} · ${esc(d.name)}</div>${targetCards(d)}</section>`).join('')||L('没有匹配的交付目标','No matching objectives');
+     renderDeliveries(list);
      return;
    }
    if(state.view==='flat'){
@@ -565,11 +590,15 @@ function initQuest(){
    `<button class="chip" data-view="story">剧情线</button><button class="chip" data-view="flat">逐条</button><button class="chip" data-view="delivery">${L('道具交付','Item requirements')}</button></div>`+
    `<div class="chips" id="qstatus"><span class="chip-label">状态</span>`+
    FILTERS.map(([value,label])=>`<button class="chip" data-st="${value}">${label}<i>${chipCount(value)}</i></button>`).join('')+`</div>`+
-   `<div id="qcount" class="result-info"></div><div id="qlist"></div>`+
+   `<div class="chips" id="qdelivery" hidden></div><div id="qcount" class="result-info"></div><div id="qlist"></div>`+
    legend+
     `<div class="tip">${esc(L('「剧情线」按委托人 / 章节把支线串成一条路：点剧情线展开脊柱，点任务看触发条件、选项门槛与奖励。隐藏任务用虚线框标出，触发方式直接写在任务名下面；同一处只能选一条的分支会并排显示，已选 / 未选一眼可辨。搜索框会直接定位并展开对应剧情线里的任务。折叠状态、筛选与搜索会记住。','Storylines group side quests by giver and chapter: click a storyline to unfold its path, or a quest to see trigger conditions, option gates and rewards. Hidden quests use dashed borders with trigger details below the name; mutually exclusive branches sit side by side so chosen and missed paths are clear. Search locates and expands quests directly. Collapse state, filters and search are remembered.'))}</div>`;
 
  $('qview').onclick=e=>{const b=e.target.closest('[data-view]');if(!b)return;state.view=b.dataset.view;store.set(KEY,state);render()};
+ $('qdelivery').onclick=e=>{
+   const b=e.target.closest('[data-filter]');if(!b)return;
+   state.delivery=b.dataset.filter;store.set(KEY,state);render();
+ };
  $('qstatus').onclick=e=>{const b=e.target.closest('[data-st]');if(!b)return;state.status=b.dataset.st;store.set(KEY,state);render()};
  $('qlist').addEventListener('click',e=>{
    const b=e.target.closest('[data-source]');
@@ -577,8 +606,8 @@ function initQuest(){
  });
  window.PROGRESS_GOTO_quest=function(name){
    if(name&&name.delivery&&deliveries[name.delivery]){
-     state.view='delivery';state.q=deliveries[name.delivery].name;render();
-     return progressUI.reveal($('qlist').querySelector('[data-delivery="'+Number(name.delivery)+'"]'),$('qs'));
+     state.view='delivery';state.delivery='all';state.q=deliveries[name.delivery].name;render();
+     return progressUI.focus($('qlist').querySelector('[data-delivery="'+Number(name.delivery)+'"]')||$('qs'));
    }
    if(typeof name!=='string')return false;
    state.q=name;

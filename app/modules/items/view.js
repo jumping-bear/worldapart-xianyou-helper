@@ -569,6 +569,7 @@ function initItems(){
   <div id="sourcePane" hidden><div class="ni-bar"><input type="search" id="sourceSearch" placeholder="${L('搜道具、来源、交付任务','Item, source or quest')}">
     <label><input type="checkbox" id="sourceOwned"> ${L('背包已有','In bag')}</label>
     <label><input type="checkbox" id="sourceNeeded"> ${L('任务所需','Quest items')}</label>
+    <label><input type="checkbox" id="sourceMissing"> ${L('当前缺料','Missing now')}</label>
     <button type="button" class="chip" id="sourceClear">${L('清空','Clear')}</button>
     <span id="sourceCount" class="sub"></span></div><div id="sourceResults"></div></div>
   <div id="npcPane">
@@ -608,6 +609,7 @@ function initItems(){
      if(id)return r.id===Number(id);
      if($('sourceOwned').checked&&!(r.owned>0))return false;
      if($('sourceNeeded').checked&&!r.uses?.length)return false;
+     if($('sourceMissing').checked&&!(Number.isFinite(r.owned)&&r.uses?.some(u=>u.active&&u.count>r.owned)))return false;
      return !term||[r.name,r.type,...(r.sources||[]),...(r.uses||[]).map(u=>u.name)]
        .join(' ').toLowerCase().includes(term);
    });
@@ -618,7 +620,7 @@ function initItems(){
      const paths=r.sources||[],uses=r.uses||[];
      const owned=Number.isFinite(r.owned)?`<span class="badge">${L('背包','In bag')} ×${r.owned}</span>`:'';
      const owners=r.npc_listed?entities.button('items',r.name,L('查看关联与持有者','Details and holders')):'';
-     const gap=u=>Number.isFinite(r.owned)&&u.count>r.owned?' · '+L('缺 ','Need ')+(u.count-r.owned):'';
+     const gap=u=>u.done?L(' · 已完成',' · Completed'):u.active&&Number.isFinite(r.owned)&&u.count>r.owned?' · '+L('缺 ','Need ')+(u.count-r.owned):'';
      const links=DATA.enabled.includes('quest')?uses.map(u=>`<button class="chip" data-use="${u.id}">${u.main?L('主线','Main'):L('支线','Side')} · ${esc(u.name)} ${u.submit?L('提交','Submit'):L('收集','Collect')} ×${u.count||'?'}${gap(u)} ↗</button>`).join(' '):'';
      const preview=paths.slice(0,2).join(' / ')||L('来源待识别','Source unknown');
      return `<details class="source-entry"${id||found.length===1?' open':''}><summary><strong>${esc(r.name)}</strong>${owned} ${esc(r.type||'')} · ${esc(preview)}</summary>
@@ -632,10 +634,10 @@ function initItems(){
  $('sourceTab').onclick=()=>{showSources(true);drawSources()};
  $('npcTab').onclick=()=>showSources(false);
  function resetSourceFilters(){
-   $('sourceOwned').checked=false;$('sourceNeeded').checked=false;
+   $('sourceOwned').checked=false;$('sourceNeeded').checked=false;$('sourceMissing').checked=false;
  }
  $('sourceClear').onclick=()=>{resetSourceFilters();$('sourceSearch').value='';drawSources();$('sourceSearch').focus()};
- $('sourceOwned').onchange=$('sourceNeeded').onchange=()=>drawSources();
+ $('sourceOwned').onchange=$('sourceNeeded').onchange=$('sourceMissing').onchange=()=>drawSources();
  bindDebouncedInput($('sourceSearch'),()=>drawSources());
  $('ilist').onclick=e=>{
    const b=e.target.closest('[data-item-source]');

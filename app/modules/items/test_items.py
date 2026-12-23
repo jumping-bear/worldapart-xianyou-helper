@@ -753,13 +753,14 @@ def test_search_includes_unheld_and_inventory_follows_save():
     from importlib import import_module
     mod = import_module("app.modules.items.scan")
     state = mod.prepare(None)
-    meta = {"items": {"91": {"name": "任务材料", "sources": ["采集"], "uses": []}}}
+    meta = {"items": {"91": {"name": "任务材料", "sources": ["采集"], "uses": [{"id": 21}]}}}
     obj = {"playerModel": {"bag": {"items": [
         [1, {"item_id": 91, "count": 2}], [2, {"item_id": 91, "count": 3}],
         [3, {"item_id": 91, "count": 1, "is_equipped": True}]]}}}
+    obj["playerModel"]["questComponent"] = {"quests": {"21": {"state": 3}}}
     mod.scan(obj, meta, state)
     item, = mod.enrich({"rows": []}, meta, state)["catalog"]
     assert item["owned"] == 5 and item["npc_listed"] is False
-    assert item["sources"] == ["采集"]
+    assert item["sources"] == ["采集"] and item["uses"][0]["done"]
     mod.scan({}, meta, state)
     assert mod.enrich({"rows": []}, meta, state)["catalog"][0]["owned"] is None

@@ -1383,7 +1383,17 @@ def scan(obj, meta_obj, state=None):
         "player_realm_name": realms.get(str(player_realm)) or "",
     }
     from .delivery import with_inventory
-    return {"deliveries": with_inventory(meta_obj.get("deliveries", {}), player),
+    deliveries = with_inventory(meta_obj.get("deliveries", {}), player)
+    for delivery in deliveries.values():
+        qid = delivery["id"]
+        code = _int((saved.get(qid) or {}).get("state"))
+        delivery["done"] = code in DONE_STATES
+        delivery["active"] = code in DOING_STATES
+        delivery["status"] = (by_id.get(qid) or {}).get("status_key") or (
+            "done" if code in DONE_STATES else "submitted" if code == 6 else
+            "doing" if code in DOING_STATES else "failed" if code == 4 else
+            "abandoned" if code == 5 else "unknown")
+    return {"deliveries": deliveries,
             "rows": rows, "stats": stats, "storylines": storylines,
             "dup_names": meta_obj.get("dup_names") or {},
             "groups": meta_obj.get("groups") or [],

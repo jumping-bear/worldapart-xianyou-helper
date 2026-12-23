@@ -34,3 +34,21 @@ def test_required_commission_excludes_negative_and_alternative_branches():
     tree = {"op": "and", "children": [first, {"op": "not", "children": [other]},
                                        {"op": "or", "children": [other, first]}]}
     assert list(build._required_leaves(tree)) == [first["leaf"]]
+
+
+def test_mixed_bag_slot_keys_and_equipped_items():
+    data = {"a": {"targets": [{"needs": [{"id": 7}]}]}}
+    player = {"bag": {"items": [[7, {"count": 88}], [2, {"itemId": 7, "isEquipped": True}],
+                               [3, {"item_id": 7, "num": 3}]]}}
+    assert with_inventory(data, player)["a"]["targets"][0]["needs"][0]["have"] == 3
+
+
+def test_delivery_status_uses_save_even_for_main_quest():
+    from importlib import import_module
+    scan = import_module("app.modules.quest.scan").scan
+    tasks = {str(k): {"id": k, "targets": []} for k in (1, 2, 3)}
+    player = {"questComponent": {"quests": {"1": {"state": 3}, "2": {"state": 1}}}}
+    data = scan({"playerModel": player}, {"deliveries": tasks})["deliveries"]
+    assert data["1"]["done"] and not data["1"]["active"]
+    assert data["2"]["active"] and not data["2"]["done"]
+    assert data["3"]["status"] == "unknown"

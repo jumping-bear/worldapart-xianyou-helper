@@ -1,7 +1,7 @@
 """按任务目标解析收集和提交，保留原始目标顺序。"""
 from app import tablekit
 from app.tablekit import _call_parts, _int, _plain, _table_rows
-from app.game_data.inventory import bag_slots, item_id
+
 
 
 def _value(arg):
@@ -80,17 +80,12 @@ def delivery_index(tables):
 
 
 def with_inventory(deliveries, player):
-    bag = player.get("bag") or {}
+    # 与道具页共用槽位、装备标记和缺省数量的解释。
+    from app.modules.items.scan import _bag_records
     counts = {}
-    for key, entry in bag_slots(bag.get("items") if isinstance(bag, dict) else bag):
-        if isinstance(entry, dict):
-            if entry.get("is_equipped"):
-                continue
-            iid = _int(item_id(entry, key))
-            count = _int(entry.get("count", entry.get("num", 1)))
-        else:
-            iid, count = _int(key), _int(entry)
-        if iid and count > 0:
-            counts[iid] = counts.get(iid, 0) + count
+    for slot in _bag_records(player.get("bag")):
+        iid = slot["iid"]
+        if iid > 0 and not slot["equipped"] and slot["count"] > 0:
+            counts[iid] = counts.get(iid, 0) + slot["count"]
     return {k: dict(q, targets=[dict(t, needs=[dict(n, have=counts.get(n["id"], 0))
                     for n in t["needs"]]) for t in q["targets"]]) for k, q in deliveries.items()}
