@@ -1212,6 +1212,7 @@ def _detect_retry_quests(quests, npcs, tables):
 
 
 def _artifact_guide(tables, items, realms):
+    en = tablekit.TEXT_LANGUAGE.startswith("en")
     internal, selections, choices, trials, effects = {}, set(), [], [], []
     def label(item):
         return items.get(_int(item), {}).get("name") or "未识别物品"
@@ -1224,15 +1225,29 @@ def _artifact_guide(tables, items, realms):
             choices.append(label(cfg["id"]))
         elif obtain and not cfg.get("story_selectable"):
             trials.append(label(cfg["id"]))
-            internal[str(obtain)] = "试炼记录，当前择主不可选，未查到其他接取入口"
+            internal[str(obtain)] = ("Trial record. Unavailable in story selection. No other entry found."
+                                     if en else "试炼记录，当前择主不可选，未查到其他接取入口")
     for cfg in _rows(tables.get("tbsignatureartifactrefine")):
         quest = _int(cfg.get("quest_id"))
         if quest:
             realm = realms.get(str(cfg.get("required_realm")))
             effect = _text(cfg.get("name")) or "未识别天赋"
             title = label(cfg["artifact_id"]) + "「" + effect + "」"
+            if en:
+                effects.append(title + (" (" + realm + ")" if realm else ""))
+                internal[str(quest)] = "Equip the artifact and meet the realm and quest requirements."
+                continue
             effects.append(title + ("（需达到" + realm + "）" if realm else ""))
             internal[str(quest)] = "祭炼进度，需装备对应本命法宝并满足境界和任务条件"
+    if en:
+        guide = ["Choose one of " + ", ".join(choices) + "."] if choices else []
+        guide.append("Equip it, open its details and activate refinement effects once their conditions are met.")
+        if trials:
+            guide.append("Trials outside this selection have no confirmed entry point for " + ", ".join(trials) + ".")
+        if effects:
+            guide.append("These effects require separate refinement quests and do not block selection: "
+                         + ", ".join(effects) + ".")
+        return {"internal": internal, "selection": sorted(selections), "tip": " ".join(guide)}
     guide = ["择定本命时可从" + "、".join(choices) + "中选一件。"] if choices else []
     guide.append("装备后打开本命法宝详情，查看祭炼条件，达成后点对应效果激活。")
     if trials:

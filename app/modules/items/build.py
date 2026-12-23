@@ -481,6 +481,7 @@ def _item_extras(items, tables):
 
 
 def _source_index(items, tables):
+    from app import tablekit
     from app.modules.realm.build import _drop_index, _monster_catalog, _sources
     from app.modules.quest.delivery import delivery_index
 
@@ -495,7 +496,19 @@ def _source_index(items, tables):
                 continue
             if detail == "任务表未找到具体奖励":
                 detail = ""
-            labels.append(" · ".join(filter(None, [row.get("label"), detail])))
+            label = row.get("label") or ""
+            if tablekit.TEXT_LANGUAGE.startswith("en"):
+                if row["kind"] == "steal":
+                    label = "Steal"
+                    detail = detail.replace("基础成功率", "Base chance").replace("（需 NPC 持有）", " (if held by NPC)")
+                else:
+                    for zh, en in (("商店供应", "Shop"), ("奇遇结局", "Encounter ending"),
+                                   ("诸天开藏 · 大秘宝", "Exploration treasure"),
+                                   ("镇劫之役", "World boss"), ("赛事排名奖励", "Tournament reward")):
+                        label = label.replace(zh, en)
+                    detail = (detail.replace("普通妖兽", "Common monster").replace("稀有妖兽", "Rare monster")
+                              .replace("拍品", "auction lot").replace("炼丹配方", "Pill recipe"))
+            labels.append(" · ".join(filter(None, [label, detail])))
         item["sources"] = list(dict.fromkeys(labels))
         item["uses"] = []
     for q in delivery_index(tables).values():
