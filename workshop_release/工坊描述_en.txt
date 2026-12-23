@@ -1,67 +1,33 @@
-[h1]Xianyou Helper v2.5.1 - Pocket Guide[/h1]
-[b]18 modules, one save file read, green and save-safe: where to go, what is left, what is worth it - worked out for you.[/b]
-[b]Installation[/b]
+[b]INSTALL · Xianyou Helper v3.0.0[/b]
+1. Subscribe, wait for the download, then [b]close the game completely[/b].
+2. Open the folder below, run [b]一键安装.bat[/b] and confirm the game folder. Wait for the checks to finish.
+Steam library\steamapps\workshop\content\4209920\3839624741
+3. Launch the game, load a save and save once. Press [b]F3[/b] to open or hide the guide.
+
+[b]Can't find the folder?[/b] Right-click the game in Steam, then choose Manage → Browse local files. Go back up to steamapps and follow the workshop path above. If the installer cannot locate the game, drag the A1 game folder into its window and press Enter.
+
+[h2]Before you advance time[/h2]
+Open This Cycle to pick up an active quest. Enter the number of days you plan to advance or select the next scheduled change to see which activities end and which commissions refresh.
+
+[h2]From a quest to a gathering spot[/h2]
 [list]
-[*]1. Subscribe and wait for the download.
-[*]2. [b]Fully close the game[/b], double-click 「一键安装.bat」 in the workshop folder (Steam\steamapps\workshop\content\4209920\3839624741), confirm directory, all checks ✓.
-[*]3. Stay on the main menu ~20s (1-3 min on first launch), then press [b]F3[/b] in-game.
+[*]Open [b]Side Quests → Item requirements[/b]. Search for an item or quest to see main story deliveries and side objectives. Completed quests show their original requirements.
+[*]Compare your inventory with the amount needed. Select [b]Sources[/b] to check shops, gathering areas, story rewards and drops. Follow a link back to the quest that needs the item.
+[*]Select [b]Harvest locations[/b] to check which slots are ready or cooling down. Random rewards are marked separately.
 [/list]
 
-[h2]Match the problem, find the page[/h2]
+[h2]More ways to plan your next move[/h2]
 [list]
-[*][b]"Not enough requirements, wasted trip"[/b] - Encounters, side quests, romance: each of the 364 endings lists its requirement right next to it, checked live against your character (✓/✗), so no digging through dialogue branches. 254 side quests in 10 states, unselected branches flagged and filterable, romance lines config-driven and laid out as quest trees with "done X/Y, available N".
-[*][b]"A few materials short - where do I farm?"[/b] - Realm cultivation: realm, EXP gap and breakthrough target in one view, up to 5 auxiliaries ticked with a live success rate. Material codex lists official routes, quests, monster spawns, auction, tournament, world boss, secret trove and shop for every material, with jump buttons to quest, romance and encounter pages.
-[*][b]"I remember the effect, not where it is"[/b] - Refining: level, furnace and recipe manual; 1590 pickup points filterable by element and tier, results highlighted on the map and portal routes drawn.
-[*][b]"Whose body is this passive on?"[/b] - NPC talents: talents are the main list, open any NPC to see everything they carry; filter by category, region, place and name instead of clicking NPCs one by one.
-[*][b]"Can I touch this one, and what do they carry?"[/b] - NPC inventory: look up an item to see who has it, whether it can be stolen, the success rate, the amount per attempt and the karma penalty; theft and demand are split. The gallery covers 1685 NPCs by where they are, how they feel about you and what you can do; safe-to-kill + present avoids reputation loss.
-[*][b]"How many stages left? Nobody tells me"[/b] - Joy house: 3 parts x 6 stages for each NPC, sorted by progress so you see who is nearly done and who never moved in; the 18-touches achievement merges every stage ever obtained across all saves of that character.
-[*][b]"Which memoria can I still get this month?"[/b] - Memoria: 187 entries, 37 characters and 62 bond types in four groups, each marked collected, viewed or not-yet-bonded with its date, searchable by name or text.
-[*][b]"Who can I still interact with this month?"[/b] - Exploration: this month's NPC special interactions with rewards and stamina cost in one list, so who is left is obvious.
-[*][b]"Who do I sell to, and how much do I bid?"[/b] - Stone gambling: quality, crack/bloom progress and estimate per stone; odds by quality with price bands, buyer offers and shelf locations. Auction: lots by venue with start price, reference value and a suggested cap from profit margin, plus filters for worthwhile lots (1.2x+), chests and finale lots.
-[*][b]"Is my loadout any good, what am I missing?"[/b] - Passives and arts: top issues and idle resources first, filter by sect, element and realm, compare arts side by side; the Build tab tests the real rules, Plan A fills gaps with what you own, Plan B turns gaps into acquisition steps. Forging: embryo and material gaps, wash pity, all 78 embryos with layouts and tier gates.
-[*][b]"How much contribution and reputation left?"[/b] - Sect: current rank and the reputation and realm gap to the next one, salary and accept cap; live sect commissions show available/in-progress/to-submit with position gates, rewards and same-location "on the way" grouping, 23 scripture-pavilion exchanges simulatable. Towns: 8 towns sorted by tier-up potential, and a route list that merges commissions by location and totals materials.
-[*][b]"Will it break when the game updates?"[/b] - It reads the current game config first, so most content updates need no tool update.
+[*][b]Commissions[/b] groups tasks by location or quest line. Check current listings, accepted tasks, objectives and possible rewards. Expand upstream commissions in a side quest to trace its prerequisites.
+[*][b]Compare artifacts[/b] in Side Quests to see growth paths, refinement conditions and effects.
+[*]Check breakthrough requirements, find materials, explore the alchemy board and plan crafting.
+[*]Look up characters, talents, NPC inventories, encounters, romance, pets and memories.
 [/list]
+Use Search / All features to pin your favorite tabs or look up a character, item or quest.
 
-[h2]v2.5.0[/h2]
-[list]
-[*][b]Game updates[/b]: romance lines come from the config, so new heroines appear automatically; no stray lines or quest IDs; reward and trigger hints added.
-[*][b]Sect tasks rebuilt[/b]: reads the live Commission system - the Commission button atop the Hundred Mechanisms Hall: 9 offers per period, 30-day refresh, 10 accepted at once, 90-day expiry; available/in-progress/to-submit with type, difficulty, position gate, rewards and location, same-location tasks as "on the way". The page-invented "external commission" board is gone.
-[*][b]English UI[/b]: full-sentence rules first; remaining Chinese labels, hints and numbered patterns translated.
-[*][b]Lighter first screen[/b]: stat cards, tables and tabs realigned; encounter page trimmed; overlay hints merged; first-screen tip dismissible.
-[*][b]Cleaner data[/b]: item search by effect/type/outcome; NPC inventory lists stealing, requesting and gifting; no internal IDs; encounter prerequisites, sect gates and follow-ups added; new chars do not inherit old saves.
-[*][b]Smaller download[/b]: EXE back to ~28 MB from 79 MB (~51 MB less per update); installer shows Chinese first with English alongside.
-[*]v2.3.0+ needs no reinstall; updates sync automatically.
-[/list]
+[h2]Updates and troubleshooting[/h2]
+The helper reads a locally exported copy of your save. It does not edit the game save. The installer adds BepInEx, a plugin and runtime files to the game folder. Listings reflect the last synced save. Hidden records and listed commissions may have additional requirements.
 
-[h2]Install (in order)[/h2]
-[list]
-[*]1. Subscribe and wait for the download.
-[*]2. [b]Fully close the game[/b] (including background processes).
-[*]3. Workshop folder: `Steam\steamapps\workshop\content\4209920\3839624741`. Run 「一键安装.bat」 and confirm your game directory.
-[*]4. The script self-checks each step; continue only when everything shows ✓.
-[*]5. Start the game and stay on the main menu for about 20 seconds so the plugin can export a save copy.
-[*]6. Press [b]F3[/b] in-game (the first open shows 「Loading save」 and switches automatically once ready). You can also double-click 仙友助手.exe for the browser version.
-[/list]
+Allow time for the first launch. If the guide is out of date, save in game and select Sync now. For installations with automatic updates, restart the game after Steam finishes downloading. A pending plugin update may require another full restart.
 
-[h2]FAQ[/h2]
-[list]
-[*][b]Where is the workshop folder?[/b] `Steam\steamapps\workshop\content\4209920\3839624741`, or right-click the game in Steam, Manage > Browse local files. Look for 一键安装.bat inside.
-[*][b]No BepInEx\decrypted folder?[/b] The plugin did not load. Fully close the game, run 「一键安装.bat」 again and check that every self-check shows ✓.
-[*][b]Does it conflict with other BepInEx plugins?[/b] The installer only adds this tool's plugin and leaves the BepInEx core untouched.
-[*][b]Which save does it read?[/b] The newest save of each character by default. To inspect another one, save it again in-game; or pin a save in 「功能设置.bat」.
-[*][b]No data in the tool?[/b] The save copy is exported 15-20 seconds after the game starts; click "Sync now" in the top bar to refresh at once.
-[*][b]F3 does nothing / updating from an old version?[/b] On v2.2.0 or older, close the game and run 「一键安装.bat」 one last time; v2.3.0 and later update automatically. Close anything else holding F3.
-[*][b]Steam download failed / no response after update?[/b] Fully exit the game and the helper, then verify the game files. If it still fails, unsubscribe, restart Steam and subscribe again. The plugin verifies the workshop EXE and keeps the old version if the download is incomplete.
-[/list]
-
-[h2]Notes[/h2]
-[list]
-[*]Only the exported save copy is read; saves are never written.
-[*]Data refreshes every 10 seconds; click "Sync now" in the top bar to refresh immediately.
-[*]「功能设置.bat」 lets you enable or disable each of the 17 modules separately.
-[*]The BepInEx console stays closed by default; logs go to BepInEx\LogOutput.log.
-[*]Uninstall: close the game, delete BepInEx\plugins\SaveDecryptProbe and BepInEx\仙友助手, then unsubscribe. Optionally delete BepInEx\decrypted and %LOCALAPPDATA%\WorldApartTouchProgress.
-[/list]
-
-If something does not work, leave a comment with your game version and a screenshot.
+Open [b]功能设置.bat[/b] to change tabs or hotkeys. To uninstall, close the game and follow the removal instructions in 使用说明.txt. Unsubscribing alone leaves installed files in place. For support, include both version numbers and a screenshot with private details hidden.
