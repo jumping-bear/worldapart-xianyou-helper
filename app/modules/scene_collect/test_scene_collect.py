@@ -90,6 +90,11 @@ def test_harvest_cooldown_and_free_window_not_overcounted():
     # sub 0 冷却中（免费窗口需天赋生效，不计入确定可收），sub 1 已到期可采
     assert room["avail"] == 1 and room["total"] == 2
     assert room["free_cnt"] == 1
+    assert "凝露草" in room["search_all"]
+    cooling, ready = room["slots"]
+    assert cooling["materials"] == [{"id": 9001, "name": "凝露草", "random": False}]
+    assert cooling["remaining"] > 0 and not cooling["ready"]
+    assert ready["ready"] and ready["remaining"] is None
     assert "紫晶砂" in room["gain_text"]  # sub 1（701）已到期
     assert "凝露草" not in room["gain_text"]  # 冷却中的 sub 0（700）收益不并入可收
     assert room["stamina_min"] == 8 and room["stamina_text"] == "精力 8/槽"

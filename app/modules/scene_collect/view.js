@@ -120,8 +120,22 @@ function harRow(room){
   return `<div class="sc-row${room.avail?'':' off'}" title="${escT(tip)}">
     <div class="sc-r-name" title="${escT(room.path_text||tip)}">${nameHtml}</div>
     <div class="sc-r-badge"><span class="sc-badge${room.avail?' ok':''}"><span class="sc-num">${n(room.avail)}</span>/${n(room.total)}</span></div>
-    <div class="sc-r-info">${gain}${free}${cd}</div>
+    <div class="sc-r-info">${slotMatches(room)}${gain}${free}${cd}</div>
   </div>`;
+}
+
+function slotMatches(room){
+  const q=(ui.q||'').trim().toLowerCase();
+  if(!q)return '';
+  return (room.slots||[]).flatMap(slot=>(slot.materials||[])
+    .filter(m=>m.name.toLowerCase().includes(q)).map(m=>{
+      const state=slot.ready?L('槽位可收','Slot ready'):slot.unknown?L('冷却待核','Time unknown'):
+        L('恢复还需 ','Ready in ')+durText(slot.remaining);
+      const label=m.name+(m.random?L('（随机）',' (random)'):'');
+      const title=DATA.enabled.includes('items')
+        ? `<button class="xy-link" data-material="${m.id}">${escT(label)} ↗</button>`:rawSpan(label);
+      return `<div class="sc-h-sub">${title} · ${escT(state)}</div>`;
+    })).join('');
 }
 
 function groupHtml(g,openSet,isSearching){
@@ -251,8 +265,22 @@ function renderSceneCollect(DATA){
     if(ui.tab==='exp')ui.exp_only=n(ui.exp_only)?0:1;else ui.har_only=n(ui.har_only)?0:1;
     save();renderSceneCollect(DATA);
   };
+  const body=panel.querySelector('#sc-body');
+  if(body)body.onclick=e=>{
+    const button=e.target.closest('[data-material]');
+    if(button)window.PROGRESS_GOTO('items',{source:button.dataset.material});
+  };
   paintBody(panel,r);
 }
+
+window.PROGRESS_GOTO_scene_collect=function(name){
+  if(!name||typeof name!=='string')return false;
+  ui.q=name;ui.tab='har';ui.har_only=0;
+  const r=DATA.modules.scene_collect.rows;
+  searchOpen=new Set(buildGroups(filteredRooms(r)).map(g=>g.key));
+  renderSceneCollect(DATA);
+  return progressUI.focus($('sc-q'));
+};
 
 window.PROGRESS_VIEWS=window.PROGRESS_VIEWS||{};
 window.PROGRESS_VIEWS['scene_collect']=renderSceneCollect;

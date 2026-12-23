@@ -434,6 +434,12 @@ def scan(obj, meta_obj, state=None):
                     "tip": "%s 恢复" % _from_total_units(recover_val, month_days, unit_names),
                     "ready": False,
                 })
+            # 当前可收收益仍只累计可用槽，搜索与反查保留所有槽的掉落。
+            materials = [dict(id=iid, name=item_names.get(str(iid)) or "未识别物品",
+                              random=iid not in fixed)
+                         for iid in dict.fromkeys([*fixed, *(i for i, _, _ in randoms)])]
+            slots_out[-1].update(materials=materials, remaining=rem if cooling and not free_ready else None,
+                                 unknown=cd_unknown)
         gain_text, gain_names = _format_bag(bag_fixed, bag_randoms, item_names)
         cd_times = cooling_times or ([hu.get(s.get("sub")) for s in (info.get("slots") or [])] if not time_ok else [])
         cd_times = sorted({_int(v) for v in cd_times if v is not None and _int(v) >= 0})
@@ -470,7 +476,8 @@ def scan(obj, meta_obj, state=None):
             "next_rem": next_rem, "full_rem": full_rem,
             "slots": slots_out,
             "search_all": " ".join([sm.get("name") or "", sm.get("region") or "", sm.get("path_text") or "",
-                                     gain_text] + gain_names),
+                                     gain_text] + gain_names + [
+                                         m["name"] for slot in slots_out for m in slot["materials"]]),
         })
     harvest_rooms.sort(key=lambda r: (not r["current"], r["avail"] == 0, -r["avail"], r["path_text"]))
 

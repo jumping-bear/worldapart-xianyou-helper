@@ -559,6 +559,9 @@ function initItems(){
   .source-entry .ni-bar:empty{display:none}
   .source-entry .source-path{color:var(--text-soft);padding:3px 0}
   .source-entry .source-path::before{content:'·';color:var(--ok);margin-right:7px}
+  .source-harvest:not(:empty){padding:7px 10px;margin:7px 0;background:var(--ok-bg);border-radius:8px;color:var(--ok-text)}
+  .source-entry .source-group summary{padding:4px 0;color:var(--accent-fg);margin:0;border:0}
+  .source-group div{padding:3px 12px 6px}
   .source-entry .badge{margin-right:8px}
   .source-entry strong{font-size:14px}
   .source-entry summary{cursor:pointer}
@@ -603,6 +606,21 @@ function initItems(){
    $('npcPane').hidden=on;$('sourcePane').hidden=!on;
    $('sourceTab').classList.toggle('on',on);$('npcTab').classList.toggle('on',!on);
  }
+ function pathList(paths){
+   const groups=new Map();
+   for(const text of paths){
+     const split=text.indexOf(' · ');
+     const kind=split<0?'':text.slice(0,split);
+     if(!groups.has(kind))groups.set(kind,[]);
+     groups.get(kind).push(text);
+   }
+   return [...groups].map(([kind,entries])=>{
+     if(!kind||entries.length<3)return entries.map(s=>'<div class="source-path">'+esc(s)+'</div>').join('');
+     const names=entries.map(s=>s.slice(kind.length+3));
+     return `<details class="source-group"><summary>${esc(kind)} · ${names.length}</summary>
+       <div>${names.map(esc).join(' / ')}</div></details>`;
+   }).join('');
+ }
  function drawSources(id,limit=60){
    const term=$('sourceSearch').value.trim().toLowerCase();
    const found=sourceIndex.filter(r=>{
@@ -623,14 +641,40 @@ function initItems(){
      const gap=u=>u.done?L(' · 已完成',' · Completed'):u.active&&Number.isFinite(r.owned)&&u.count>r.owned?' · '+L('缺 ','Need ')+(u.count-r.owned):'';
      const links=DATA.enabled.includes('quest')?uses.map(u=>`<button class="chip" data-use="${u.id}">${u.main?L('主线','Main'):L('支线','Side')} · ${esc(u.name)} ${u.submit?L('提交','Submit'):L('收集','Collect')} ×${u.count||'?'}${gap(u)} ↗</button>`).join(' '):'';
      const preview=paths.slice(0,2).join(' / ')||L('来源待识别','Source unknown');
-     return `<details class="source-entry"${id||found.length===1?' open':''}><summary><strong>${esc(r.name)}</strong>${owned} ${esc(r.type||'')} · ${esc(preview)}</summary>
-       <div class="sub">${esc(r.desc||'')}</div>${paths.slice(2).map(s=>'<div class="source-path">'+esc(s)+'</div>').join('')}<div class="ni-bar">${links}${owners}</div></details>`;
+     return `<details class="source-entry" data-material-id="${r.id}"${id||found.length===1?' open':''}><summary><strong>${esc(r.name)}</strong>${owned} ${esc(r.type||'')} · ${esc(preview)}</summary>
+       <div class="sub">${esc(r.desc||'')}</div><div class="source-harvest"></div><div class="ni-bar">${links}${owners}</div>${pathList(paths.slice(2))}</details>`;
    }).join('')||L('没有匹配的道具','No matching items');
    if(found.length>limit){
      const more=document.createElement('button');more.className='chip';more.textContent=L('显示更多','Show more');
      more.onclick=()=>drawSources(null,limit+60);$('sourceResults').appendChild(more);
    }
  }
+ // 按展开的道具读取同一存档的采集槽。只标记槽位状态，不保证随机产出。
+ function harvestLinks(entry){
+   const scene=DATA.modules.scene_collect;
+   const root=entry.querySelector('.source-harvest');
+   if(!root||!entry.isConnected||!entry.open||!m.src||m.src!==scene?.src||m.stamp!==scene.stamp)return;
+   const id=Number(entry.dataset.materialId);
+   const matches=[];
+   for(const room of scene.rows?.harvest_rooms||[]){
+     for(const slot of room.slots||[]){
+       const material=slot.materials?.find(x=>x.id===id);
+       if(!material)continue;
+       const state=slot.ready?L('槽位可收','Slot ready'):slot.unknown?L('冷却待核','Time unknown'):L('冷却中','Cooling down');
+       matches.push({ready:slot.ready,text:[room.path_text,state,material.random?L('随机','Random'):''].filter(Boolean).join(' · ')});
+     }
+   }
+   if(!matches.length)return;
+   const text=[...new Set(matches.sort((a,b)=>Number(b.ready)-Number(a.ready)).map(x=>x.text))];
+   root.innerHTML=`<button class="xy-link" data-harvest="${id}">${L('查看采集点','Harvest locations')} ↗</button> `+
+     text.slice(0,3).map(esc).join(' / ')+(text.length>3?' …':'');
+ }
+ $('sourceResults').addEventListener('toggle',e=>{
+   const entry=e.target;
+   if(!entry.open||!entry.dataset.materialId||!DATA.enabled.includes('scene_collect'))return;
+   if(typeof withModuleData==='function')withModuleData('scene_collect',ok=>{if(ok)harvestLinks(entry)});
+   else harvestLinks(entry);
+ },true);
  $('sourceTab').onclick=()=>{showSources(true);drawSources()};
  $('npcTab').onclick=()=>showSources(false);
  function resetSourceFilters(){
@@ -644,6 +688,12 @@ function initItems(){
    if(b)window.PROGRESS_GOTO_items({source:b.dataset.itemSource});
  };
  $('sourceResults').onclick=e=>{
+   const route=e.target.closest('[data-harvest]');
+   if(route){
+     const item=sourceIndex.find(r=>r.id===Number(route.dataset.harvest));
+     if(item)window.PROGRESS_GOTO('scene_collect',item.name);
+     return;
+   }
    const b=e.target.closest('[data-use]');
    if(b)window.PROGRESS_GOTO('quest',{delivery:b.dataset.use});
  };
