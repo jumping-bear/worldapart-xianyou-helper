@@ -85,6 +85,133 @@ def _tier_name(meta, tier):
     return phases.get(str(tier)) or ""
 
 
+def _npc_index(obj, model):
+    """按 npcCfgId 索引存档 NPC（优先保留在世记录；worldStatus==2 为已退隐/寿元已尽）。"""
+    raw = obj.get("npcs") if isinstance(obj, dict) else None
+    if raw is None and isinstance(model, dict):
+        raw = model.get("npcs")
+    entries = list(raw.values()) if isinstance(raw, dict) else (list(raw) if isinstance(raw, list) else [])
+    out = {}
+    for rec in entries:
+        if not isinstance(rec, dict):
+            continue
+        cid = _int(rec.get("npcCfgId"))
+        if not cid:
+            continue
+        prev = out.get(cid)
+        if prev is None or (_int(prev.get("worldStatus")) == 2 and _int(rec.get("worldStatus")) != 2):
+            out[cid] = rec
+    return out
+
+
+def _dual_rule_index(meta):
+    rules = meta.get("dual_rules") or []
+    index = {}
+    for row in rules:
+        if isinstance(row, dict):
+            index[(_int(row.get("npc")), _int(row.get("personality")))] = row
+    return index, bool(rules)
+
+
+def _resolve_dual_rule(index, npc_id, personality):
+    # 对齐 DualCultivateConsentEvaluator.TryResolveRule 的四级回退顺序
+    for key in ((npc_id, personality), (npc_id, 0), (0, personality), (0, 0)):
+        if key in index:
+            return index[key]
+    return None
+
+
+def _npc_current_layer(rec, fallback_layer, layer_rank):
+    if not isinstance(rec, dict):
+        return None
+    cs = rec.get("cultivation_state") if isinstance(rec.get("cultivation_state"), dict) else {}
+    saved = _int(cs.get("cultivate_layer_id"))
+    if saved in layer_rank:
+        return saved
+    fb = _int(fallback_layer)
+    return fb if fb in layer_rank else None
+
+
+def _dual_check(item, rec, player_layer, layer_rank, layer_phase_name, rule_index, has_rules):
+    """按 DualCultivateConsentEvaluator 口径计算未学共鸣的双修门槛。
+
+    有效好感 = max(0, 基础好感 + 性格临时修正 + max(0, 魅力临时加成))。
+    魅力临时加成非负，因此「不含魅力加成的保底好感」达标即可确认达标；
+    保底未达时不武断判死（魅力加成可补），标为 check_intimacy 交给玩家参考。
+    """
+    npc_id = _int(item.get("npc"))
+    owner = item.get("owner") or {}
+    npc_gone = bool(rec and _int(rec.get("worldStatus")) == 2)
+    npc_layer = _npc_current_layer(rec, owner.get("prop_layer"), layer_rank)
+    npc_layer_name = layer_phase_name.get(str(npc_layer), "") if npc_layer is not None else ""
+
+    out = {
+        "status": "unknown", "npc_found": rec is not None, "npc_gone": npc_gone,
+        "npc_layer_name": npc_layer_name, "intimacy": None, "personality_temp": None,
+        "min_intimacy": None, "base_effective": None, "intimacy_short": None, "intimacy_ok": None,
+        "layer_diff": None, "max_layer_diff": None, "layer_diff_ok": None, "blockers": [],
+    }
+    blockers = out["blockers"]
+    rule = None
+    if has_rules:
+        dyn_p = rec.get("dynamicPropPersonality") if isinstance(rec, dict) else None
+        if isinstance(dyn_p, int) and not isinstance(dyn_p, bool) and dyn_p >= 0:
+            pid = dyn_p
+        else:
+            pid = _int(owner.get("personality"))
+        rule = _resolve_dual_rule(rule_index, npc_id, pid)
+        if rule is None or not rule.get("enabled"):
+            blockers.append("当前未开放双修")
+        else:
+            req_g = _int(rule.get("required_gender"))
+            if req_g > 0 and _int(owner.get("gender")) != req_g:
+                blockers.append("性别不符合该角色的双修条件")
+
+    if rec is None:
+        blockers.append("存档中未找到该角色（可能尚未刷新登场）")
+    elif npc_gone:
+        blockers.append("该角色已退隐或寿元已尽，无法双修")
+
+    if rec is not None and rule is not None and rule.get("enabled"):
+        min_i = _int(rule.get("min_intimacy"))
+        p_temp = _int(rule.get("personality_temp"))
+        out["min_intimacy"] = min_i
+        out["personality_temp"] = p_temp
+        raw_intimacy = rec.get("intimacy")
+        if raw_intimacy is not None and not isinstance(raw_intimacy, (dict, list)):
+            base = _int(raw_intimacy)
+            eff = max(0, base + p_temp)
+            out["intimacy"] = base
+            out["base_effective"] = eff
+            out["intimacy_short"] = max(0, min_i - eff)
+            out["intimacy_ok"] = eff >= min_i
+
+        ml = _int(rule.get("max_layer_diff"))
+        out["max_layer_diff"] = ml
+        if ml < 0:
+            out["layer_diff_ok"] = True
+        elif player_layer in layer_rank and npc_layer is not None and npc_layer in layer_rank:
+            diff = layer_rank[npc_layer] - layer_rank[player_layer]
+            ok = diff <= ml
+            out["layer_diff"] = diff
+            out["layer_diff_ok"] = ok
+            if not ok:
+                blockers.append("对方比你高 %d 层，超过双修层差上限 %d 层" % (diff, ml))
+
+    if blockers:
+        out["status"] = "blocked"
+    elif rule is not None and out["intimacy_ok"] is False:
+        # 保底好感不足已是确定事实，即使层数差未记录也优先展示好感缺口
+        out["status"] = "check_intimacy"
+    elif rule is None or out["layer_diff_ok"] is None or out["intimacy_ok"] is None:
+        out["status"] = "unknown"
+    elif out["intimacy_ok"]:
+        out["status"] = "ready"
+    else:
+        out["status"] = "check_intimacy"
+    return out
+
+
 def scan_martial(obj, meta, state=None):
     model = _player(obj)
     combat = model.get("combat") if isinstance(model.get("combat"), dict) else {}
@@ -264,22 +391,94 @@ def scan_martial(obj, meta, state=None):
             "empty": not skill_id,
         })
 
-    resonance_realms = _by_int(combat.get("resonance_skill_realms"))
-    realm_recorded = bool(resonance_realms)
+    resonance_realms_raw = combat.get("resonance_skill_realms")
+    realm_dict_present = isinstance(resonance_realms_raw, dict)
+    resonance_realms = _by_int(resonance_realms_raw)
+    ordered_layers = [_int(x) for x in meta.get("ordered_layers") or []]
+    layer_rank = {lid: index for index, lid in enumerate(ordered_layers)}
+    layer_phase_name = meta.get("layer_phase_name") or {}
+    layer_realm = meta.get("layer_realm") or {}
+    rule_index, has_dual_rules = _dual_rule_index(meta)
+    npc_by_id = _npc_index(obj, model)
+    player_layer = _int(combat.get("cultivate_layer_id"))
+
     resonance_rows = []
     for skill_id, item in resonance_meta.items():
-        realm = _int(resonance_realms.get(skill_id)) if realm_recorded else None
-        state = "已运转" if skill_id in installed_support else "已学会未运转" if skill_id in learned_support else "尚未获得"
+        learned = skill_id in learned_support
+        installed = skill_id in installed_support
+        state = "已运转" if installed else "已学会未运转" if learned else "尚未获得"
+        res_state = "已装备" if installed else "已学未装" if learned else "尚未获得"
+
+        # 对齐 CombatModel.ResolveSupportSkillDisplayRealm：已学优先取 resonance_skill_realms 有效大境界，
+        # 缺失时回退归属 NPC 当前大境界桶；未学不伪造境界（显示「—」），另算当前双修激活可得初始境界。
+        realm = None
+        if learned:
+            rv = _int(resonance_realms.get(skill_id), 0)
+            if rv > 0 and str(rv) in realms:
+                realm = rv
+        npc_layer, npc_layer_name = None, ""
+        dual_check = None
+        owner_npc_id = _int(item.get("npc"))
+        if item.get("source") == "npc" and owner_npc_id:
+            rec = npc_by_id.get(owner_npc_id)
+            npc_layer = _npc_current_layer(rec, (item.get("owner") or {}).get("prop_layer"), layer_rank)
+            npc_layer_name = layer_phase_name.get(str(npc_layer), "") if npc_layer is not None else ""
+            if learned and realm is None and npc_layer is not None:
+                bucket = _int(layer_realm.get(str(npc_layer)), 0)
+                if bucket > 0 and str(bucket) in realms:
+                    realm = bucket
+            if not learned:
+                dual_check = _dual_check(item, rec, player_layer, layer_rank, layer_phase_name,
+                                         rule_index, has_dual_rules)
+        if learned and realm is None:
+            tier_v = _int(item.get("tier"))
+            if tier_v > 0 and str(tier_v) in realms:
+                realm = tier_v
+        realm_name = realms.get(str(realm), "") if realm is not None else ""
+
+        init_bucket = _int(layer_realm.get(str(npc_layer)), 0) if npc_layer is not None else 0
+        initial_realm_name = realms.get(str(init_bucket), "") if init_bucket > 0 and str(init_bucket) in realms else ""
+
+        trait_rows = []
+        for tr in item.get("traits") or []:
+            if not isinstance(tr, dict):
+                continue
+            ul = _int(tr.get("unlock_layer"))
+            unlocked = None
+            if npc_layer is not None and npc_layer in layer_rank and ul in layer_rank:
+                unlocked = layer_rank[npc_layer] >= layer_rank[ul]
+            trait_rows.append({**tr, "unlocked": unlocked})
+
         resonance_rows.append({**item, **{
             "element_name": elements.get(str(item.get("element")), "待识别"),
-            "unlock_realm": phases.get(str(item.get("unlock_layer"))) or _tier_name(meta, _int(item.get("tier"))),
+            "tier_name": item.get("tier_name") or _tier_name(meta, _int(item.get("tier"))),
             "state": state,
-            "learned": skill_id in learned_support,
-            "installed": skill_id in installed_support,
+            "res_state": res_state,
+            "learned": learned,
+            "installed": installed,
             "realm": realm,
-            "realm_recorded": realm_recorded,
+            "realm_name": realm_name,
+            "realm_recorded": realm_dict_present,
+            "npc_layer": npc_layer,
+            "npc_layer_name": npc_layer_name,
+            "initial_realm_name": initial_realm_name,
+            "traits": trait_rows,
+            "traits_unlocked": sum(1 for t in trait_rows if t["unlocked"] is True),
+            "dual_check": dual_check,
         }})
-    resonance_rows.sort(key=lambda row: (STATE_ORDER.get(row["state"], 9), _int(row.get("tier")), _int(row.get("id"))))
+
+    def _res_sort_key(row):
+        if row["learned"] and not row["installed"]:
+            group = (0, 0)
+        elif not row["learned"]:
+            st = (row.get("dual_check") or {}).get("status")
+            sub = 0 if st == "ready" else 1 if st == "check_intimacy" else (3 if row["source"] == "unopened" else 2)
+            group = (1, sub)
+        else:
+            group = (2, 0)
+        return group + (_int(row.get("tier")), _int(row.get("id")))
+
+    resonance_rows.sort(key=_res_sort_key)
 
     character = {
         "name": model.get("playerName") or "",
@@ -400,9 +599,17 @@ def scan_martial(obj, meta, state=None):
             parts.append("%s%s功法来源未开放" % (names, more))
             target = {"kind": "art", "id": no_source[0]["id"]}
         if unopened:
-            parts.append("%d 个共鸣技能来源未开放" % len(unopened))
+            parts.append("%d 个共鸣技能当前版本未开放获取" % len(unopened))
             target = target or {"kind": "resonance", "id": unopened[0]["id"]}
         add("R11", "info", "；".join(parts), target)
+
+    ready_res = [row for row in resonance_rows
+                 if not row["learned"] and (row.get("dual_check") or {}).get("status") == "ready"]
+    if ready_res:
+        names = "、".join("「%s」" % row["name"] for row in ready_res[:3])
+        text = ("%s等 %d 个共鸣" % (names, len(ready_res))) if len(ready_res) > 3 else names
+        add("R13", "low", "%s已满足双修好感与层差条件，可找对应角色双修解锁" % text,
+            {"kind": "resonance", "id": ready_res[0]["id"]})
 
     warnings = [item for item in (meta.get("warnings") or [])
                 if not str(item).startswith("说明：")]

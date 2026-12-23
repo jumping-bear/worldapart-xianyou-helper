@@ -75,7 +75,7 @@ def build(tables):
                 npc_names[str(row["id"])] = name
 
     def npc_name(npc_id):
-        return npc_names.get(str(npc_id)) or ("NPC %s" % npc_id)
+        return npc_names.get(str(npc_id)) or "未识别角色"
 
     item_names, item_prices = {}, {}
     for row in _rows(tables.get("tbitem")):
@@ -258,48 +258,129 @@ def build(tables):
     if missing_intro:
         warnings.append("说明：%d 本功法在门派配置里没有标注，秘传标记按「非秘传」显示" % missing_intro)
 
+    # 共鸣技能（ability_kind=3）：归属严格按官方 CombatModel.IsResonanceSkill /
+    # TryResolveOwnerNpcId / TryActivateResonanceSkill 口径读取 tbnpcbasecfg.resonance_skill_id。
+    # 双修激活本身不校验玩家境界或词条解锁层；119x 的 resonance_unlock_layer_id 是
+    # 共鸣词条（ResonanceSkillTraitResolver.EnumerateTraits）的解锁层条件。
     resonance_rows = [row for row in _rows(tables.get("tbskill"))
                       if isinstance(row, dict) and _int(row.get("ability_kind")) == 3]
-    by_name = {}
-    for row in resonance_rows:
-        by_name.setdefault(_text(row.get("name")), row)
-    assigned = {}
-    unmatched_resonance = 0
+    resonance_ids = {_int(row.get("id")) for row in resonance_rows}
+    skill_levels = {}
+    for row in _rows(tables.get("tbskilllevel")):
+        if isinstance(row, dict) and row.get("id") is not None:
+            skill_levels.setdefault((_int(row.get("id")), _int(row.get("level"))), row)
+
+    phase_rows = {_int(row.get("id")): row for row in _rows(tables.get("tbcultivatephase"))
+                  if isinstance(row, dict) and row.get("id") is not None}
+    phase_fallback_realm = {}
+    for row in _rows(tables.get("tbcultivaterealm")):
+        if isinstance(row, dict) and row.get("id") is not None:
+            for ph in row.get("phases") or []:
+                phase_fallback_realm.setdefault(_int(ph), _int(row.get("id")))
+
+    # 对齐 CultivateLayerNameUtils.CompareProgress：按 (phase.realm, phase, layer, id) 升序，
+    # 剔除 id=0 的默认层（IsDefaultLayerId），列表下标即进度排名。
+    layer_sort_rows = []
+    layer_phase_name, layer_realm = {}, {}
+    for row in _rows(tables.get("tbcultivatelayer")):
+        if not isinstance(row, dict) or row.get("id") is None:
+            continue
+        lid = _int(row.get("id"))
+        pid = _int(row.get("phase"))
+        prow = phase_rows.get(pid) or {}
+        realm_id = _int(prow.get("realm")) or phase_fallback_realm.get(pid, 0)
+        pname = _text(prow.get("phase_name")) or realms.get(str(realm_id), "")
+        layer_phase_name[str(lid)] = pname
+        layer_realm[str(lid)] = realm_id
+        if lid:
+            layer_sort_rows.append((realm_id, pid, _int(row.get("layer")), lid))
+    layer_sort_rows.sort()
+    ordered_layers = [item[3] for item in layer_sort_rows]
+    layer_rank = {lid: index for index, lid in enumerate(ordered_layers)}
+
+    traits_by_npc = {}
     for row in _rows(tables.get("tbskill")):
-        if not isinstance(row, dict) or not row.get("resonance_npc_id"):
+        if not isinstance(row, dict):
             continue
-        des = _plain((levels.get(_int(row.get("id"))) or {}).get("des"))
-        match = re.search(r"【(.+?)】", des)
-        skill = by_name.get(match.group(1)) if match else None
-        if not skill:
-            unmatched_resonance += 1
+        res_npc = _int(row.get("resonance_npc_id"))
+        unlock_layer = _int(row.get("resonance_unlock_layer_id"))
+        if not res_npc or not unlock_layer:
             continue
-        skill_id = _int(skill.get("id"))
-        if skill_id in assigned:
+        tid = _int(row.get("id"))
+        lrow = skill_levels.get((tid, 1)) or levels.get(tid) or {}
+        desc = _plain(lrow.get("des")) or _plain(row.get("des"))
+        traits_by_npc.setdefault(res_npc, []).append({
+            "id": tid,
+            "name": _text(row.get("name")) or "未识别词条",
+            "desc": _clip(desc, DESC_LIMIT),
+            "unlock_layer": unlock_layer,
+            "unlock_name": layer_phase_name.get(str(unlock_layer)) or "",
+        })
+    for rows in traits_by_npc.values():
+        rows.sort(key=lambda item: (layer_rank.get(item["unlock_layer"], len(ordered_layers) + 1),
+                                   item["id"]))
+
+    owner_by_skill, ambiguous_owners = {}, 0
+    for row in _rows(tables.get("tbnpcbasecfg")):
+        if not isinstance(row, dict) or row.get("id") is None:
             continue
-        assigned[skill_id] = {"npc": _int(row.get("resonance_npc_id")),
-                              "tier": _int(row.get("skill_tier"))}
+        rsid = _int(row.get("resonance_skill_id"))
+        if not rsid or rsid not in resonance_ids:
+            continue
+        if rsid in owner_by_skill:
+            if owner_by_skill[rsid]["id"] != _int(row.get("id")):
+                ambiguous_owners += 1
+            continue
+        nid = _int(row.get("id"))
+        owner_by_skill[rsid] = {
+            "id": nid,
+            "name": npc_names.get(str(nid)) or "未识别角色",
+            "gender": _int(row.get("gender")),
+            "personality": _int(row.get("propPersonality")),
+            "prop_layer": _int(row.get("propLayerId")),
+        }
+    if ambiguous_owners:
+        warnings.append("说明：%d 个共鸣技能配置了多个归属角色，已按官方口径取配置顺序首位" % ambiguous_owners)
+
+    dual_rules = []
+    for row in _rows(tables.get("tbdualcultivateconsentrule")):
+        if not isinstance(row, dict):
+            continue
+        dual_rules.append({
+            "npc": _int(row.get("npc_id")),
+            "personality": _int(row.get("personality_id")),
+            "required_gender": _int(row.get("required_gender")),
+            "min_intimacy": _int(row.get("min_intimacy")),
+            "personality_temp": _int(row.get("personality_temp_intimacy")),
+            "max_layer_diff": _int(row.get("max_layer_diff")),
+            "enabled": bool(row.get("enabled")),
+        })
+    if not dual_rules:
+        warnings.append("说明：未读取到双修同意规则表，共鸣卡片将只显示基础双修说明")
 
     resonance = []
     for row in resonance_rows:
         skill_id = _int(row.get("id"))
         tier = _int(row.get("skill_tier"))
-        info = assigned.get(skill_id)
+        owner = owner_by_skill.get(skill_id)
+        lrow = skill_levels.get((skill_id, 1)) or levels.get(skill_id) or {}
+        start_phase = tier_phase.get(tier)
+        tier_name = (phases.get(str(start_phase)) if start_phase else None) or phases.get(str(tier)) or ""
         item = {
             "id": skill_id,
-            "name": _text(row.get("name")) or ("共鸣 %s" % skill_id),
+            "name": _text(row.get("name")) or "未识别共鸣技能",
             "element": _int(row.get("element")),
             "tier": tier,
-            "desc": _clip(_plain((levels.get(skill_id) or {}).get("des")), DESC_LIMIT),
+            "tier_name": tier_name,
+            "desc": _clip(_plain(lrow.get("des")) or _plain(row.get("des")), DESC_LIMIT),
+            "source": "npc" if owner else "unopened",
+            "npc": owner["id"] if owner else 0,
+            "npc_name": owner["name"] if owner else "",
+            "owner": ({"gender": owner["gender"], "personality": owner["personality"],
+                       "prop_layer": owner["prop_layer"]} if owner else None),
+            "traits": traits_by_npc.get(owner["id"], []) if owner else [],
         }
-        if info:
-            item.update({"npc": info["npc"], "npc_name": npc_name(info["npc"]),
-                         "unlock_layer": tier_phase.get(info["tier"]) or 0, "source": "npc"})
-        else:
-            item.update({"npc": 0, "npc_name": "", "unlock_layer": 0, "source": "unopened"})
         resonance.append(item)
-    if unmatched_resonance:
-        warnings.append("说明：%d 条共鸣词条没能匹配到对应功法，未计入共鸣列表" % unmatched_resonance)
     resonance.sort(key=lambda item: (item["tier"], item["id"]))
     if not resonance:
         warnings.append("配置里没有找到共鸣功法")
@@ -319,6 +400,10 @@ def build(tables):
         "phases": phases,
         "tier_phase": {str(key): value for key, value in sorted(tier_phase.items())},
         "layers": layers,
+        "ordered_layers": ordered_layers,
+        "layer_phase_name": layer_phase_name,
+        "layer_realm": layer_realm,
+        "dual_rules": dual_rules,
         "sects": sects,
         "intimacy": intimacy,
         "core_passives": core_passives,

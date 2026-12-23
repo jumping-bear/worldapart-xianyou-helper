@@ -93,7 +93,26 @@
 .martial-same-block{margin-top:12px;border-top:1px solid var(--border);padding-top:10px}
 .martial-same{color:var(--text-dim);font-size:11px;line-height:1.8;margin-top:4px}
 .martial-same b{color:var(--text-soft);font-weight:600;margin-right:4px}
-.martial-same-note{color:var(--text-faint);font-size:10px;line-height:1.7;margin-top:5px}
+.martial-same-note{color:var(--text-faint);font-size:11px;line-height:1.7;margin-top:4px}
+.martial-res-filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.martial-res-filter{background:var(--surface-alt);border:1px solid var(--border-subtle);border-radius:8px;color:var(--text-soft);padding:4px 12px;font-size:12px;cursor:pointer;font-variant-numeric:tabular-nums;transition:background .12s,color .12s,border-color .12s}
+.martial-res-filter:hover{background:var(--surface-raised);border-color:var(--border-strong)}
+.martial-res-filter.on{background:var(--accent-bg);border-color:var(--accent);color:var(--accent-fg)}
+.martial-res-tags{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
+.martial-res-tag{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11px;line-height:1.6;font-variant-numeric:tabular-nums}
+.martial-res-tag.ok{background:var(--ok-bg);color:var(--ok-text)}
+.martial-res-tag.warn{background:var(--gold-bg);color:var(--gold-soft)}
+.martial-res-tag.block{background:var(--danger-bg);color:var(--danger-text)}
+.martial-res-tag.muted{background:var(--surface-raised);color:var(--text-dim)}
+.martial-traits{margin-top:8px;border-top:1px solid var(--border-subtle);padding-top:8px}
+.martial-traits summary{cursor:pointer;font-size:12px;color:var(--text-soft);line-height:1.6;list-style:none}
+.martial-traits summary::-webkit-details-marker{display:none}
+.martial-traits summary::before{content:'›';display:inline-block;margin-right:4px;transition:transform .12s}
+.martial-traits[open] summary::before{transform:rotate(90deg)}
+.martial-trait{margin-top:8px;padding-top:8px;border-top:1px dashed var(--border-subtle)}
+.martial-trait-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text);margin-bottom:4px}
+.martial-trait-cond{color:var(--text-faint);font-size:11px;font-weight:400}
+.martial-trait-desc{font-size:12px;color:var(--text-body);line-height:1.7}
 .martial-price{margin-left:auto;color:var(--text-muted);font-size:11px;font-variant-numeric:tabular-nums}
 .martial-mystery{background:#3a3226;color:var(--gold-strong)}
 .martial-state.on{background:var(--accent-bg);color:var(--ok-text)}

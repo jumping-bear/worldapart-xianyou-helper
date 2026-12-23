@@ -4,13 +4,14 @@ const TAB_KEY='worldapart.martial.tab.v1';
 const FILTER_KEY='worldapart.martial.filters.v1';
 const TABS=[['overview','总览'],['core','心法'],['arts','功法'],['resonance','共鸣'],['build','搭配']];
 const FILTER_DEFAULTS={q:'',sect:'',element:'',tier:'',state:'',source:'',mystery:''};
-const STATE_CLASS={'已运转':'on','已学会未运转':'learned','卷册在包':'bag','尚未获得':'off','特殊':'special'};
+const STATE_CLASS={'已运转':'on','已学会未运转':'learned','卷册在包':'bag','尚未获得':'off','特殊':'special','已装备':'on','已学未装':'learned'};
 const LEVEL_CLASS={high:'high',mid:'mid',low:'low',info:'info',warn:'warn'};
 let tab=store.get(TAB_KEY,'overview');
 if(!TABS.some(item=>item[0]===tab))tab='overview';
 let filters=Object.assign({},FILTER_DEFAULTS,store.get(FILTER_KEY,{}));
 let compareIds=[],compareOpen=false;
 let buildCoreIds=[],buildArtIds=[],buildResIds=[],buildQuery='',buildInit=false;
+let resFilter='all';
 let root=null;
 
 function M(){const payload=DATA.modules.martial||{};return payload.rows||null}
@@ -73,7 +74,7 @@ function render(){
  else if(tab==='core'){view.innerHTML=coreTab(m);bindFilters(m,'core')}
  else if(tab==='arts'){view.innerHTML=artsTab(m);bindFilters(m,'arts');bindCompare(m)}
  else if(tab==='build'){view.innerHTML=buildTab(m);bindBuild(m)}
- else view.innerHTML=resonanceHtml(m);
+ else {view.innerHTML=resonanceHtml(m);bindResFilters()}
  bindTargets();
 }
 
@@ -710,22 +711,107 @@ function buildResultHtml(m){
   <div class="martial-build-block"><div class="martial-label">功法 · 与心法匹配</div>${artRows}</div>`;
 }
 
+function resTag(text,kind){return `<span class="martial-res-tag ${kind||''}">${esc(text)}</span>`}
+
+function dualCheckHtml(row){
+ const dc=row.dual_check;
+ if(!dc)return '';
+ let tags='';
+ const blockers=dc.blockers||[];
+ if(blockers.length){
+  tags=blockers.map(text=>resTag(text,'block')).join('');
+ }else if(dc.status==='ready'){
+  tags=resTag('当前满足双修好感与层差条件','ok');
+ }else if(dc.status==='check_intimacy'){
+  tags=resTag(`保底好感还差 ${Number(dc.intimacy_short)||0}（魅力临时加成可补）`,'warn');
+  if(dc.layer_diff_ok===null||dc.layer_diff_ok===undefined)tags+=resTag('层差数据未记录','muted');
+ }else{
+  tags=resTag('部分存档数据未记录，门槛以游戏内提示为准','muted');
+ }
+ const rowsHtml=[];
+ if(dc.intimacy!=null&&dc.min_intimacy!=null){
+  const pt=Number(dc.personality_temp)||0;
+  const ptxt=pt>0?`+${pt}`:`${pt}`;
+  const text=`好感 ${dc.intimacy}${pt?`（性格 ${ptxt} 后 ${dc.base_effective}）`:''} / 需 ${dc.min_intimacy}`;
+  rowsHtml.push(`<div class="martial-line"><b>好感门槛</b>${esc(text)}</div>`);
+ }
+ if(dc.layer_diff_ok===true){
+  const diff=Number(dc.layer_diff);
+  let text='';
+  if(dc.max_layer_diff!=null&&Number(dc.max_layer_diff)<0)text='层数差不限';
+  else if(diff>0)text=`对方高你 ${diff} 层（上限 ${dc.max_layer_diff} 层）`;
+  else if(diff<0)text=`你高对方 ${-diff} 层（层差达标）`;
+  else text='与对方层数持平（达标）';
+  rowsHtml.push(`<div class="martial-line"><b>层差门槛</b>${esc(text)}</div>`);
+ }
+ return `<div class="martial-res-tags">${tags}</div>${rowsHtml.join('')}`;
+}
+
+function traitsHtml(row){
+ const list=(row.traits||[]);
+ if(!list.length)return '';
+ const done=list.filter(item=>item.unlocked===true).length;
+ const items=list.map(tr=>{
+  const okText=row.learned?'已解锁':'条件已达成';
+  const st=tr.unlocked===true?resTag(okText,'ok'):tr.unlocked===false?resTag('未达成','muted'):resTag('进度未记录','muted');
+  const cond=tr.unlock_name?`对方达到「${esc(tr.unlock_name)}」`: '按对方境界进度解锁';
+  return `<div class="martial-trait"><div class="martial-trait-head"><b>${esc(tr.unlock_name||tr.name||'未识别档位')}</b>${st}<span class="martial-trait-cond">${cond}</span></div><div class="martial-trait-desc">${esc(tr.desc||tr.name||'')}</div></div>`;
+ }).join('');
+ const title=row.learned?`共鸣词条 ${done}/${list.length} 已解锁`:`词条条件已达成 ${done}/${list.length}`;
+ return `<details class="martial-traits"><summary>${title}<span class="martial-trait-cond">（随「${esc(row.npc_name||'归属角色')}」境界提升解锁）</span></summary>${items}</details>`;
+}
+
+function resonanceCardHtml(row){
+ const badges=`<span class="badge">${esc(row.element_name)}</span>${stateBadge(row.res_state||row.state)}`;
+ let body='';
+ if(row.learned){
+  const realmText=row.realm_name?esc(row.realm_name):'未记录';
+  const follow=row.npc_name?`<span class="martial-trait-cond">随「${esc(row.npc_name)}」突破大境界升档</span>`:'';
+  body=`<div class="martial-desc">${esc(row.desc||'暂无说明')}</div>
+   <div class="martial-line"><b>共鸣境界</b><span>${realmText}</span>${follow}</div>
+   ${!row.installed?`<div class="martial-res-tags">${resTag('装入共鸣槽后词条才会生效','warn')}</div>`:''}
+   ${traitsHtml(row)}`;
+ }else if(row.source==='npc'){
+  const npcLabel=row.npc_name||'未识别角色';
+  const curLayer=row.npc_layer_name?`当前${esc(row.npc_layer_name)}`:'当前层数未记录';
+  const initInfo=row.initial_realm_name?`；现在双修激活初始即为「${row.initial_realm_name}」`:'';
+  body=`<div class="martial-desc">${esc(row.desc||'暂无说明')}</div>
+   <div class="martial-line"><b>解锁方式</b>与「${esc(npcLabel)}」完成一次双修后激活（无需结为道侣，需体力充足）</div>
+   <div class="martial-line"><b>对方现状</b>${curLayer}${esc(initInfo)}</div>
+   ${dualCheckHtml(row)}
+   ${traitsHtml(row)}`;
+ }else{
+  body=`<div class="martial-desc">${esc(row.desc||'暂无说明')}</div>
+   <div class="martial-line"><b>解锁来源</b>当前版本未开放获取（配置中暂无归属角色）</div>`;
+ }
+ return `<article class="martial-rescard" id="mr-${esc(row.id)}"><div class="martial-reshead"><span class="martial-name">${esc(row.name)}</span>${badges}</div>${body}</article>`;
+}
+
 function resonanceHtml(m){
  const rows=rowsOf(m,'resonance');
  if(!rows.length)return '<div class="empty">暂无共鸣技能配置</div>';
- return `<div class="martial-result">共 ${rows.length} 个共鸣技能；已学 ${rows.filter(item=>item.learned).length} 个，已装 ${rows.filter(item=>item.installed).length} 个</div>
-  <div class="martial-resonance-list">${rows.map(row=>{
-   const unlock=row.source==='npc'
-    ? `与${esc(row.npc_name||('NPC '+row.npc))}完成双修后获得（道侣不是条件）`
-    : '来源未开放';
-   const realm=row.realm_recorded?(row.realm!=null?`共鸣 ${esc(row.realm)} 重`:'未记录'):'未记录（旧存档）';
-   return `<article class="martial-rescard" id="mr-${esc(row.id)}"><div class="martial-reshead"><span class="martial-name">${esc(row.name)}</span><span class="badge">${esc(row.element_name)}</span><span class="badge">${esc(row.unlock_realm||tierName(m,row.tier))}</span>${stateBadge(row.state)}</div>
-    <div class="martial-desc">${esc(row.desc||'暂无说明')}</div>
-    <div class="martial-line"><b>解锁</b>${unlock}${row.unlock_realm?` · ${esc(row.unlock_realm)}`:''}</div>
-    <div class="martial-line"><b>共鸣境界</b>${realm}</div>
-    ${row.source!=='npc'?'<div class="martial-same-note">该技能当前没有可用获取来源，保留展示以便后续版本更新。</div>':''}
-   </article>`;
-  }).join('')}</div>`;
+ const groups=[
+  ['all','全部',rows.length],
+  ['unlockable','未解锁·可双修',rows.filter(r=>!r.learned&&r.source==='npc').length],
+  ['idle','已学未装',rows.filter(r=>r.learned&&!r.installed).length],
+  ['unopened','当前版本未开放',rows.filter(r=>r.source==='unopened').length],
+ ];
+ const shown=rows.filter(r=>{
+  if(resFilter==='unlockable')return !r.learned&&r.source==='npc';
+  if(resFilter==='idle')return r.learned&&!r.installed;
+  if(resFilter==='unopened')return r.source==='unopened';
+  return true;
+ });
+ const cards=shown.length?shown.map(resonanceCardHtml).join(''):'<div class="empty">该分类下暂无共鸣技能</div>';
+ return `<div class="martial-result">共 ${rows.length} 个共鸣技能：已学 ${rows.filter(item=>item.learned).length} 个（装备中 ${rows.filter(item=>item.installed).length} 个） · 双修激活不看玩家境界与道侣关系，词条档位随归属角色境界提升</div>
+  <div class="martial-res-filters">${groups.map(g=>`<button type="button" class="martial-res-filter${resFilter===g[0]?' on':''}" data-resfilter="${g[0]}">${esc(g[1])} ${g[2]}</button>`).join('')}</div>
+  <div class="martial-resonance-list">${cards}</div>`;
+}
+
+function bindResFilters(){
+ root.querySelectorAll('[data-resfilter]').forEach(button=>{
+  button.addEventListener('click',()=>{resFilter=button.dataset.resfilter||'all';render()});
+ });
 }
 
 function bindTargets(){
