@@ -10,6 +10,7 @@
 """
 import os
 
+from app.game_data.calendar import day_index as _day_index
 from meta_update import _int, _plain
 
 
@@ -20,14 +21,6 @@ def _pick(mapping, *keys, default=None):
         if key in mapping and mapping.get(key) is not None:
             return mapping.get(key)
     return default
-
-
-def _day_index(year, month, day, month_days):
-    if year < 1 or not month_days or month < 1 or month > len(month_days):
-        return None
-    if day < 1 or day > month_days[month - 1]:
-        return None
-    return (year - 1) * sum(month_days) + sum(month_days[:month - 1]) + day - 1
 
 
 def _done_index(done):

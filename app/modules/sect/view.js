@@ -55,7 +55,7 @@ function refreshText(commissionRow){
  if(refresh.days_left===null||refresh.days_left===undefined){
   return refresh.last?`上次刷新 ${refresh.last}`:'刷新时间未知';
  }
- if(refresh.days_left<=0)return '已到刷新日，进游戏过一天后刷新';
+ if(refresh.days_left<=0)return '已到刷新日，进游戏查看新一期委托';
  return `距下次刷新 ${refresh.days_left} 天${refresh.next?`（${refresh.next}）`:''}`;
 }
 
@@ -144,7 +144,7 @@ function incomeHtml(rows){
 function commissionGuide(c){
  const place=c.scene_name?`宗门「${esc(c.scene_name)}」`:'宗门驻地';
  const npcHint=c.npc_name?`（${esc(c.npc_name)}在${place}）`:'';
- return `${place}场景顶部有「委托」按钮${npcHint}。任务每 ${num(c.refresh.days||30)} 天刷新 ${num(c.refresh_count||9)} 条，`
+ return `${place}场景顶部有「委托」按钮${npcHint}。任务跨月刷新${c.refresh_count ? `，每批 ${num(c.refresh_count)} 条` : ''}，`
   +`最多同时接 ${num(c.limit||10)} 条，接取后 ${num(c.completion_days||90)} 天内不做会失效；完成后回同一面板提交。`;
 }
 
@@ -188,7 +188,7 @@ function commissionsHtml(rows){
  const available=(c.available||[]).map(card=>taskCard(card,'available')).join('');
  const submitted=(c.submitted||[]).map(card=>taskCard(card,'submitted')).join('');
  const empty=`<div class="sec-empty">本期没有可接的宗门委托。进游戏刷新后再同步，或检查是否已接满 ${num(c.limit||10)} 条。</div>`;
- return `<div class="sec-block">
+ return `<div class="sec-block" id="sect-commission" tabindex="-1">
   <div class="sec-head">宗门委托<span>${esc(rows.sect_name||'')} · ${refreshText(c)}</span></div>
   <div class="sec-offer-note">${commissionGuide(c)}</div>
   ${groupHint}
@@ -343,4 +343,10 @@ function initSect(){
 
 window.PROGRESS_VIEWS=window.PROGRESS_VIEWS||{};
 window.PROGRESS_VIEWS['sect']=initSect;
+window.PROGRESS_GOTO_sect=function(needle){
+ if(needle!=='委托')return false;
+ const block=$('sect-commission');
+ if(!block)return false;
+ return progressUI.focus(block);
+};
 })();

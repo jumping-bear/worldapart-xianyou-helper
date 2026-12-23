@@ -182,7 +182,7 @@ animation:r 1s linear infinite}@keyframes r{to{transform:rotate(360deg)}}
 .t{font-size:16px}.s{color:#8b93a1;font-size:12px;line-height:1.8;text-align:center}
 </style></head><body><div class="box"><div class="spin"></div>
 <div class="t">正在读取存档…</div>
-<div class="s">首次启动需要生成适配文件，约 1~3 分钟，请稍候<br>按 F3 可先收起</div></div></body></html>"""
+<div class="s">正在等待存档数据和查询页生成。首次启动时，游戏后台可能仍在加载运行环境。<br>可以按 F3 收起。进入游戏并保存后，再打开助手查看进度。</div></div></body></html>"""
 
 
 def _file_url(path):
@@ -633,23 +633,34 @@ INJECT_JS = r"""
   var syncTimer = null;
   function showSyncTip(text){
     if (!syncTip) return;
-    syncTip.textContent = text || '';
+    if (window.PROGRESS_SYNC_STATUS) window.PROGRESS_SYNC_STATUS(text);
+    else syncTip.textContent = text || '';
     if (syncTimer) clearTimeout(syncTimer);
-    if (text) syncTimer = setTimeout(function(){ syncTip.textContent = ''; }, 9000);
+    if (text) syncTimer = setTimeout(function(){ showSyncTip(''); }, 15000);
   }
+  var waitTimer;
+  window.addEventListener('xy-synced', function(){
+    clearTimeout(waitTimer);
+    syncBtn.disabled = false;
+    syncBtn.textContent = '立即同步';
+    showSyncTip('');
+  });
   syncBtn.onclick = function(){
     if (syncBtn.disabled) return;
     try { if (window.PROGRESS_MANUAL_SYNC) window.PROGRESS_MANUAL_SYNC(); } catch (err) {}
     syncBtn.disabled = true;
     syncBtn.textContent = '同步中…';
+    showSyncTip('正在请求同步…');
     var done = function(res){
+      if (!syncBtn.disabled) return;
       if (res && res.requested) {
         // 插件已收到请求：按钮保持“等待数据”，等页面真正刷新时一起消失。
         syncBtn.textContent = '等待数据…';
         var at = res.plugin ? String(res.plugin).slice(11) : '';
         showSyncTip(at ? '已请求 · 插件上次导出 ' + at : '已请求，等待插件导出');
-        setTimeout(function(){
+        waitTimer = setTimeout(function(){
           if (syncBtn) { syncBtn.disabled = false; syncBtn.textContent = '立即同步'; }
+          showSyncTip('仍在等待新存档数据，请先确认游戏已保存');
         }, 15000);
       } else {
         syncBtn.disabled = false;

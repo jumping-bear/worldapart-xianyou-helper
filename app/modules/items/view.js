@@ -259,7 +259,7 @@ function renderItems(){
   const b=buckets[key];
   const inner=b.groups.map(group=>{
    const stat='可偷 '+group.stealable+' 处'+(group.bestRate?' · 最高 '+group.bestRate+'%':'')+' · 共 '+group.total+' 个';
-   return '<details class="item-group" data-item="'+esc(group.t.id)+'"><summary class="item-head" title="'+itemTitle(group.t)+'"><span class="item-arrow">›</span><span class="item-title '+fqClass(group.t.quality)+'">'+hi(group.t.name,q)+'</span>'+elHtml(group.t)+tagHtml(group.t)+'<span class="badge">'+esc(group.t.type||'未分类')+'</span><span class="badge">'+esc(qualityLabel(group.t.quality))+'</span><span class="item-stat">'+stat+'</span></summary><div class="owners"></div></details>';
+   return '<details class="item-group" data-item="'+esc(group.t.id)+'"><summary class="item-head" title="'+itemTitle(group.t)+'"><span class="item-arrow">›</span><span class="item-title '+fqClass(group.t.quality)+'">'+hi(group.t.name,q)+'</span>'+elHtml(group.t)+tagHtml(group.t)+'<span class="badge">'+esc(group.t.type||'未分类')+'</span><span class="badge">'+esc(qualityLabel(group.t.quality))+'</span><span class="item-stat">'+stat+'</span></summary>'+entities.button('items',group.t.name,LANG==='en'?'Details':'查看关联')+'<div class="owners"></div></details>';
   }).join('');
   return '<details class="qsec" open><summary><span class="qsec-arrow">›</span><span class="qsec-title '+fqClass(b.q)+'">'+esc(qualityLabel(b.q))+'</span><span class="badge">'+b.items+' 种</span><span class="qsec-meta">可偷 '+b.stealable+' 处 · 共 '+b.total+' 个</span></summary><div class="qsec-body">'+inner+'</div></details>';
  });
@@ -508,5 +508,18 @@ document.addEventListener('click',event=>{
  }
 });
 window.PROGRESS_VIEWS=window.PROGRESS_VIEWS||{};
+registerSearch('items',module=>{
+ const held=new Set();
+ for(const npc of module.rows||[])for(const pair of npc.items||[])held.add(String(pair[0]));
+ return (module.catalog||[]).filter(item=>held.has(String(item.id))).map(item=>item.name);
+});
+window.PROGRESS_GOTO_items=function(name){
+ itemView='item';
+ itemFilters={...ITEM_DEFAULTS,q:name,alive:''};
+ initItems();
+ const card=[...document.querySelectorAll('#items .item-group')].find(node=>
+   itemRenderState.groups[node.dataset.item]?.t.name===name);
+ return progressUI.reveal(card,$('iq'));
+};
 window.PROGRESS_VIEWS['items']=initItems;
 })();

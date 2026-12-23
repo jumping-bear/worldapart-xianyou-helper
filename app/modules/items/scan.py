@@ -1,31 +1,23 @@
 # -*- coding: utf-8 -*-
 """NPC 物品扫描。"""
+from app.game_data.inventory import bag_slots, item_id
 
 
 def bag_items(bag):
-    """取出背包持有关系 [(item_id, count)]，兼容列表与字典两种存档形态。"""
+    """列表中的键为槽位，字典中的键可以作为物品编号。"""
     entries = bag.get("items") if isinstance(bag, dict) else bag
+    keyed = isinstance(entries, dict)
     result = []
-    if isinstance(entries, list):
-        for entry in entries:
-            if isinstance(entry, (list, tuple)) and len(entry) >= 2 and isinstance(entry[1], dict):
-                entry = entry[1]
-            if not isinstance(entry, dict):
+    for key, entry in bag_slots(entries):
+        if isinstance(entry, dict):
+            identifier = item_id(entry, key if keyed else None)
+            if keyed or identifier is not None:
+                result.append([identifier, entry.get("count") or entry.get("num") or 1])
+        elif keyed:
+            try:
+                result.append([int(key), int(entry)])
+            except (TypeError, ValueError):
                 continue
-            item_id = entry.get("item_id", entry.get("itemId", entry.get("id")))
-            if item_id is None:
-                continue
-            result.append([item_id, entry.get("count") or entry.get("num") or 1])
-    elif isinstance(entries, dict):
-        for key, entry in entries.items():
-            if isinstance(entry, dict):
-                item_id = entry.get("item_id", entry.get("itemId", entry.get("id", key)))
-                result.append([item_id, entry.get("count") or entry.get("num") or 1])
-            else:
-                try:
-                    result.append([int(key), int(entry)])
-                except (TypeError, ValueError):
-                    continue
     return result
 
 

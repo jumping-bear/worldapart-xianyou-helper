@@ -35,7 +35,6 @@ COMMISSION_TASK_TYPE_FALLBACK = "委托"
 
 # 委托周期常量在 tbconstants 主表（不分片）。若主表缺失则回退到游戏实测值并记录来源。
 COMMISSION_CONSTANT_DEFAULTS = {
-    "COMMISSION_TASK_REFRESH_DAYS": 30,
     "COMMISSION_TASK_MAX_ACCEPTED_PER_FORCE": 10,
     "COMMISSION_TASK_COMPLETION_DAYS": 90,
 }
@@ -467,6 +466,8 @@ def build(tables):
         "positions": positions,
         "career": career,
         "constants": constants,
+        "month_days": {_int(row["id"]): _int(row.get("dayCnt"))
+                       for row in _rows_of(tables, "tbgametimemonth")},
         "commission_constants": commission_constants,
         "commission_types": {str(key): value for key, value in COMMISSION_TASK_TYPES.items()},
         "sects": sects,

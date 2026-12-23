@@ -6,9 +6,6 @@ const FILTERS=[['all','全部'],['ready','可接取'],['opened','已开启'],['d
   ['wait','未触发'],['cond','条件不足'],['unverified','旧版任务'],['unpicked','未选分支'],
   ['missed','已错过'],['failed','失败/放弃'],['done','已完成']];
 // 章节顺序与配色来自配置表（境界表），新增境界不用改代码
-const CHAP_TONE=(()=>{ try{ return DATA.modules.quest.rows.chapter_tones||{}; }catch(e){ return {}; } })();
-const CHAP_ORDER=(()=>{ try{ return DATA.modules.quest.rows.chapter_order||{}; }catch(e){ return {}; } })();
-const chapCls=c=>'c'+((CHAP_TONE&&CHAP_TONE[c]!==undefined)?CHAP_TONE[c]:0);
 
 function initQuest(){
  const m=DATA.modules&&DATA.modules.quest;if(!m)return;
@@ -44,6 +41,8 @@ function initQuest(){
  let state=Object.assign({q:'',status:'all',view:'story',open:{}},store.get(KEY,{}));
  if(!state.open||typeof state.open!=='object')state.open={};
 
+ const CHAP_TONE=m.rows?.chapter_tones||{}, CHAP_ORDER=m.rows?.chapter_order||{};
+ const chapCls=c=>'c'+(CHAP_TONE[c]??0);
  const sk=r=>r.status_key||'wait';
  const statusText=r=>STATUS[sk(r)]||r.status_label||'';
  const locText=r=>{const l=r.location;if(!l)return r.place_text||r.spot||(r.hidden?'剧情中触发':'位置未定');
@@ -418,7 +417,7 @@ function initQuest(){
      (r.retry_of?'<span class="sq-tag retry" title="失败后的重试记录，跟随宿主任务展示，不单独成线">重试</span>':'')+
      ((r.retry_ids||[]).length?'<span class="sq-tag retry" title="小游戏失败后会生成重试任务，不单独占线">失败可重试</span>':'')+
      `<span class="sq-rwline">${rewardChips(r,2)}</span><span class="sq-loc">${esc(locText(r))}</span></summary>`+
-     `<div class="sq-body">`+
+     `<div class="sq-body">`+entities.button('quest',r.name,LANG==='en'?'Details':'查看关联')+
        (checks.length?`<div class="sq-checks">${checks.map(checkRow).join('')}</div>`:'')+
        (!checks.length&&r.open_text?`<div class="sq-muted">开启：${esc(r.open_text)}</div>`:'')+
        (r.status_hint?`<div class="sq-hint"><b>怎么走</b>${esc(r.status_hint)}</div>`:'')+
@@ -492,6 +491,15 @@ function initQuest(){
 
  $('qview').onclick=e=>{const b=e.target.closest('[data-view]');if(!b)return;state.view=b.dataset.view;store.set(KEY,state);render()};
  $('qstatus').onclick=e=>{const b=e.target.closest('[data-st]');if(!b)return;state.status=b.dataset.st;store.set(KEY,state);render()};
+ window.PROGRESS_GOTO_quest=function(name){
+   state.q=name;
+   state.status='all';
+   state.view='flat';
+   render();
+   const ids=new Set(rows.filter(row=>row.name===name).map(row=>String(row.id)));
+   const card=[...document.querySelectorAll('#qlist .sq-flat')].find(node=>ids.has(node.dataset.q));
+   return progressUI.reveal(card,$('qs'));
+ };
  $('qs').oninput=e=>{state.q=e.target.value;store.set(KEY,state);render()};
  $('qlist').addEventListener('toggle',e=>{
    const el=e.target;
@@ -534,5 +542,6 @@ function initQuest(){
  });
 }
 window.PROGRESS_VIEWS=window.PROGRESS_VIEWS||{};
+registerSearch('quest',module=>(module.rows?.rows||[]).map(row=>row.name));
 window.PROGRESS_VIEWS['quest']=initQuest;
 })();

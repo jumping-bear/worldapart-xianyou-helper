@@ -6,15 +6,16 @@
     - task_ids            本期挂出的委托（每期刷新 9 条）
     - accepted_task_ids   已接的委托
     - accepted_times      接取时间（90 天不做会失效）
-    - refresh_time        上次刷新时间（30 天一期）
+    - refresh_time        上次刷新时间（按游戏日历跨月刷新）
 
 任务进度从任务日志 questComponent.quests 里按 quest_id 关联；
 旧执事堂的 sectComponent.task_component（委托板/灵材征收）已不再展示。
 """
 import os
 
-DAY_PER_MONTH = 30  # 游戏历法：每月 30 天（旧执事堂 next_refresh_time 实测 +1 月）
-MONTH_PER_YEAR = 12
+from app.game_data.inventory import bag_slots
+from app.game_data.calendar import day_index, next_month
+from app.game_data.records import READY_TO_SUBMIT, integer_keys as _key_map
 
 
 def _int(value, default=0):
@@ -34,32 +35,13 @@ def _bag_counts(bag):
             counts[item_id] = counts.get(item_id, 0) + _int(count)
 
     items = (bag or {}).get("items") if isinstance(bag, dict) else None
-    if isinstance(items, dict):
-        for key, value in items.items():
-            if isinstance(value, dict):
-                add(value.get("item_id") or key, value.get("count") or value.get("num") or 0)
-            else:
-                add(key, value)
-    elif isinstance(items, list):
-        for entry in items:
-            if isinstance(entry, dict):
-                add(entry.get("item_id"), entry.get("count") or entry.get("num") or 0)
-            elif isinstance(entry, (list, tuple)) and len(entry) >= 2:
-                payload = entry[1]
-                if isinstance(payload, dict):
-                    add(payload.get("item_id"), payload.get("count") or payload.get("num") or 0)
-                else:
-                    add(entry[0], payload)
+    for key, value in bag_slots(items):
+        if isinstance(value, dict):
+            fallback = key if isinstance(items, dict) else None
+            add(value.get("item_id") or fallback, value.get("count") or value.get("num") or 0)
+        else:
+            add(key, value)
     return counts
-
-
-def _key_map(mapping):
-    """存档里的字典键可能是 int 也可能是 str，统一成 int。"""
-    out = {}
-    if isinstance(mapping, dict):
-        for key, value in mapping.items():
-            out[_int(key)] = value
-    return out
 
 
 def _realm_for_layer(phases, layer):
@@ -80,26 +62,20 @@ def _time_text(value):
     return "%d年%d月%d日" % (year, month, day)
 
 
-def _time_days(value):
-    """游戏时间 → 绝对天数；非法/零值返回 None。"""
+def _time_days(value, month_days):
+    """按配置的月长换算游戏日期。"""
     if not isinstance(value, dict):
         return None
-    year, month, day = _int(value.get("year")), _int(value.get("month")), _int(value.get("day"))
-    if year <= 0 and month <= 0 and day <= 0:
-        return None
-    return year * MONTH_PER_YEAR * DAY_PER_MONTH + (month - 1) * DAY_PER_MONTH + (day - 1)
+    year, month, day = (_int(value.get(key)) for key in ("year", "month", "day"))
+    return day_index(year, month, day, month_days)
 
 
-def _add_days(value, days):
-    if not isinstance(value, dict):
+def _next_refresh(value, month_days):
+    if _time_days(value, month_days) is None:
         return {}
-    total = _time_days(value)
-    if total is None:
-        return {}
-    total += _int(days)
-    year, rest = divmod(total, MONTH_PER_YEAR * DAY_PER_MONTH)
-    month, day = divmod(rest, DAY_PER_MONTH)
-    return {"year": year, "month": month + 1, "day": day + 1}
+    year, month = _int(value["year"]), _int(value["month"])
+    year, month = next_month(year, month, month_days)
+    return {"year": year, "month": month, "day": 1}
 
 
 def _quest_log(player):
@@ -125,7 +101,9 @@ def _quest_progress(entry):
 
 
 def _state_text(state):
-    return {0: "可接取", 1: "进行中", 2: "待提交", 3: "已提交", 6: "待提交"}.get(
+    if state in READY_TO_SUBMIT:
+        return "待提交"
+    return {0: "可接取", 1: "进行中", 3: "已提交"}.get(
         state, "状态未知")
 
 
@@ -197,7 +175,10 @@ def scan(obj, meta_obj, state=None):
     now_time = (obj or {}).get("currentGameTime") or {}
     force_id = _int((sect.get("commission") or {}).get("force"))
     commission_cfg = sect.get("commission") or {}
-    refresh_days = _int(commission_constants.get("COMMISSION_TASK_REFRESH_DAYS"), 30)
+    month_days = tuple(_int(value) for _, value in sorted(
+        (meta_obj.get("month_days") or {}).items(), key=lambda entry: _int(entry[0])))
+    if any(days <= 0 for days in month_days):
+        month_days = ()
     completion_days = _int(commission_constants.get("COMMISSION_TASK_COMPLETION_DAYS"), 90)
     limit = _int(commission_constants.get("max_accepted"), 10)
     catalog = {_int(task.get("id")): task for task in commission_cfg.get("tasks") or []}
@@ -219,7 +200,7 @@ def scan(obj, meta_obj, state=None):
     accepted_times = _key_map(record.get("accepted_times"))
 
     available, accepted, submitted = [], [], []
-    now_days = _time_days(now_time)
+    now_days = _time_days(now_time, month_days)
 
     def make_card(pool_id):
         task = catalog.get(pool_id)
@@ -248,7 +229,7 @@ def scan(obj, meta_obj, state=None):
             "progress_target": progress_target,
         })
         accepted_at = accepted_times.get(pool_id)
-        accepted_days = _time_days(accepted_at)
+        accepted_days = _time_days(accepted_at, month_days)
         if accepted_days is not None and now_days is not None:
             card["remaining_days"] = max(0, completion_days - (now_days - accepted_days))
         else:
@@ -288,13 +269,14 @@ def scan(obj, meta_obj, state=None):
     group_list = sorted(groups.values(),
                         key=lambda item: (-item["count"], -item["contribution"], item["location"]))
 
-    last_days = _time_days(record.get("refresh_time"))
+    last_refresh = record.get("refresh_time")
+    next_refresh = _next_refresh(last_refresh, month_days)
+    next_days = _time_days(next_refresh, month_days)
     refresh = {
-        "last": _time_text(record.get("refresh_time")),
-        "next": _time_text(_add_days(record.get("refresh_time"), refresh_days)),
-        "days_left": (max(0, refresh_days - (now_days - last_days))
-                      if last_days is not None and now_days is not None else None),
-        "days": refresh_days,
+        "last": _time_text(last_refresh),
+        "next": _time_text(next_refresh),
+        "days_left": (max(0, next_days - now_days)
+                      if next_days is not None and now_days is not None else None),
     }
     commission = {
         "force": force_id,
@@ -417,7 +399,9 @@ def summary(module):
     commission = rows.get("commission") or {}
     refresh = commission.get("refresh") or {}
     days_left = refresh.get("days_left")
-    refresh_text = ("%d 天后刷新" % days_left) if days_left is not None else "刷新时间未知"
+    refresh_text = "刷新时间未知"
+    if days_left is not None:
+        refresh_text = "%d 天后刷新" % days_left if days_left else "已到刷新日"
     return ("宗门：%s · %s；可接委托 %d 条（贡献 %d / 声望 %d），已接 %d/%d，"
             "待提交 %d，%s；贡献 %d，宗门声望 %d" % (
                 rows.get("sect_name") or "未知宗门", rows.get("position_name") or "未知职位",

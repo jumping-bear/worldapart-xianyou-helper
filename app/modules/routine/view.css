@@ -1,0 +1,130 @@
+#routine .rt {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+#routine .rt-status {
+  color: var(--text-body);
+  margin: 0 0 12px;
+}
+
+#routine .rt-grid {
+  display: grid;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 12px;
+}
+
+#routine .rt-card {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+}
+
+#routine .rt-card + .rt-card {
+  border-top: 1px solid var(--border);
+}
+
+#routine .rt-reminders {
+  background: var(--accent-bg);
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+
+#routine .rt-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  flex: 0 1 180px;
+  gap: 4px 8px;
+}
+
+#routine .rt-card strong {
+  color: var(--text);
+  font-size: 16px;
+}
+
+#routine .rt-card p {
+  flex: 1 1 200px;
+  margin: 0;
+  color: var(--text-body);
+  overflow-wrap: anywhere;
+}
+
+#routine .rt-time {
+  color: var(--accent-fg);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#routine .rt-urgent {
+  color: var(--danger-strong);
+}
+
+#routine .rt-reminders {
+  margin-bottom: 12px;
+}
+
+#routine .rt-reminders .rt-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+#routine .rt-details {
+  border-top: 1px solid var(--border-subtle);
+  margin-top: 8px;
+  padding: 8px 0 0;
+}
+
+#routine .rt-details summary {
+  cursor: pointer;
+  color: var(--text-soft);
+}
+
+#routine .rt-list {
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  padding: 0;
+  margin: 4px 0;
+}
+
+#routine .rt-list li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--text-body);
+}
+
+#routine .rt-list strong {
+  color: var(--text-soft);
+}
+
+#routine .rt-empty {
+  color: var(--text-dim);
+  margin: 0 0 12px;
+}
+
+#routine .rt-goal summary span {
+  color: var(--gold);
+  margin-left: 12px;
+}
+
+#routine .rt-goal .rt-list {
+  margin: 12px 0;
+}
+
+#routine h2, #xy-follow b {font-size:14px;color:var(--text);margin:8px 0}
+#routine .rt-goal {background:var(--accent-bg);padding:10px 12px;border:0;border-radius:10px}
+#routine .rt-goal summary {font-weight:600;color:var(--text)}
+#xy-follow>div {display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
+#xy-follow b {min-width:65px}
+
+#routine .rt-plan {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+#routine .rt-plan label {color:var(--text-body)}
+#rt-days {width:78px;padding:4px 6px;text-align:center}
+#rt-check {color:var(--gold);margin:4px 0 10px;line-height:1.6}

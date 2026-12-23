@@ -181,7 +181,7 @@ function offersHtml(row){
     ${offer.submit_npc_name?`<span>交付：${esc(offer.submit_npc_name)}</span>`:''}
    </div>
   </div>`).join(''):`<div class="rep-empty">本期没有委托记录${row.active?'，等待下次刷新':'（该城镇未开放委托）'}。</div>`;
- return `<div class="rep-block">
+ return `<div class="rep-block" id="town-commission" tabindex="-1">
   <div class="rep-head">本期委托<span>${num(row.available??offers.length)} 可接 · ${num(row.accepted)} 进行中</span></div>
   ${body}
  </div>`;
@@ -274,4 +274,17 @@ function initReputation(){
 
 window.PROGRESS_VIEWS=window.PROGRESS_VIEWS||{};
 window.PROGRESS_VIEWS['reputation']=initReputation;
+window.PROGRESS_GOTO_reputation=function(needle){
+ if(needle!=='委托')return false;
+ const current=view().states[n(ui.town)];
+ const candidates=townRows().filter(row=>row.active&&n(row.available)>0);
+ if(candidates.length&&(!current?.active||n(current.available)===0)){
+  ui.town=n(candidates[0].id);
+  save();
+  render();
+ }
+ const block=$('town-commission');
+ if(!block)return false;
+ return progressUI.focus(block);
+};
 })();

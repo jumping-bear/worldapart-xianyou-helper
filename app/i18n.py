@@ -264,7 +264,7 @@ EN = {
 }
 
 # ---- 界面短文案：JS 里硬编码的按钮/标签/空态，不属于游戏配置 ----
-# 这些是整串词条，运行时由 trText 精确命中；带数字的模板句式放在 output.py 的 TR_FIRST。
+# 这些是整串词条，运行时由 trText 精确命中；带数字的模板句式放在 page/translation.py 的 TR_FIRST。
 UI_TERMS = {
     "未识别物品": "Unidentified item", "未识别属性": "Unidentified stat",
     "未识别地点": "Unidentified location", "未识别璞石": "Unidentified stone",

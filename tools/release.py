@@ -244,7 +244,7 @@ def build_exe():
     return staging
 
 
-PRIVATE_ARTIFACTS = {"config.json", "仙友助手.html", "仙友助手版本.js", "仙友助手-示例.html"}
+PRIVATE_ARTIFACTS = {"config.json", "仙友助手.html", "仙友助手版本.js", "仙友助手增量.js", "仙友助手-示例.html"}
 
 
 def clean_private_artifacts():

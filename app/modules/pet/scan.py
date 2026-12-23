@@ -7,6 +7,7 @@ scan(obj, meta, state) 的 obj 是完整 gameworld 字典（含 playerModel / np
 import re
 
 from meta_update import _int
+from app.game_data.inventory import bag_slots, item_id
 
 SNAPSHOT_SCHEMA = 3
 
@@ -34,21 +35,9 @@ def _bag_counts(bag):
     """兼容 bag['items'] 为 [k, v] 列表、dict 列表或字典形态，返回 {item_id: count}。"""
     out = {}
     entries = bag.get("items") if isinstance(bag, dict) else bag
-    if isinstance(entries, dict):
-        iterable = entries.items()
-    elif isinstance(entries, list):
-        iterable = entries
-    else:
-        return out
-    for entry in iterable:
-        val = None
-        key = None
-        if isinstance(entry, (list, tuple)) and len(entry) >= 2:
-            key, val = entry[0], entry[1]
-        elif isinstance(entry, dict):
-            val = entry
+    for key, val in bag_slots(entries):
         if isinstance(val, dict):
-            iid = val.get("item_id", val.get("itemId", val.get("id", key)))
+            iid = item_id(val, key)
             cnt = val.get("count", val.get("num"))
             cnt = _as_int(cnt, 1) if cnt is not None else 1
         else:

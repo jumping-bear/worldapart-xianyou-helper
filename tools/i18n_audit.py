@@ -11,11 +11,12 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "app", "output.py")
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 
 def spans():
-    src = open(OUT, encoding="utf-8-sig").read()
+    from app.page.translation import TRANSLATION as src
 
     def block(start_marker, stop_marker):
         i = src.index(start_marker)

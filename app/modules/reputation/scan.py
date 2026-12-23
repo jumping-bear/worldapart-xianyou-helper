@@ -2,20 +2,14 @@
 """城镇声望扫描：当前声望、称号、委托完成后的跨档预测与货架解锁。"""
 import os
 
+from app.game_data.records import integer_keys as _key_map
+
 
 def _int(value, default=0):
     try:
         return int(value)
     except (TypeError, ValueError):
         return default
-
-
-def _key_map(mapping):
-    out = {}
-    if isinstance(mapping, dict):
-        for key, value in mapping.items():
-            out[_int(key)] = value
-    return out
 
 
 def _time_text(value):

@@ -370,6 +370,7 @@ function matCard(row){
       <span class="rm-badges">${badges}</span>
     </summary>
     <div class="rmbody">
+      ${entities.button('realm',row.name,LANG==='en'?'Details':'查看关联')}
       ${row.desc?`<div class="rmdesc">${esc(row.desc)}</div>`:''}
       <div class="rmline"><b>用途</b><div class="rtags">${used.map(function(u){return '<span class="rtag">'+esc(u)+'</span>'}).join('')}</div></div>
       <div class="rmline"><b>效果</b><div class="reffs">${effectChips(row)}</div></div>
@@ -578,5 +579,16 @@ document.addEventListener('click',function(e){
     setTimeout(function(){btn.textContent=MOD_LABEL[key]||'任务页'},1500);
   }
 });
+registerSearch('realm',module=>(module.materials||[]).map(row=>row.name));
+window.PROGRESS_GOTO_realm=function(name){
+  const material=(DATA.modules.realm.materials||[]).find(row=>row.name===name);
+  if(!material)return false;
+  state.realm=0;
+  state.filter='all';
+  state.q=name;
+  renderRealm();
+  const card=[...document.querySelectorAll('#realm-mats .rmat')].find(node=>node.dataset.id===String(material.id));
+  return progressUI.reveal(card,$('realm-q'));
+};
 window.PROGRESS_VIEWS['realm']=renderRealm;
 })();

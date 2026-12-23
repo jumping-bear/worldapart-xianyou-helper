@@ -537,7 +537,7 @@
       avatarHtml(c, 'rolebook-avatar-lg', map, pics) +
       '<div class="rolebook-drawer-id"><h3>' + esc(c.name) + '</h3>' +
         '<div>' + esc(c.title || '无称号') + ' · ' + esc(c.sect) + '</div>' +
-        '<div class="rolebook-drawer-sub">' + esc(c.realm) + '<span class="rolebook-id">ID ' + esc(c.id) + '</span></div>' +
+        '<div class="rolebook-drawer-sub">' + esc(c.realm) + ' ' + entities.button('rolebook', c.name, LANG==='en'?'Details':'查看关联') + '</div>' +
         (c.roles && c.roles.length ? '<div class="rolebook-drawer-roles">' + roleTags(c) + '</div>' : '') +
       '</div>' +
       '<button type="button" class="rolebook-close" aria-label="关闭">×</button></div>';
@@ -578,6 +578,7 @@
     html += section('履历', rel.length ? rel.join('') : '<p class="rolebook-note">暂无留影、话题或剧情记录。</p>');
     html += '</div>';
 
+    drawer.dataset.person = String(c.id);
     drawer.innerHTML = html;
     drawer.classList.add('open');
     if (mask) mask.classList.add('show');
@@ -765,6 +766,11 @@
       document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDrawer(); });
     }
 
+    if (drawer.classList.contains('open')) {
+      var person = npcs.find(n => String(n.id) === drawer.dataset.person);
+      if (person) openDrawer(person, meta, m.avatar_map || {}, m.avatars || {});
+      else closeDrawer();
+    }
     var grid = $('rolebook-grid');
     function openFromEvent(e) {
       var card = e.target.closest('.rolebook-card');
@@ -783,5 +789,14 @@
   }
 
   window.PROGRESS_VIEWS = window.PROGRESS_VIEWS || {};
+  registerSearch('rolebook',module=>(module.npcs||[])
+    .filter(npc=>npc&&num(npc.id)>0&&!String(npc.name||'').startsWith('匿名'))
+    .map(npc=>npc.name));
+  window.PROGRESS_GOTO_rolebook=function(name){
+    closeDrawer();
+    filters={...DEFAULTS,state:'',q:name};
+    initRolebook(DATA);
+    return progressUI.focus($('rolebook-q'));
+  };
   window.PROGRESS_VIEWS.rolebook = initRolebook;
 })();

@@ -18,6 +18,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 CJK = re.compile(r"[\u4e00-\u9fff]")
 LITERAL = re.compile(r"""'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`""", re.S)
 TAG = re.compile(r"<[^>]*>")
@@ -37,7 +39,7 @@ def source_texts():
         path = os.path.join(ROOT, "app", "modules", name, "view.js")
         if os.path.isfile(path):
             texts.append(open(path, encoding="utf-8-sig").read())
-    out = open(os.path.join(ROOT, "app", "output.py"), encoding="utf-8-sig").read()
+    from app.page.template import HTML_TEMPLATE as out
     start = out.index("const INITIAL_VERSION=")
     end = out.index("</script></body></html>", start)
     template = out[start:end]

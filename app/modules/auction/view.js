@@ -201,11 +201,20 @@ function initAuction() {
   }
   if (!sessions.some(x => x.key === activeKey)) activeKey = sessions[0].key;
   box.innerHTML = sourceHtml(m) + headHtml(rows) + warnHtml(rows) + tabsHtml(sessions)
-    + '<div id="au-body"></div>' + historyHtml(rows) + staticHtml(m);
+    + '<div id="au-body" tabindex="-1"></div>' + historyHtml(rows) + staticHtml(m);
   bindTabs();
   renderSession();
 }
 
 window.PROGRESS_VIEWS = window.PROGRESS_VIEWS || {};
 window.PROGRESS_VIEWS['auction'] = initAuction;
+window.PROGRESS_GOTO_auction = function (needle) {
+  const sessions = DATA.modules.auction?.rows?.current || [];
+  const session = sessions.find(entry => String(entry.venue_id) === String(needle));
+  const body = $('au-body');
+  if (!body || !session) return false;
+  activeKey = session.key;
+  renderSession();
+  return progressUI.focus(body);
+};
 })();
