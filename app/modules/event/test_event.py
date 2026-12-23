@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 """奇遇模块离线测试：条件解析、选项条件、剧情树分支与结局门槛、前置极性、探索属性等级与扫描。"""
 import importlib
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -249,3 +254,79 @@ def test_apply_branches_only_selected_branch_counts():
     S._apply_branches(rows)
     assert rows[0]["achieved"] is True and rows[0]["group_achieved"] is True
     assert rows[1]["branch_closed"] is True and rows[1]["branch_selected"] is False
+
+
+def test_open_ctx_passes_signature_artifact_refine_state(monkeypatch):
+    monkeypatch.setattr(S, "_load_history", lambda: {})
+    monkeypatch.setattr(S.meta_update, "_atomic_json", lambda *a, **k: None)
+    seen = []
+    orig_eval = S.acquire.evaluate
+
+    def spy_eval(tree, ctx):
+        seen.append(dict(ctx))
+        return orig_eval(tree, ctx)
+
+    monkeypatch.setattr(S.acquire, "evaluate", spy_eval)
+    meta = _base_meta()
+    save = {"playerModel": {
+        "playerName": "测试者", "combat": {"cultivate_layer_id": 1},
+        "signature_artifact": {
+            "signature_artifact_id": 1000203,
+            "signature_refine_ids": [303, 101],
+            "signature_refine_unlocked": [9],  # 旧索引集，HasRefine 不用它
+        },
+    }}
+    S.scan_event(save, meta)
+    assert seen, "acquire.evaluate should receive open_ctx"
+    assert all(c["signature_artifact"] == {"artifact_id": 1000203, "refine_ids": [101, 303]}
+               for c in seen)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node unavailable")
+def test_view_en_no_partial_cjk_mix_with_raw_names():
+    harness = r"""
+const fs=require('fs'),vm=require('vm');
+const src=fs.readFileSync(process.argv[1],'utf8');
+const qual=['凡品','高品','珍品','绝品','仙品','圣品'];
+function run(lang){
+  const els={};
+  const $=id=>els[id]||(els[id]={id,style:{},classList:{toggle:()=>{},add:()=>{},remove:()=>{}},innerHTML:'',textContent:'',value:''});
+  const ctx={window:{XY_LANG:lang},console,store:{get:(k,d)=>d,set:()=>{}},
+    DATA:{modules:{event:{rows:null,src:'t'}}},esc:s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'),
+    $,sourceHtml:()=>'',qName:q=>qual[q]||'',qClass:(q,p)=>(p||'q')+(q||0),
+    HI_QUALITY:3,QUALITY_NAMES:qual,QUALITY_COLORS:[],setTimeout:()=>{},
+    document:{querySelectorAll:()=>[],querySelector:()=>null}};
+  ctx.window.PROGRESS_VIEWS={};
+  vm.createContext(ctx);vm.runInContext(src,ctx);
+  ctx.DATA.modules.event.rows={
+    stats:{achieved:1,events:2},current_realm:1,current_realm_name:'炼气期',
+    meta_stats:{hidden_settlements:3},attr_check:{},attrs:{'1001':{name:'灵机',level:5,exp:120,next:200}},
+    reward_index:[{item:1,name:'千年梦丹',quality:4,type:'丹药',owned:0,sources:[{event:10,event_name:'测试奇遇',ending_title:'好结局',chance:100,expected:1}]}],
+    rows:[{id:10,name:'测试奇遇',realm:1,realm_name:'炼气期',achieved:false,open_status:'fail',sect_ok:true,
+      location:{conf:'exact',path:['某地']},choices:[{text:'徒手去抓',count:2}],
+      endings:[{id:1,title:'好结局',got:false,grade:1,rewards:[{item:1,name:'千年梦丹',quality:4,min:1,max:1,chance:100,owned:0}],path:['步骤一']}]}],
+  };
+  ctx.window.PROGRESS_VIEWS.event();
+  return {host:$('event').innerHTML,list:$('evlist').innerHTML};
+}
+console.log(JSON.stringify({en:run('en'),zh:run('zh')}));
+"""
+    proc = subprocess.run(["node", "-e", harness, str(Path(__file__).parent / "view.js")],
+                          text=True, capture_output=True, encoding="utf-8", timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads(proc.stdout)
+
+    def non_raw_chunks(html):
+        stripped = re.sub(r'<span[^>]*data-loc="raw"[^>]*>[\s\S]*?</span>', '', html)
+        return [c.strip() for c in re.split(r'<[^>]+>', stripped) if c.strip()]
+
+    en = data["en"]["host"] + data["en"]["list"]
+    for chunk in non_raw_chunks(en):
+        if re.search(r'[\u4e00-\u9fff]', chunk):
+            # 纯中文品质/短标签词由公共 trText 逐节点翻译；不得混数字、英文或长句拼接。
+            assert not re.search(r'[A-Za-z0-9]', chunk), chunk
+            assert len(chunk) <= 6 and '·' not in chunk and '（' not in chunk, chunk
+    assert 'data-loc="raw">千年梦丹</span>' in en and 'data-loc="raw">徒手去抓</span>' in en
+    assert '(best: ' in en and 'Achieved' in en
+    zh = data["zh"]["host"] + data["zh"]["list"]
+    assert '已达成' in zh and '（最值 ' in zh and '徒手去抓' in zh

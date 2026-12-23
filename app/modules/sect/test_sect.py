@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -345,8 +346,16 @@ if(!window.PROGRESS_GOTO_sect('兑换')||window.PROGRESS_GOTO_sect('不存在项
 // 模拟兑换后首屏与货架可兑数一致且不超过备货
 const buyBtnCount=(html.match(/data-buy=/g)||[]).length;
 if(!buyBtnCount)throw new Error('no buy buttons');
+window.XY_LANG='en';
+window.PROGRESS_VIEWS['sect']();
+const enHtml=$('sect').innerHTML;
+if(!enHtml.includes('Exchangeable (items)'))throw new Error('missing en exchange label');
+if(enHtml.includes('贡献可兑')||enHtml.includes('下期刷新')||enHtml.includes('场景顶部有'))throw new Error('zh UI mixed into en render');
 """
     harness = harness.replace("__META__", json.dumps(meta, ensure_ascii=False)) \
         .replace("__ROWS__", json.dumps(rows, ensure_ascii=False))
-    proc = subprocess.run([node, "-e", harness], capture_output=True, text=True, encoding="utf-8")
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "render_sect.js"
+        script.write_text(harness, encoding="utf-8")
+        proc = subprocess.run([node, str(script)], capture_output=True, text=True, encoding="utf-8")
     assert proc.returncode == 0, proc.stderr

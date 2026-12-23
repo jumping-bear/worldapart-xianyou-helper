@@ -3,6 +3,7 @@
  *       相邻环快捷芯片步进，避免几十环横向铺开需要一路拖拽。
  */
 (function(){
+const L=(zh,en)=>window.XY_LANG==='en'?en:zh;
 const KEY='hongchen';
 const STATUS={
   done:{label:'已完成',cls:'s-done'}, doing:{label:'进行中',cls:'s-doing'},
@@ -19,11 +20,12 @@ function statusOf(cls){return STATUS[cls]||STATUS.notstarted}
 function byId(line){const m={};(line.quests||[]).forEach(q=>m[q.id]=q);return m}
 function ringOf(q){return Number(q.depth)||1}
 // 女主此刻在哪：来自存档实时位置，不在存档就直说“不在当前世界”，不拿常驻地冒充。
-function placeText(line){
+function placeHtml(line){
   const loc=line.location||{};
-  if(!loc.present)return '不在当前世界';
-  const label=loc.path||loc.name||'位置未知';
-  return (loc.gone?'已退隐 · ':'在 ')+label;
+  if(!loc.present)return L('不在当前世界','Not in the current world');
+  const label=loc.path||loc.name||L('位置未知','Unknown location');
+  return (loc.gone?'<span>'+L('已退隐 · ','Retired · ')+'</span>':'<span>'+L('在 ','At ')+'</span>')
+    +'<span data-loc="raw">'+esc(label)+'</span>';
 }
 
 function ring(pct,color){
@@ -71,7 +73,7 @@ function nodeOptions(q){
     return '<div class="hongchen-node-opt'+cls+'" title="'+esc(o.text||'')+(o.gate&&o.gate.text?' · 需 '+esc(o.gate.text):'')+'">'
       +(o.text?'<span data-loc="raw">'+esc(o.text)+'</span>':'<span>选择</span>')+gate+'</div>';
   }).join('')
-    +(opts.length>shown.length?'<div class="hongchen-node-opt more">还有 '+(opts.length-shown.length)+' 个选项，点开看</div>':'')
+    +(opts.length>shown.length?'<div class="hongchen-node-opt more">'+L('还有 '+(opts.length-shown.length)+' 个选项，点开看',(opts.length-shown.length)+' more options, click to view')+'</div>':'')
     +'</div>';
 }
 
@@ -102,16 +104,16 @@ function nodeHtml(q,map,step){
   const sel=(CUR===q.id)?' sel':'';
   const prev=(q.prev&&map[q.prev])?map[q.prev].name:'';
   // 分支任务用“N 选 1”提示，未选的那条写成“另一条路”，绝不写“已错过”。
-  let foot=q.status_cls==='skipped'?'孤立节点 · 剧情已越过'
-    :((q.branch?'分支 · ':'')+(prev?'前置「'+esc(prev)+'」':'起点'));
-  if(q.hidden)foot+=' · 隐藏';
+  let foot=q.status_cls==='skipped'?L('孤立节点 · 剧情已越过','Detached · story passed')
+    :((q.branch?L('分支 · ','Branch · '):'')+(prev?L('前置 ','After ')+'<span data-loc="raw">'+esc(prev)+'</span>':L('起点','Start')));
+  if(q.hidden)foot+='<span>'+L(' · 隐藏',' · Hidden')+'</span>';
   let note='';
   if((q.status_cls==='unpicked'||q.status_cls==='skipped')&&q.fail_text)
     note='<div class="hongchen-node-note">'+esc(q.fail_text)+'</div>';
   const rw=rewardChips(q,2);
   return '<div class="hongchen-node '+st.cls+dim+sel+'" data-qid="'+q.id+'" data-ring="'+ringOf(q)+'" title="'+esc(q.desc||q.name)+'">'
     +'<div class="hongchen-node-top">'
-    +'<span class="hongchen-ringtag">'+(step?'第 '+step+' 步':'第 '+ringOf(q)+' 环')+'</span>'
+    +'<span class="hongchen-ringtag">'+(step?L('第 '+step+' 步','Step '+step):L('第 '+ringOf(q)+' 环','Ring '+ringOf(q)))+'</span>'
     +(hasHiReward(q)?'<span class="hongchen-hitag" title="这一步有紫色及以上品质的奖励">珍稀奖励</span>':'')
     // 未开始的任务不写状态字，避免一屏全是「未开始」；状态仍靠颜色区分。
     +'<span class="hongchen-status">'+(q.status_cls==='notstarted'?'':st.label)+'</span></div>'
@@ -122,20 +124,50 @@ function nodeHtml(q,map,step){
     +'<div class="hongchen-node-foot">'+foot+'</div></div>';
 }
 
-// 按真实前置关系画树：根任务在最左，后续任务逐级缩进，分支并列。
-// 数据全来自 prev 与分支组，游戏后续新增任务只需重导快照即可正确成树。
-function treeHtml(line,only,steps){
-  const map=byId(line);
-  const children={};
-  (line.quests||[]).forEach(q=>{
-    if(only&&!only[q.id])return;
-    const p=(q.prev&&map[q.prev]&&(!only||only[q.prev]))?q.prev:0;
-    (children[p]=children[p]||[]).push(q);
+// 树边关系：主前置 q.prev + 分支汇合边（edges 里 kind='merge' 与 branches.member_next）。
+// 汇合任务在配置里常是 prev=0（被当成根），只有把汇合父边补上才能挂回分支下面并做多根去重。
+function treeRelations(line,only){
+  const map=byId(line), quests=(line.quests||[]).filter(q=>!only||only[q.id]);
+  const parents={}, children={};
+  quests.forEach(q=>{parents[q.id]=[];children[q.id]=[]});
+  quests.forEach(q=>{
+    if(q.prev&&map[q.prev]&&parents[q.prev]&&q.prev!==q.id)parents[q.id].push(q.prev);
   });
-  const seen={};
+  const links=[];
+  (line.edges||[]).forEach(e=>{if(e&&e.kind==='merge')links.push([Number(e.from),Number(e.to)])});
+  (line.branches||[]).forEach(b=>{
+    const mn=(b&&b.member_next)||{};
+    Object.keys(mn).forEach(m=>(mn[m]||[]).forEach(t=>links.push([Number(m),Number(t)])));
+  });
+  const linked={};
+  links.forEach(lk=>{
+    const f=lk[0], t=lk[1], key=f+'>'+t;
+    if(!parents[f]||!parents[t]||f===t||linked[key])return;
+    linked[key]=1;
+    if(parents[t].indexOf(f)<0)parents[t].push(f);
+  });
+  quests.forEach(q=>{
+    if(!parents[q.id].length)(children[0]=children[0]||[]).push(q);
+    parents[q.id].forEach(p=>children[p].push(q));
+  });
+  return {map:map,parents:parents,children:children};
+}
+
+// 按真实前置与汇合关系画树：首次出现完整展开，再次出现的汇合任务只给引用条目，点击跳回首次卡片。
+function treeHtml(line,only,steps,rendered){
+  const rel=treeRelations(line,only);
+  const map=rel.map, children=rel.children;
+  rendered=rendered||{};
   const levelOf=d=>Math.min(d,6);
-  function renderFrom(parentId,depth){
-    const kids=(children[parentId]||[]).filter(q=>!seen[q.id]);
+  function refHtml(q){
+    return '<div class="hongchen-merge-ref-wrap"><button type="button" class="hongchen-merge-ref" data-ref-qid="'+q.id
+      +'" title="'+esc(L('跳到该任务首次展开的位置','Jump to first expanded card'))+'">'
+      +'<span>↪ </span><span>'+L('汇合至此：','Converges here: ')+'</span>'
+      +'<span class="hongchen-merge-ref-nm" data-loc="raw">'+esc(q.name)+'</span>'
+      +'<span class="hongchen-merge-ref-hint">'+L('（见上方展开）','(see first card above)')+'</span></button></div>';
+  }
+  function renderFrom(parentId,depth,path){
+    const kids=(children[parentId]||[]).filter(q=>!path[q.id]);
     if(!kids.length)return '';
     const groups=[], groupMap={};
     kids.forEach(q=>{
@@ -145,26 +177,34 @@ function treeHtml(line,only,steps){
     });
     let html='';
     groups.forEach(group=>{
+      const cards=[], fresh={};
+      group.forEach(q=>{
+        if(rendered[q.id])cards.push(refHtml(q));
+        else{rendered[q.id]=1;fresh[q.id]=1;cards.push(nodeHtml(q,map,steps&&steps[q.id]));}
+      });
       if(group.length>1){
         html+='<div class="hongchen-tree-branch" style="--lv:'+levelOf(depth)+'">'
-          +'<span class="hongchen-tree-fork">⑂ 分支 '+group.length+' 选 1</span>'
-          +'<div class="hongchen-node-grid">'+group.map(q=>{seen[q.id]=1;return nodeHtml(q,map,steps&&steps[q.id])}).join('')+'</div></div>';
-        group.forEach(q=>{html+=renderFrom(q.id,depth+1)});
+          +'<span class="hongchen-tree-fork">'+L('⑂ 分支 ','⑂ Branch ')+group.length+' '+L('选 1','choose 1')+'</span>'
+          +'<div class="hongchen-node-grid">'+cards.join('')+'</div></div>';
       }else{
-        const q=group[0];
-        seen[q.id]=1;
-        html+='<div class="hongchen-tree-lv" style="--lv:'+levelOf(depth)+'">'+nodeHtml(q,map,steps&&steps[q.id])+'</div>';
-        html+=renderFrom(q.id,depth+1);
+        html+='<div class="hongchen-tree-lv" style="--lv:'+levelOf(depth)+'">'+cards[0]+'</div>';
       }
+      // 引用条目不再向下展开子树；path 仅防环（已在当前祖先链上的节点不重复画）。
+      group.forEach(q=>{
+        if(!fresh[q.id])return;
+        path[q.id]=1;
+        html+=renderFrom(q.id,depth+1,path);
+        delete path[q.id];
+      });
     });
     return html;
   }
-  let html=renderFrom(0,0);
-  // 兜底：prev 指向线外任务或形成环时，单独列出来，绝不静默丢任务。
-  const rest=(line.quests||[]).filter(q=>!seen[q.id]&&(!only||only[q.id]));
+  let html=renderFrom(0,0,{});
+  // 兜底：prev 指向线外或形成孤立环导致没画到的节点，全部完整列出，绝不静默丢任务。
+  const rest=(line.quests||[]).filter(q=>!rendered[q.id]&&(!only||only[q.id]));
   if(rest.length){
-    html+='<div class="hongchen-tree-loose"><div class="hongchen-tree-fork">未挂到主线的任务</div>'
-      +'<div class="hongchen-node-grid">'+rest.map(q=>{seen[q.id]=1;return nodeHtml(q,map,steps&&steps[q.id])}).join('')+'</div></div>';
+    html+='<div class="hongchen-tree-loose"><div class="hongchen-tree-fork">'+L('未挂到主线的任务','Tasks not linked to main line')+'</div>'
+      +'<div class="hongchen-node-grid">'+rest.map(q=>{rendered[q.id]=1;return nodeHtml(q,map,steps&&steps[q.id])}).join('')+'</div></div>';
   }
   return html;
 }
@@ -172,11 +212,7 @@ function treeHtml(line,only,steps){
 // 一条角色线里其实有多条互不相连的任务链。玩家能理解的是“故事线 + 第几步”，
 // 而不是抽象的第 N 环；所以按根任务拆成故事线，各自从第 1 步开始编号。
 function chainsOf(line){
-  const map=byId(line), kids={}, all=[];
-  (line.quests||[]).forEach(q=>{
-    const p=(q.prev&&map[q.prev])?q.prev:0;
-    (kids[p]=kids[p]||[]).push(q); all.push(q);
-  });
+  const kids=treeRelations(line).children, all=line.quests||[];
   const seen={};
   function walk(q){
     const out=[q]; seen[q.id]=1;
@@ -209,16 +245,18 @@ function storyStatusText(c){
   return '未开始';
 }
 
-function storySection(c,open){
+function storySection(c,open,rendered){
   const st=statusOf(c.status);
   const ids={}; c.nodes.forEach(n=>{ids[n.id]=1});
-  const next=c.next?'<div class="hongchen-story-next">下一步：<b>'+esc(c.next.name)+'</b></div>':'';
+  const next=c.next?'<div class="hongchen-story-next"><span>'+L('下一步：','Next: ')+'</span><b data-loc="raw">'+esc(c.next.name)+'</b></div>':'';
+  const titleHtml=c.root?'<span class="hongchen-story-name" data-loc="raw">'+esc(c.title)+'</span>'
+    :'<span class="hongchen-story-name">'+L('未挂到故事线的任务','Unlinked tasks')+'</span>';
   return '<details class="hongchen-story'+(c.branchOnly?' is-branch':'')+'" data-chain="'+(c.root?c.root.id:'loose')+'"'
     +(open?' open':'')+'>'
     +'<summary><span class="hongchen-dot '+st.cls+'"></span>'
-    +'<span class="hongchen-story-name">'+esc(c.title)+'</span>'
+    +titleHtml
     +'<span class="hongchen-story-meta">'+c.done+'/'+c.total+' 步 · '+storyStatusText(c)+'</span></summary>'
-    +'<div class="hongchen-story-body">'+next+'<div class="hongchen-tree">'+treeHtml(c.line,ids,c.step)+'</div></div></details>';
+    +'<div class="hongchen-story-body">'+next+'<div class="hongchen-tree">'+treeHtml(c.line,ids,c.step,rendered)+'</div></div></details>';
 }
 
 function storiesHtml(line){
@@ -226,8 +264,9 @@ function storiesHtml(line){
   const mains=chains.filter(c=>!c.branchOnly), branches=chains.filter(c=>c.branchOnly);
   // 默认展开有进度的故事线；都没有进度时展开第一条，其余收起，避免一屏铺满几十个未开始任务。
   const active=mains.filter(c=>['doing','ready'].indexOf(c.status)>=0)[0]||mains[0]||null;
+  const rendered={};
   let html='<div class="hongchen-stories">';
-  mains.forEach(c=>{c.line=line;html+=storySection(c,c===active)});
+  mains.forEach(c=>{c.line=line;html+=storySection(c,c===active,rendered)});
   if(branches.length){
     const body=branches.map(c=>{
       c.line=line;
@@ -337,16 +376,16 @@ function triggerHtml(q,line){
   });});
   let wayHtml='';
   if(labels.length){
-    wayHtml='<span>通过对话选项</span>'+labels.slice(0,2).map(t=>'<span data-loc="raw">「'+esc(t)+'」</span>').join('')+'<span>接取</span>';
+    wayHtml='<span>'+L('通过对话选项','Via dialogue option ')+'</span>'+labels.slice(0,2).map(t=>'<span data-loc="raw">「'+esc(t)+'」</span>').join('')+'<span>'+L('接取',' to accept')+'</span>';
   }else if(src===1){
-    wayHtml=giver?'<span>与「</span><span data-loc="raw">'+esc(giver)+'</span><span>」对话接取</span>':'<span>与剧情人物对话接取</span>';
+    wayHtml=giver?'<span>'+L('与 ','Talk to ')+'</span><span data-loc="raw">'+esc(giver)+'</span><span>'+L(' 对话接取',' to accept')+'</span>':'<span>'+L('与剧情人物对话接取','Talk to a story NPC to accept')+'</span>';
   }else{
-    wayHtml='<span>'+(q.prev?'完成前置剧情后触发':'随剧情推进自动触发')+'</span>';
+    wayHtml='<span>'+(q.prev?L('完成前置剧情后触发','Triggers after prerequisite story'):L('随剧情推进自动触发','Auto-triggers with story progress'))+'</span>';
   }
   let prevHtml='';
   if(q.prev){
     const p=map[q.prev];
-    prevHtml=p?('<span>先完成 </span><button type="button" class="hongchen-jump" data-jump="'+p.id
+    prevHtml=p?('<span>'+L('先完成 ','Complete first: ')+'</span><button type="button" class="hongchen-jump" data-jump="'+p.id
         +'" title="跳到该任务" data-loc="raw">'+esc(p.name)+'</button>'
         +'<em class="hongchen-tr-state '+statusOf(p.status_cls).cls+'">'+statusOf(p.status_cls).label+'</em>')
       :'<span>先走完上一段剧情</span>';
@@ -388,12 +427,12 @@ function inspectHtml(q,line){
   const optRows=(q.options||[]).filter(o=>o);
   const optHtml=optRows.length?'<div class="hongchen-igates"><b>选项条件一览</b>'+optRows.map(o=>{
       const to=(o.to||[]).map(id=>map[id]?'<span data-loc="raw">'+esc(map[id].name)+'</span>':null).filter(Boolean);
-      const gt=o.gate&&o.gate.text?'<span>'+esc(o.gate.text)+'</span>':'<span>无门槛</span>';
+      const gt=o.gate&&o.gate.text?'<span>'+esc(o.gate.text)+'</span>':'<span>'+L('无门槛','No gate')+'</span>';
       const cls=o.gate?(o.check&&o.check.ok===true?' ok':(o.check&&o.check.ok===false?' no':'')):'';
       return '<span class="hongchen-badge gate'+cls+'">'
-        +(o.text?'<span data-loc="raw">'+esc(o.text)+'</span>':'<span>选择</span>')
+        +(o.text?'<span data-loc="raw">'+esc(o.text)+'</span>':'<span>'+L('选择','Option')+'</span>')
         +(to.length?'<span> → </span>'+to.join('<span> / </span>'):'')
-        +'<span>（需 </span>'+gt+'<span>）</span>'
+        +'<span>'+L('（需 ',' (needs ')+'</span>'+gt+'<span>'+L('）',')')+'</span>'
         +(o.gate?gateValHtml(o.check,'option'):'')+'</span>';
     }).join('')+'</div>':'';
   const nextNames=(q.next||[]).map(id=>map[id]?map[id].name:'').filter(Boolean);
@@ -440,7 +479,7 @@ function panelHtml(line){
     +'<div class="hongchen-panel-head"><div><b data-loc="raw">'+esc(line.name)+'</b><span> · 情缘任务线</span>'
     +'<span class="hongchen-panel-place'+((line.location&&line.location.gone)?' is-gone':'')
     +((line.location&&line.location.present)?'':' is-away')+'" title="存档里的实时位置">'
-    +esc(placeText(line))+'</span>'
+    +placeHtml(line)+'</span>'
     +((line.open&&line.open.text)?'<span class="hongchen-panel-open" title="整条线的开启条件">'+esc(openText(line))+'</span>':'')
     +'<span class="hongchen-panel-sum">'+esc(headline)+'</span></div>'
     +'<button type="button" class="hongchen-close" title="收起">×</button></div>'
@@ -468,7 +507,7 @@ function render(host,stats){
       +'<span class="hongchen-cinfo"><span class="hongchen-name" data-loc="raw">'+esc(line.name)+'</span>'
       +'<span class="hongchen-place'+((line.location&&line.location.gone)?' is-gone':'')
       +((line.location&&line.location.present)?'':' is-away')+'" title="存档里的实时位置">'
-      +esc(placeText(line))+'</span>'
+      +placeHtml(line)+'</span>'
       +'<span class="hongchen-cardmeta">'+(started
         ?('已完成 '+(p.done||0)+'/'+(p.base||p.total||0)+(p.ready?' · <b class="hongchen-ready-count">可接取 '+p.ready+'</b>':''))
         :('尚未开启 · 共 '+(p.base||p.total||0)+' 个节点'))+'</span>'
@@ -534,11 +573,25 @@ function applyVisibility(host){
     const q=map[Number(el.getAttribute('data-qid'))];
     el.classList.toggle('dim',q?isDim(q):false);
   });
+  host.querySelectorAll('.hongchen-merge-ref').forEach(function(el){
+    const q=map[Number(el.getAttribute('data-ref-qid'))];
+    el.classList.toggle('dim',q?isDim(q):false);
+  });
   if(QUERY||FILTER!=='all'){
     host.querySelectorAll('details.hongchen-story').forEach(function(d){
       if(d.querySelector('.hongchen-node:not(.dim)'))d.open=true;
     });
   }
+}
+
+// 汇合引用条目：展开首次卡片所在故事线，平滑滚到首次完整卡片并短暂高亮（不整页重绘）。
+function focusFirstNode(host,qid){
+  openStoryFor(host,qid);
+  const node=host.querySelector('.hongchen-node[data-qid="'+qid+'"]');
+  if(!node)return;
+  if(node.scrollIntoView)node.scrollIntoView({behavior:'smooth',block:'center'});
+  node.classList.add('hongchen-flash');
+  setTimeout(function(){node.classList.remove('hongchen-flash')},1800);
 }
 
 // 跳到指定任务节点：选中并就地展开详情。
@@ -587,6 +640,8 @@ function init(){
     const toggle=e.target.closest('.hongchen-remain-toggle');
     if(toggle){REMAIN=!REMAIN;const box=toggle.closest('.hongchen-remain');
       if(box)box.classList.toggle('is-fold',!REMAIN);toggle.textContent=REMAIN?'收起':'展开';return}
+    const mref=e.target.closest('.hongchen-merge-ref');
+    if(mref){focusFirstNode(host,Number(mref.getAttribute('data-ref-qid')));return}
     const jump=e.target.closest('[data-jump]');
     if(jump){jumpTo(host,stats,Number(jump.getAttribute('data-jump')));return}
     const node=e.target.closest('.hongchen-node');

@@ -103,7 +103,7 @@ function dashboardHtml(rows){
  return `<div class="rep-actions">
   <div class="rep-action primary"><div class="k">${esc(L('顺路可做委托','Commission tasks'))}</div><div class="v">${num(totals.available_tasks)} ${esc(L('条可接','open'))}</div><div class="s">${num(pending)} ${esc(L('待提交','ready'))} · ${num(accepted)} ${esc(L('进行中','active'))}${routeSpots?` · ${num(routeSpots)} ${esc(L('处顺路','route spots'))}`:''}</div></div>
   <div class="rep-action" id="rep-card-goods"><div class="k">${esc(L('未解锁商店物品','Locked shop items'))}</div><div class="v">${totals.goods_total==null?'—':(locked?`${num(locked)} ${esc(L('种',''))}`:esc(L('已全部解锁','All unlocked')))}</div><div class="s">${locked?`${esc(L('做完本期再解锁','Unlock after tasks'))} ${num(afterUnlock)} ${esc(L('种',''))}${easiest?` · ${esc(L('最近差','Closest gap'))} ${num(easiest.gap)}`:''}`:esc(L('各城镇货架均已解锁','Unlocked in all towns'))}</div></div>
-  <div class="rep-action"><div class="k">${esc(L('保底可跨档城镇','Guaranteed tier-ups'))}</div><div class="v">${num(cross.length)} ${esc(L('城',''))}</div><div class="s">${cross.length?`<span data-loc="raw">${esc(cross.slice(0,3).map(r=>r.name).join('、'))}</span>`:esc(L('完成本期仍不跨档','No tier-up this month'))}</div></div>
+  <div class="rep-action"><div class="k">${esc(L('保底可跨档城镇','Guaranteed tier-ups'))}</div><div class="v">${num(cross.length)} ${esc(L('城',''))}</div><div class="s">${cross.length?cross.slice(0,3).map(r=>rawSpan(r.name)).join('、'):esc(L('完成本期仍不跨档','No tier-up this month'))}</div></div>
   <div class="rep-action"><div class="k">${esc(L('最高城镇','Highest town'))}</div><div class="v">${highest.name?rawSpan(highest.name):'—'}</div><div class="s">${esc(L('声望','Reputation'))} ${num(highest.reputation)} · ${esc(L('已解锁货架','Unlocked shelves'))} ${num(totals.unlocked_shelf)} ${esc(L('城',''))}</div></div>
  </div>
  <div class="rep-stats">
@@ -232,13 +232,13 @@ function offersHtml(row){
     ${offer.location?rawSpan(offer.location):''}
     ${offer.target?`<span>${esc(actionLabel(offer.action))} ${rawSpan(offer.target)}${offer.count?` ×${num(offer.remaining>0&&offer.remaining<offer.count?offer.remaining:offer.count)}`:''}${offer.quality?` · <span data-loc="raw">${esc(offer.quality)}</span>`:''}</span>`:''}
     ${offer.accepted&&offer.progress_target?`<span>${esc(L('进度','Progress'))} ${num(offer.progress_now)}/${num(offer.progress_target)}</span>`:''}
-    ${offer.submit_npc_name?`<span>${esc(L('交付','Submit'))}：${rawSpan(offer.submit_npc_name)}</span>`:''}
+     ${offer.submit_npc_name?`<span>${esc(L('交付：','Submit: '))}${rawSpan(offer.submit_npc_name)}</span>`:''}
    </div>
   </div>`).join(''):`<div class="rep-empty">${esc(q?L('没有匹配的委托','No matching tasks'):(row.active?L('本期没有委托记录，等待下次刷新','No commission records yet'):L('该城镇未开放委托','Commissions not open in this town')))}</div>`;
  const submitted=row.submitted||[];
  const subHtml=submitted.length?`<details class="rep-submitted"><summary>${esc(L('已提交 '+submitted.length+' 条（下期刷新移除）','Submitted '+submitted.length))}</summary>${submitted.map(o=>`<div>${cfgText(o.name,'未识别任务','Unknown quest')}</div>`).join('')}</details>`:'';
  return `<div class="rep-block" id="town-commission" tabindex="-1">
-  <div class="rep-head">${esc(L('本期委托','Town commissions'))}<span>${num(row.available)} ${esc(L('可接','open'))} · ${num(row.accepted)} ${esc(L('进行中','active'))}${row.max_accepted?` · ${esc(L('委托位剩 '+n(row.slots_left)+'/'+n(row.max_accepted),'Slots left '+n(row.slots_left)+'/'+n(row.max_accepted)))}`:''}${row.refresh?` · ${esc(L('记录刷新 '+row.refresh,'Refreshed '+row.refresh))}`:''}</span></div>
+  <div class="rep-head">${esc(L('本期委托','Town commissions'))}<span>${num(row.available)} ${esc(L('可接','open'))} · ${num(row.accepted)} ${esc(L('进行中','active'))}${row.max_accepted?` · ${esc(L('委托位剩 '+n(row.slots_left)+'/'+n(row.max_accepted),'Slots left '+n(row.slots_left)+'/'+n(row.max_accepted)))}`:''}${row.refresh?` · <span>${esc(L('记录刷新 ','Refreshed '))}</span><span data-loc="raw">${esc(row.refresh)}</span>`:''}</span></div>
   ${body}${subHtml}
  </div>`;
 }
@@ -265,17 +265,17 @@ function townHeaderHtml(row){
  const cross=(row.crossed||[]).map(item=>badge(L('保底跨档 ','Guaranteed ')+n(item.rep),'warn')).join('');
  const maybe=(row.crossed_maybe||[]).length?badge(L('有机会再跨 '+row.crossed_maybe.length+' 档','Possible +'+row.crossed_maybe.length)):''; 
  const scene=row.scene_name||((view().configTowns[n(row.id)]||{}).scene_name)||'';
- const entry=row.entry_label||'委托';
- return `<div class="rep-town-head">
-  <div class="rep-town-title">${cfgText(row.name,'未识别城镇','Unknown town')}${row.title&&row.title!=='尚无称号'?rawSpan(row.title):badge(L('尚无称号','No title'),'')}${row.active?'':badge(L('未开放','Closed'),'off')}${cross}${maybe}${row.refresh_due?badge(L('已跨月待刷新','Refresh due'),'warn'):''}</div>
-  <div class="rep-town-stats">
-   <span>${esc(L('当前','Now'))} <b>${num(row.reputation)}</b></span>
-   <span>${esc(L('保底完成后','After tasks'))} <b>${num(row.after)}</b></span>
-   <span>${esc(L('可接','Open'))} <b>${num(row.available)}</b></span>
-   <span>${esc(L('待提交','Ready'))} <b>${num(row.pending||0)}</b></span>
-   <span>${esc(L('进行中','Doing'))} <b>${num(Math.max(0,n(row.accepted)-n(row.pending||0)))}</b></span>
-  </div>
-  ${scene?`<div class="rep-entry-tip">${esc(L('接取位置','Where to accept'))}：<span data-loc="raw">${esc(scene)}</span> · ${esc(L('场景按钮','button'))}「${rawSpan(entry)}」 · ${esc(L('按游戏月刷新，跨月后进游戏打开面板即刷新','Refreshes monthly; open panel in game to refresh'))}</div>`:''}
+  const entryHtml=row.entry_label?rawSpan(row.entry_label):`<span>${esc(L('委托','Commission'))}</span>`;
+  return `<div class="rep-town-head">
+   <div class="rep-town-title">${cfgText(row.name,'未识别城镇','Unknown town')}${row.title&&row.title!=='尚无称号'?rawSpan(row.title):badge(L('尚无称号','No title'),'')}${row.active?'':badge(L('未开放','Closed'),'off')}${cross}${maybe}${row.refresh_due?badge(L('已跨月待刷新','Refresh due'),'warn'):''}</div>
+   <div class="rep-town-stats">
+    <span>${esc(L('当前','Now'))} <b>${num(row.reputation)}</b></span>
+    <span>${esc(L('保底完成后','After tasks'))} <b>${num(row.after)}</b></span>
+    <span>${esc(L('可接','Open'))} <b>${num(row.available)}</b></span>
+    <span>${esc(L('待提交','Ready'))} <b>${num(row.pending||0)}</b></span>
+    <span>${esc(L('进行中','Doing'))} <b>${num(Math.max(0,n(row.accepted)-n(row.pending||0)))}</b></span>
+   </div>
+   ${scene?`<div class="rep-entry-tip">${esc(L('接取位置：','Where to accept: '))}<span data-loc="raw">${esc(scene)}</span> · ${esc(L('场景按钮 ','Button '))}${entryHtml} · ${esc(L('按游戏月刷新，跨月后进游戏打开面板即刷新','Refreshes monthly; open panel in game to refresh'))}</div>`:''}
  </div>`;
 }
 
@@ -366,11 +366,35 @@ function townTable(){
  return `<div class="rep-head">${esc(L('城镇总表','Town overview'))}<span>${num(list.length)} ${esc(L('个城镇 · 点击行查看委托与货架','towns · click row to view'))}</span></div><div class="rep-table">${head}${body}</div>`;
 }
 
+function warnText(text){
+ const s=String(text||'');
+ let m;
+ if((m=s.match(/^([\s\S]+?) 未匹配到城镇声望奖励物品，委托声望收益可能显示为 0$/))){
+  return L(m[1]+' 未匹配到城镇声望奖励物品，委托声望收益可能显示为 0',m[1]+' has no matching town reputation reward item; commission reputation rewards may show 0');
+ }
+ if((m=s.match(/^([\s\S]+?) 有委托但未配置声望货架$/))){
+  return L(m[1]+' 有委托但未配置声望货架',m[1]+' has commissions but no reputation shelf configured');
+ }
+ if((m=s.match(/^([\s\S]+?) 有货架但未配置委托势力$/))){
+  return L(m[1]+' 有货架但未配置委托势力',m[1]+' has a reputation shelf but no commission faction configured');
+ }
+ if((m=s.match(/^有 (\d+) 个存档城镇声望未在城镇表中找到（可能已随游戏版本调整）$/))){
+  return L(s,m[1]+' saved town reputation entries not found in town table (may have changed with game version)');
+ }
+ if((m=s.match(/^([\s\S]+?) 有 (\d+) 条本期委托不在当前委托池中（可能已轮换）$/))){
+  return L(s,m[1]+': '+m[2]+' offered commissions this period are no longer in the current commission pool (may have rotated)');
+ }
+ if((m=s.match(/^([\s\S]+?) 有 (\d+) 条已接委托不在当前委托池中$/))){
+  return L(s,m[1]+': '+m[2]+' accepted commissions are no longer in the current commission pool');
+ }
+ return s;
+}
+
 function tipsHtml(rows){
  const v=view();
  const list=[].concat(rows.warnings||[],v.config.warnings||[],DATA.modules.reputation.config_warnings||[]);
  if(!list.length)return '';
- return `<details class="rep-warn"><summary>${esc(L('数据提示','Data notes'))} ${num(list.length)}</summary>${list.map(text=>`<div>${esc(text)}</div>`).join('')}</details>`;
+ return `<details class="rep-warn"><summary>${esc(L('数据提示','Data notes'))} ${num(list.length)}</summary>${list.map(text=>`<div>${esc(warnText(text))}</div>`).join('')}</details>`;
 }
 
 function render(){

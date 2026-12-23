@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """红尘模块离线单测：全部使用合成配置与合成存档，不访问游戏目录或玩家存档。"""
 import importlib
+import json
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -298,3 +302,143 @@ def test_next_filled_for_legacy_snapshot():
     res = scan_mod.scan({"playerModel": {}}, meta_legacy)
     q1 = res["rows"][0]["quests"][0]
     assert q1["next"] == [2]
+
+
+_HONGCHEN_VIEW_VM_JS = r"""
+const fs=require('fs'), vm=require('vm');
+const VIEW_SOURCE=__VIEW_JS_JSON__;
+function makeHost(){
+  const listeners={};
+  const stubDetails=[];
+  let cardEl=null;
+  return {
+    innerHTML:'',
+    addEventListener(type,fn){(listeners[type]=listeners[type]||[]).push(fn)},
+    querySelector(sel){
+      const m=sel.match(/\.hongchen-node\[data-qid="(\d+)"\]/);
+      if(m){const id=Number(m[1]);
+        if(!cardEl||cardEl.qid!==id)cardEl={qid:id,scrolled:null,classes:new Set(),
+          scrollIntoView(opt){this.scrolled=opt},
+          classList:{add(c){cardEl.classes.add(c)},remove(c){cardEl.classes.delete(c)}}};
+        return cardEl;
+      }
+      return null;
+    },
+    querySelectorAll(sel){return sel==='details.hongchen-story'?stubDetails:[]},
+    listeners, stubDetails, getCard(){return cardEl},
+  };
+}
+function renderLine(line){
+  const host=makeHost(), timers=[];
+  const storeData={'hongchen.open':line.group,'hongchen.filter':'all'};
+  const sandbox={
+    console, window:{XY_LANG:'zh',PROGRESS_VIEWS:{}},
+    DATA:{modules:{hongchen:{rows:{rows:[line],stats:{lines:1,quests:line.quests.length}}}}},
+    $:id=>id==='hongchen'?host:null,
+    esc:v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
+    qClass:()=>'', sourceHtml:()=>'',
+    store:{get:(k,d)=>storeData[k]===undefined?d:storeData[k],set:(k,v)=>{storeData[k]=v}},
+    document:{createElement:()=>({className:'',innerHTML:''})},
+    setTimeout:(fn)=>{timers.push(fn);return timers.length},
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(VIEW_SOURCE,sandbox);
+  sandbox.window.PROGRESS_VIEWS.hongchen();
+  return {host,html:host.innerHTML,timers,
+    clickRef(qid){
+      const refBtn={getAttribute:()=>String(qid)};
+      const evt={target:{closest:sel=>sel==='.hongchen-merge-ref'?refBtn:null}};
+      host.listeners.click.forEach(fn=>fn(evt));
+    }};
+}
+const fullCount=(html,id)=>(html.match(new RegExp('<div class="hongchen-node [^"]*" data-qid="'+id+'"','g'))||[]).length;
+const refCount=(html,id)=>(html.match(new RegExp('data-ref-qid="'+id+'"','g'))||[]).length;
+
+// 1) 两路分支汇入同一汇合任务（prev=0，merge 边指向两个成员），后续两级子树
+const conv={
+  group:'g1', name:'测试女主', progress:{done:1,base:6,total:6,pct:17}, remaining:null,
+  edges:[{from:2,to:4,kind:'merge'},{from:3,to:4,kind:'merge'}], branches:[],
+  quests:[
+    {id:1,name:'序章',prev:0,depth:1,status_cls:'done',rewards:[],options:[],gates:[]},
+    {id:2,name:'路甲',prev:1,depth:2,branch:true,branch_key:'bk',status_cls:'done',rewards:[],options:[],gates:[]},
+    {id:3,name:'路乙',prev:1,depth:2,branch:true,branch_key:'bk',status_cls:'ready',rewards:[],options:[],gates:[]},
+    {id:4,name:'汇合点',prev:0,depth:1,status_cls:'notstarted',rewards:[{name:'汇合专属奖励',min:1,max:2,quality:4}],options:[],gates:[]},
+    {id:5,name:'汇合后续',prev:4,depth:2,status_cls:'notstarted',rewards:[],options:[],gates:[]},
+    {id:6,name:'汇合再后续',prev:5,depth:3,status_cls:'notstarted',rewards:[],options:[],gates:[]},
+  ],
+};
+const convSnapshot=JSON.stringify(conv);
+const r1=renderLine(conv);
+const out={convErrors:[],singleErrors:[],cycleErrors:[]};
+for(const id of [1,2,3,4,5,6])if(fullCount(r1.html,id)!==1)out.convErrors.push('full card count wrong for '+id+': '+fullCount(r1.html,id));
+if(refCount(r1.html,4)!==1)out.convErrors.push('merge target ref count expected 1, got '+refCount(r1.html,4));
+if(refCount(r1.html,5)!==0||refCount(r1.html,6)!==0)out.convErrors.push('ref must not re-expand subtree');
+if((r1.html.match(/<span data-loc="raw">汇合专属奖励<\/span>/g)||[]).length!==1)out.convErrors.push('merge reward duplicated');
+const mRef=r1.html.match(/<button type="button" class="hongchen-merge-ref"[\s\S]*?<\/button>/);
+if(!mRef)out.convErrors.push('missing ref button');
+else{
+  if(mRef[0].indexOf('hongchen-rw')>=0||mRef[0].indexOf('汇合专属奖励')>=0)out.convErrors.push('ref renders rewards');
+  if(mRef[0].indexOf('data-loc="raw"')<0)out.convErrors.push('ref quest name missing raw attr');
+}
+if(JSON.stringify(conv)!==convSnapshot)out.convErrors.push('line data / progress mutated');
+// 点击引用条目 -> 平滑滚动到首次完整卡片并短暂高亮
+r1.host.stubDetails.push({open:false,querySelector:sel=>sel.indexOf('data-qid="4"')>=0?{}:null});
+r1.clickRef(4);
+const card=r1.host.getCard();
+if(!card||!card.scrolled||card.scrolled.behavior!=='smooth')out.convErrors.push('ref click did not smooth scroll to first card');
+if(card&&!card.classes.has('hongchen-flash'))out.convErrors.push('flash class not added on jump');
+if(r1.timers.length<2)out.convErrors.push('no timer to clear highlight');
+r1.timers.forEach(fn=>fn());
+if(card&&card.classes.has('hongchen-flash'))out.convErrors.push('flash class not removed after timeout');
+
+// 2) 单链任务显示不受影响：无引用条目、步号保持 1/2/3、顺序不变
+const single={group:'g1',name:'单链',progress:{done:0,base:3,total:3,pct:0},quests:[
+  {id:10,name:'第一步任务',prev:0,status_cls:'done',rewards:[],options:[],gates:[]},
+  {id:20,name:'第二步任务',prev:10,status_cls:'notstarted',rewards:[],options:[],gates:[]},
+  {id:30,name:'第三步任务',prev:20,status_cls:'notstarted',rewards:[],options:[],gates:[]},
+]};
+const r2=renderLine(single);
+for(const id of [10,20,30])if(fullCount(r2.html,id)!==1)out.singleErrors.push('single chain full count wrong for '+id);
+if(r2.html.indexOf('data-ref-qid')>=0)out.singleErrors.push('single chain produced ref entry');
+const steps=['第 1 步','第 2 步','第 3 步'].map(t=>r2.html.indexOf(t));
+if(!(steps[0]>=0&&steps[0]<steps[1]&&steps[1]<steps[2]))out.singleErrors.push('single chain step order/labels broken');
+
+// 3) 环与未访问节点不隐藏、不死循环
+const cyc={group:'g1',name:'环测试',progress:{done:0,base:4,total:4,pct:0},quests:[
+  {id:40,name:'根任务',prev:0,status_cls:'notstarted',rewards:[],options:[],gates:[]},
+  {id:41,name:'子任务',prev:40,status_cls:'notstarted',rewards:[],options:[],gates:[]},
+  {id:30,name:'孤立环甲',prev:31,status_cls:'notstarted',rewards:[],options:[],gates:[]},
+  {id:31,name:'孤立环乙',prev:30,status_cls:'notstarted',rewards:[],options:[],gates:[]},
+]};
+// 41 通过汇合边指回祖先 40，同时 40 在 path 中不可无限递归
+cyc.edges=[{from:41,to:40,kind:'merge'}];
+const r3=renderLine(cyc);
+for(const id of [40,41,30,31])if(fullCount(r3.html,id)!==1)out.cycleErrors.push('cycle node missing or duplicated: '+id+' count '+fullCount(r3.html,id));
+
+console.log(JSON.stringify(out));
+"""
+
+
+def _run_hongchen_vm(tmp_path):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not available")
+    view_js = Path(__file__).with_name("view.js").read_text(encoding="utf-8")
+    script = tmp_path / "hongchen_view_vm.js"
+    script.write_text(_HONGCHEN_VIEW_VM_JS.replace("__VIEW_JS_JSON__", json.dumps(view_js)),
+                      encoding="utf-8")
+    proc = subprocess.run([node, str(script)], capture_output=True, text=True,
+                          encoding="utf-8", timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def test_converge_tree_dedup_and_reference_jump(tmp_path):
+    out = _run_hongchen_vm(tmp_path)
+    assert out["convErrors"] == []
+    assert out["cycleErrors"] == []
+
+
+def test_single_chain_tree_unchanged(tmp_path):
+    out = _run_hongchen_vm(tmp_path)
+    assert out["singleErrors"] == []

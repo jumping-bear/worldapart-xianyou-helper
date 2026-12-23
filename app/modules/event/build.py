@@ -2099,8 +2099,13 @@ def build_event(tables):
         "min": _int(_const.get("ATTR_CHECK_RATE_MIN"), 5),
         "max": _int(_const.get("ATTR_CHECK_RATE_MAX"), 95),
     }
+    # SignatureRefineKind.UniversalInsight(3) 洗炼行 id（如 303），配置驱动不写死 id。
+    universal_ids = sorted({
+        _int(row.get("id")) for row in _rows(tables.get("tbsignatureartifactrefine"))
+        if isinstance(row, dict) and _int(row.get("function_kind")) == 3 and row.get("id") is not None
+    })
     return {"schema": SCHEMA, "events": result, "realms": realms, "attrs": attrs,
-            "attr_check": attr_check,
+            "attr_check": attr_check, "universal_insight_ids": universal_ids,
             "currency": sorted(currency), "phases": phases,
             "layer_phases": layer_phases, "layer_realms": layer_realms,
             "layer_numbers": layer_numbers,

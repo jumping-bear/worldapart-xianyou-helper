@@ -8,11 +8,25 @@
    存档冷却键是房间内槽位 subId，因此必须保留每槽 subId。
 
 副本（SpaceType.DUNGEON_SUB = 11 等）走 DungeonManager 会话逻辑，首版不混入普通房间。
-掉落保留全部 variants（含境界层区间与 type=1/2/4 结构），由 scan 按玩家当前层选池。
+掉落保留全部 variants（含境界层区间与 type=1/2/4/5 结构），由 scan 按玩家当前层选池。
+免费采集窗口效果（NpcTalentUtilityKind=70，FreeGatherAfterRefresh）从 NPC 天赋配置动态反查。
 """
 from meta_update import SCHEMA, _int, _plain, _rows
 
 SUB_SPACE_TYPE = 2  # LubanDatas.SpaceType.SUB（SpaceType.cs）
+# Luban 表达式里「NPC天赋功能」命名空间绑定 NpcTalentUtilityEffects.Expressions
+# （CreateExpressionResolver -> ExprObjectBinder.BindNamespace）；其 FreeGatherAfterRefresh 产 kind=70。
+FREE_GATHER_EXPR_NAMES = frozenset({"采集刷新额外一次", "FreeGatherAfterRefresh"})
+
+
+def _has_free_gather_expr(node):
+    if isinstance(node, dict):
+        if str(node.get("value") or "") in FREE_GATHER_EXPR_NAMES or node.get("name") == "FreeGatherAfterRefresh":
+            return True
+        return any(_has_free_gather_expr(v) for v in node.values())
+    if isinstance(node, (list, tuple)):
+        return any(_has_free_gather_expr(v) for v in node)
+    return False
 
 
 def _rows_of(tables, key):
@@ -205,6 +219,15 @@ def build(tables):
     unit_by_id = {_int(u.get("id")): _clean_name(u.get("textName")) for u in unit_rows}
     unit_names = [unit_by_id.get(i) or "" for i in range(1, 13)]
 
+    free_effect_ids = {
+        _int(r.get("id")) for r in _rows_of(tables, "tbexploreleveloutgameeffect")
+        if _has_free_gather_expr(r.get("effectExprs")) and _int(r.get("id"))
+    }
+    free_harvest_talents = sorted({
+        _int(t.get("id")) for t in _rows_of(tables, "tbnpctalent")
+        if _int(t.get("id")) and any(_int(e) in free_effect_ids for e in (t.get("effect_ids") or []))
+    })
+
     return {
         "schema": SCHEMA,
         "explorations": explorations,
@@ -215,4 +238,5 @@ def build(tables):
         "item_names": item_names,
         "month_days": month_days,
         "unit_names": unit_names,
+        "free_harvest_talents": free_harvest_talents,
     }

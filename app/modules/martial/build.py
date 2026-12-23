@@ -235,6 +235,8 @@ def build(tables):
                 continue
             item = tier_item(sub.get("skill_id"))
             item["need"] = _int(sub.get("element_count"))
+            # MindMethodSubPassive.element_id：真意档位按该元素的灵根点解锁，非 core.unit 战斗层数。
+            item["element"] = _int(sub.get("element_id")) or _int(row.get("element"))
             if not item["name"]:
                 warnings.append("有真意技能缺少名称配置")
             tiers.append(item)

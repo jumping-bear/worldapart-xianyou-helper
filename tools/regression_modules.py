@@ -64,13 +64,15 @@ def check_offline_modules():
             "scan_ms_slowest": sorted(timings.items(), key=lambda kv: -kv[1])[:5]}
 
 
-def build_payload():
+def build_payload(ui_lang=None):
     cfg = common.load_cfg()
     dec = cfg.get("decrypted_dir") or ""
     if not os.path.isdir(dec):
         raise RuntimeError(f"解密存档目录不可用: {dec}")
     keys = sorted(plugins.all())
     cfg = dict(cfg, modules={key: True for key in keys})
+    if ui_lang:
+        cfg["ui_lang"] = ui_lang
     with patch.object(common, "save_cfg", lambda *a, **k: None):
         payload = render(dec, cfg)
     if len(payload.get("enabled") or ()) != len(keys):
@@ -82,7 +84,7 @@ def build_payload():
     return payload
 
 
-def write_overlay_pages(payload):
+def write_overlay_pages(payload, en_payload=None):
     from app import registry  # noqa: F401  (确保插件已发现)
 
     scale = _system_scale()
@@ -96,7 +98,8 @@ def write_overlay_pages(payload):
         for lang in ("zh", "en"):
             out_dir = OUT_ROOT / lang
             out_dir.mkdir(parents=True, exist_ok=True)
-            data = dict(payload, lang=lang, i18n=i18n.terms(lang))
+            src_payload = en_payload if (lang == "en" and en_payload is not None) else payload
+            data = dict(src_payload, lang=lang, i18n=i18n.terms(lang))
             with patch.object(common, "OVERLAY_MODE", True), \
                     patch.object(output, "_last_output", None):
                 common.set_output_dir(str(out_dir))
@@ -322,8 +325,9 @@ def main():
     payload = build_payload()
     print("  已渲染模块数:", len(payload["modules"]))
 
-    print("[3/5] 生成中英文覆盖模式页面…")
-    paths, versions = write_overlay_pages(payload)
+    print("[3/5] 生成中英文覆盖模式页面（英文页用真实 en-US 配置）…")
+    en_payload = build_payload(ui_lang="en")
+    paths, versions = write_overlay_pages(payload, en_payload)
     audits = run_i18n_audits()
     for k, v in audits.items():
         print(" ", k, "exit", v["returncode"], v["head"][:1], v["stderr"][:120])

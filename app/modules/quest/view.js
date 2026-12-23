@@ -1,5 +1,6 @@
 /* 支线：剧情线任务脊柱。默认按玩家进度排序，节点内联展开，不弹窗、不另开面板。 */
 (function(){
+const L=(zh,en)=>window.XY_LANG==='en'?en:zh;
 const KEY='worldapart.quest.story.v4';
 const STATUS={done:'已完成',doing:'进行中',submitted:'待提交',failed:'已失败',abandoned:'已放弃',ready:'可接取',opened:'已开启',cond:'条件不足',wait:'未触发（需满足条件）',unpicked:'未选分支',missed:'已错过',legacy:'已废弃'};
 const FILTERS=[['all','全部'],['ready','可接取'],['opened','已开启'],['doing','进行中'],['submitted','待提交'],
@@ -24,19 +25,32 @@ function initQuest(){
  const lineMetaOf={};
  lines.forEach(l=>(l.quests||[]).forEach(id=>{lineMetaOf[id]={line:l.name||'',chapter:l.chapter||'',region:l.region||''}}));
  const chapOf=id=>(lineMetaOf[id]||{}).chapter||'';
- const linkify=text=>esc(text||'').replace(/「([^」]{1,40})」(?:（([^）]{1,12})）)?/g,(m0,nm,chap)=>{
-   const cands=dupNames[nm];
-   let id=nameToId[nm];
-   if(cands){
-     if(chap){const hit=cands.filter(e=>e.chapter===chap)[0];if(hit)id=hit.id;}
-     // 同名又没给章节：宁可不跳，也不能跳到另一个同名任务上去。
-     else return m0;
+  // 先整句 trText 再插链接可避免「完成「 + 链接 + 」」断句半翻；但仅当译文中引号外无中文时采用，
+  // 否则包 data-loc="raw" 保留完整原中文句，绝不产出半中半英混杂节点。
+  const linkify=(text,translate)=>{
+   let raw=String(text||''), translated=false;
+   const en=window.XY_LANG==='en'||(typeof LANG!=='undefined'&&LANG==='en');
+   if(translate&&en&&typeof trText==='function'){
+    const t=String(trText(raw)||'');
+    if(!/[\u4e00-\u9fff]/.test(t.replace(/[「“][^”」]+[”」]/g,''))){
+     raw=t; translated=true;
+    }
    }
-   if(id===undefined)return m0;
-   const sfx=(cands&&chap)?`<span class="sq-chap-sfx">（${esc(chap)}）</span>`:'';
-   const tail=(chap&&!cands)?`（${esc(chap)}）`:'';
-   return '「<a class="sq-ref" data-jump="'+id+'">'+esc(nm)+sfx+'</a>」'+tail;
- });
+   const html=esc(raw).replace(/[「“]([^”」]{1,40})[」”](?:（([^）]{1,12})）)?/g,(m0,nm,chap)=>{
+    const cands=dupNames[nm];
+    let id=nameToId[nm];
+    if(cands){
+      if(chap){const hit=cands.filter(e=>e.chapter===chap)[0];if(hit)id=hit.id;}
+      // 同名又没给章节：宁可不跳，也不能跳到另一个同名任务上去。
+      else return m0;
+    }
+    if(id===undefined)return m0;
+    const sfx=(cands&&chap)?`<span class="sq-chap-sfx" data-loc="raw">（${esc(chap)}）</span>`:'';
+    const tail=(chap&&!cands)?`<span data-loc="raw">（${esc(chap)}）</span>`:'';
+    return '<a class="sq-ref" data-jump="'+id+'" data-loc="raw">'+esc(nm)+sfx+'</a>'+tail;
+   });
+   return (translate&&en&&!translated)?`<span data-loc="raw">${html}</span>`:html;
+  };
 
  let state=Object.assign({q:'',status:'all',view:'story',open:{}},store.get(KEY,{}));
  if(!state.open||typeof state.open!=='object')state.open={};
@@ -45,17 +59,35 @@ function initQuest(){
  const chapCls=c=>'c'+(CHAP_TONE[c]??0);
  const sk=r=>r.status_key||'wait';
  const statusText=r=>STATUS[sk(r)]||r.status_label||'';
- const locText=r=>{const l=r.location;if(!l)return r.place_text||r.spot||(r.hidden?'剧情中触发':'位置未定');
-   const path=(l.path&&l.path.length)?l.path.join(' / '):l.name;return (r.spot?r.spot+' · ':'')+path};
- const rewardTip=x=>[(x.sources||[]).join('/'),x.type?('类型：'+x.type):'',x.price?('参考价 '+x.price):''].filter(Boolean).join(' · ');
- const rewardChips=(r,limit)=>{
-   const list=(r.rewards||[]).filter(x=>x.name!=='灵石');
-   const stone=r.reward_stone||(r.rewards||[]).filter(x=>x.name==='灵石').reduce((s,x)=>s+(Number(x.max)||0),0),cap=limit||3;
-   let out=list.slice(0,cap).map(x=>`<span class="sq-rw ${qClass(x.quality,'f')}" title="${esc(rewardTip(x))}">${esc(x.name)}×${x.min===x.max?x.min:x.min+'-'+x.max}</span>`);
-   if(list.length>cap)out.push(`<span class="sq-rw more">+${list.length-cap}</span>`);
-   if(stone)out.push(`<span class="sq-stone">灵石 ${stone}</span>`);
-   return out.join('');
- };
+  const locText=r=>{const l=r.location;if(!l)return r.place_text||r.spot||(r.hidden?'剧情中触发':'位置未定');
+    const path=(l.path&&l.path.length)?l.path.join(' / '):l.name;return (r.spot?r.spot+' · ':'')+path};
+  // 地名/交互点原文走 data-loc="raw"，兜底状态走 L，避免「在/地 + location」混拼。
+  const locHtml=r=>{
+    const l=r.location;
+    if(!l){
+      if(r.place_text||r.spot)return `<span data-loc="raw">${esc(r.place_text||r.spot)}</span>`;
+      return esc(r.hidden?L('剧情中触发','Triggered in story'):L('位置未定','Location TBD'));
+    }
+    const path=(l.path&&l.path.length)?l.path.join(' / '):(l.name||'');
+    const parts=[];
+    if(r.spot)parts.push(`<span data-loc="raw">${esc(r.spot)}</span>`);
+    if(path)parts.push(`<span data-loc="raw">${esc(path)}</span>`);
+    return parts.join(' · ');
+  };
+  const CUR_TEXT_EN={'尚未进入':'Not entered yet','尚未完成':'Not completed yet','待提交':'Ready to submit',
+    '未接取':'Not accepted','已满足':'Met','未满足':'Not met','未加入宗门':'No sect','未知':'Unknown','已选过':'Chosen','未涉及':'Not involved'};
+  const curText=v=>{v=String(v||'');if(window.XY_LANG!=='en')return v;
+    if(CUR_TEXT_EN[v])return CUR_TEXT_EN[v];
+    const m=v.match(/^当前 (\d+)$/);return m?('Current '+m[1]):v};
+  const rewardTip=x=>[(x.sources||[]).join('/'),x.type?(L('类型：','Type: ')+x.type):'',x.price?(L('参考价 ','Ref price ')+x.price):''].filter(Boolean).join(' · ');
+  const rewardChips=(r,limit)=>{
+    const list=(r.rewards||[]).filter(x=>x.name!=='灵石');
+    const stone=r.reward_stone||(r.rewards||[]).filter(x=>x.name==='灵石').reduce((s,x)=>s+(Number(x.max)||0),0),cap=limit||3;
+    let out=list.slice(0,cap).map(x=>`<span class="sq-rw ${qClass(x.quality,'f')}" title="${esc(rewardTip(x))}"><span data-loc="raw">${esc(x.name)}</span>×${x.min===x.max?x.min:x.min+'-'+x.max}</span>`);
+    if(list.length>cap)out.push(`<span class="sq-rw more">+${list.length-cap}</span>`);
+    if(stone)out.push(`<span class="sq-stone">${L('灵石','Spirit Stones')} ${stone}</span>`);
+    return out.join('');
+  };
  const rewardListHtml=r=>(r.rewards||[]).length
    ? `<div class="sq-rwlist">${r.rewards.map(x=>`<span class="sq-rw ${qClass(x.quality,'f')}" title="${esc(rewardTip(x))}">${x.item?`<span data-loc="raw">${esc(x.name)}</span>`:esc(x.name)}×${x.min===x.max?x.min:x.min+'-'+x.max}<i>${esc((x.sources||[]).join('/'))}</i></span>`).join('')}</div>`
    : `<div class="sq-muted">剧情向，无固定奖励</div>`;
@@ -70,7 +102,7 @@ function initQuest(){
    }));
    return out.sort((a,b)=>(b.quality||0)-(a.quality||0)||String(a.name).localeCompare(String(b.name),'zh-CN'));
  };
- const hiChip=(x,extra)=>`<span class="sq-hi ${qClass(x.quality,'f')}" title="${esc(rewardTip(x))}">${esc(x.name)}${extra||''}</span>`;
+  const hiChip=(x,extra)=>`<span class="sq-hi ${qClass(x.quality,'f')}" title="${esc(rewardTip(x))}"><span data-loc="raw">${esc(x.name)}</span>${extra||''}</span>`;
  const hay=(r)=>[r.name,r.desc,r.group,(r.giver||{}).name,locText(r),
    (r.objectives||[]).map(o=>o.text).join(' '),
    (r.rewards||[]).map(x=>x.name).join(' '),
@@ -90,7 +122,7 @@ function initQuest(){
  function checkRow(c){
    const ok=c.ok===true,bad=c.ok===false;
    return `<div class="sq-chk ${ok?'ok':bad?'bad':''}"><span class="sq-mark">${ok?'✓':bad?'✗':'?'}</span>`+
-     `<span class="sq-ctext">${linkify(c.text||'条件')}</span><span class="sq-cval">${esc(c.cur_text||'')}</span></div>`;
+      `<span class="sq-ctext">${linkify(c.text||L('条件','Condition'),true)}</span><span class="sq-cval">${esc(curText(c.cur_text||''))}</span></div>`;
  }
  function sceneHtml(g){
    const c=g.context||{},sibs=c.siblings||[],lns=(c.lines||[]).slice(0,4);
@@ -107,10 +139,10 @@ function initQuest(){
      const miss=!!g.hint_missing&&!!g.text&&g.text!=='无额外条件';
      const sub=ev.checks&&ev.checks.length>1
        ? `<div class="sq-checks">${ev.logic?`<div class="sq-logic">${esc(ev.logic)}</div>`:''}${ev.checks.map(checkRow).join('')}</div>`:'';
-     const curTxt=(ok||bad)&&ev.cur_text?('· 你当前 '+esc(ev.cur_text)):'';
-     return `<div class="sq-opt ${ok?'ok':bad?'bad':''}">`+
-       `<div class="sq-opt-h"><span class="sq-optn"><span>选项</span>${g.option?`<span data-loc="raw">「${esc(g.option)}」</span>`:'—'}</span>`+
-       `<span class="sq-dotsep">·</span><span class="sq-need">需 ${esc(g.text||'无额外条件')}</span>`+
+      const curTxt=(ok||bad)&&ev.cur_text?('· '+L('你当前 ','Current: ')+esc(curText(ev.cur_text))):'';
+      return `<div class="sq-opt ${ok?'ok':bad?'bad':''}">`+
+        `<div class="sq-opt-h"><span class="sq-optn"><span>${L('选项','Option')}</span>${g.option?`<span data-loc="raw">「${esc(g.option)}」</span>`:'—'}</span>`+
+        `<span class="sq-dotsep">·</span><span class="sq-need"><span>${L('需：','Req: ')}</span><span>${esc(g.text||L('无额外条件','No extra condition'))}</span></span>`+
        (miss?'<span class="sq-tag risk">容易选错</span>':'')+
        `<span class="sq-cur ${ok?'ok':bad?'bad':''}">${curTxt}${ok?' ✓':bad?' ✗':''}</span></div>`+
        (sub?sub:'')+
@@ -131,23 +163,23 @@ function initQuest(){
  function howHtml(r){
    const h=r.how||{},pre=r.prereq||[];
    if(!h.text&&!pre.length)return '';
-   const where=[];
-   if(h.giver)where.push(`委托人「${esc(h.giver)}」${h.giver_home?' · 常驻地 '+esc(h.giver_home):''}`);
-   if(h.place)where.push(`地点 ${esc(h.place)}`);
-   return `<div class="sq-sec">怎么触发</div><div class="sq-how">`+
-     `<span class="sq-howtag ${h.auto?'auto':'npc'}">${esc(h.text||'条件满足时出现')}</span>`+
-     (where.length?`<span class="sq-howmeta">${where.join(' ｜ ')}</span>`:'')+
-     `</div>`+
-     (pre.length?`<div class="sq-prereq"><b>要做的前置${r.prereq_any&&pre.length>1?'（满足其一即可）':''}</b><div class="sq-pres">`+pre.map(p=>{
-       const chap=p.chapter||chapOf(p.id);
-       const dup=!!dupNameOf[p.id];
-       const showLine=!!p.line&&(p.line!==p.name||dup);
-       return p.side
-         ? `<button class="sq-pre" data-jump="${p.id}" title="点这里跳到「${esc(p.name)}」${chap?'（'+esc(chap)+'）':''}${dup?' · 与当前任务同名，不是同一个任务':''}">
-              ${chap?`<span class="sq-chap ${chapCls(chap)}">${esc(chap)}</span>`:''}
-              <span>${esc(p.name)}</span><em>${esc(p.status_label||'未完成')}</em>${showLine?`<i>${esc(p.line)}</i>`:''}</button>`
-         : `<span class="sq-pre out" title="该任务不在支线页">
-              <span>${esc(p.name)}</span><em>${esc(p.type_name||'其他任务')} · 不在支线页</em></span>`
+    const where=[];
+    if(h.giver)where.push(`<span>${L('委托人：','Client: ')}</span><span data-loc="raw">${esc(h.giver)}</span>${h.giver_home?`<span>${L(' · 常驻地：',' · Home: ')}</span><span data-loc="raw">${esc(h.giver_home)}</span>`:''}`);
+    if(h.place)where.push(`<span>${L('地点：','Location: ')}</span><span data-loc="raw">${esc(h.place)}</span>`);
+    return `<div class="sq-sec">怎么触发</div><div class="sq-how">`+
+      `<span class="sq-howtag ${h.auto?'auto':'npc'}">${linkify(h.text||L('条件满足时出现','Appears when conditions are met'),true)}</span>`+
+      (where.length?`<span class="sq-howmeta">${where.join('<span> ｜ </span>')}</span>`:'')+
+      `</div>`+
+      (pre.length?`<div class="sq-prereq"><b>${L('要做的前置','Prerequisites')+(r.prereq_any&&pre.length>1?L('（满足其一即可）',' (any one is enough)'):'')}</b><div class="sq-pres">`+pre.map(p=>{
+        const chap=p.chapter||chapOf(p.id);
+        const dup=!!dupNameOf[p.id];
+        const showLine=!!p.line&&(p.line!==p.name||dup);
+        return p.side
+          ? `<button class="sq-pre" data-jump="${p.id}" title="点这里跳到「${esc(p.name)}」${chap?'（'+esc(chap)+'）':''}${dup?' · 与当前任务同名，不是同一个任务':''}">
+               ${chap?`<span class="sq-chap ${chapCls(chap)}" data-loc="raw">${esc(chap)}</span>`:''}
+               <span data-loc="raw">${esc(p.name)}</span><em>${esc(p.status_label||L('未完成','Not completed'))}</em>${showLine?`<i data-loc="raw">${esc(p.line)}</i>`:''}</button>`
+          : `<span class="sq-pre out" title="该任务不在支线页">
+               <span data-loc="raw">${esc(p.name)}</span><em>${esc(p.type_name||L('其他任务','Other quest'))} · ${L('不在支线页','not on side quest page')}</em></span>`
      }).join('')+`</div></div>`:'');
  }
  // 同名任务：不同章节各有一个同名任务时，把“另一个是什么、在哪、什么状态”摆出来，避免认错。
@@ -157,16 +189,16 @@ function initQuest(){
    const mine=lineMetaOf[r.id]||{},chap=mine.chapter||'';
    const otherDone=info.filter(x=>x.done)[0];
    let lead;
-   if(otherDone){
-     lead=`游戏里有 ${info.length+1} 个「${esc(r.name)}」：你完成的那个在「${esc((otherDone.chapter||'')+(otherDone.line?' · '+otherDone.line:''))}」，本行这条在「${esc(chap+(mine.line?' · '+mine.line:''))}」——不是同一个任务。`;
-   }else{
-     lead=`游戏里有 ${info.length+1} 个「${esc(r.name)}」，它们不是同一个任务。本行这条在「${esc(chap+(mine.line?' · '+mine.line:''))}」，另外还有：`;
-   }
-   return `<div class="sq-sec">同名任务</div><div class="sq-same"><div class="sq-sn-lead">${lead}</div>`+
-     info.map(x=>`<button class="sq-sn" data-jump="${x.id}" title="点这里跳到「${esc(x.name)}」">
-         <span class="sq-sn-nm">${esc(x.name)}</span>
-         ${x.chapter?`<span class="sq-chap ${chapCls(x.chapter)}">${esc(x.chapter)}</span>`:''}
-         <span class="sq-sn-line">${esc(x.line||'—')}</span>
+    if(otherDone){
+      lead=`${L('游戏里有 ','There are ')}${info.length+1}${L(' 个同名任务「',' quests named “')}<span data-loc="raw">${esc(r.name)}</span>${L('」：你完成的那个在「','” : the one you completed is in “')}<span data-loc="raw">${esc((otherDone.chapter||'')+(otherDone.line?' · '+otherDone.line:''))}</span>${L('」，本行这条在「','”, while this row is in “')}<span data-loc="raw">${esc(chap+(mine.line?' · '+mine.line:''))}</span>${L('」——不是同一个任务。','” — not the same quest.')}`;
+    }else{
+      lead=`${L('游戏里有 ','There are ')}${info.length+1}${L(' 个同名任务「',' quests named “')}<span data-loc="raw">${esc(r.name)}</span>${L('」，它们不是同一个任务。本行这条在「','”. They are different quests. This row is in “')}<span data-loc="raw">${esc(chap+(mine.line?' · '+mine.line:''))}</span>${L('」，另外还有：','”, plus these:')}`;
+    }
+    return `<div class="sq-sec">同名任务</div><div class="sq-same"><div class="sq-sn-lead">${lead}</div>`+
+      info.map(x=>`<button class="sq-sn" data-jump="${x.id}" title="点这里跳到「${esc(x.name)}」">
+          <span class="sq-sn-nm" data-loc="raw">${esc(x.name)}</span>
+          ${x.chapter?`<span class="sq-chap ${chapCls(x.chapter)}" data-loc="raw">${esc(x.chapter)}</span>`:''}
+          <span class="sq-sn-line" data-loc="raw">${esc(x.line||'—')}</span>
          <span class="sq-badge b-${x.status_key||'wait'}">${esc(x.status_label||'')}</span></button>`).join('')+
      `</div>`;
  }
@@ -175,8 +207,8 @@ function initQuest(){
    const logic=ce.logic==='满足其一'?'满足其一即可':ce.logic==='全部满足'?'需要全部满足':(ce.logic?'部分条件满足其一即可':'');
    const cond=checks.length
      ? `<div class="sq-checks">${logic?`<div class="sq-logic">${esc(logic)}</div>`:''}${checks.map(checkRow).join('')}</div>`+
-       (gaps.length?`<div class="sq-gap"><b>还差</b>${gaps.map(g=>`<span>${esc(g)}</span>`).join('')}</div>`:'')
-     : `<div class="sq-muted">${esc(r.open_text||r.cond_text||r.trigger_text||r.trigger_line||((r.prereq||[]).length?'完成上面的前置后自动出现':'剧情到这里自动出现，不需要额外条件'))}</div>`;
+        (gaps.length?`<div class="sq-gap"><b>${esc(L('还差','Still need'))}</b>${gaps.map(g=>`<span>${linkify(g,true)}</span>`).join('')}</div>`:'')
+     : `<div class="sq-muted" data-loc="raw">${esc(r.open_text||r.cond_text||r.trigger_text||r.trigger_line||((r.prereq||[]).length?'完成上面的前置后自动出现':'剧情到这里自动出现，不需要额外条件'))}</div>`;
     const rewards=rewardListHtml(r);
     return howHtml(r)+sameNameHtml(r)+`<div class="sq-sec">触发条件</div>${cond}`+
       (r.desc?`<div class="sq-sec">这一段剧情</div><div class="sq-desc" data-loc="raw">${linkify(r.desc)}</div>`:'')+
@@ -205,9 +237,9 @@ function initQuest(){
      (r.retry_of?'<span class="sq-tag retry" title="失败后的重试记录，跟随宿主任务展示，不单独成线">重试</span>':'')+
      ((r.retry_ids||[]).length?'<span class="sq-tag retry" title="小游戏失败后会生成重试任务，不单独占线">失败可重试</span>':'')+
      (r.egg_note?'<span class="sq-tag egg">含隐藏结局</span>':'')+branchTag+
-     `<span class="sq-rwline">${rewardChips(r,2)||'<span class="sq-rw more">剧情向</span>'}</span><span class="sq-loc">${esc(locText(r))}</span>`+
-     (!r.done&&r.how?`<span class="sq-mode ${r.how.auto?'auto':'npc'}">${r.how.auto?'自动触发':'找人接取'}</span>`:'')+
-     `<span class="sq-one">${linkify(one||'')}</span>${optPreview(r)}</summary>`+
+      `<span class="sq-rwline">${rewardChips(r,2)||'<span class="sq-rw more">'+L('剧情向','Story')+'</span>'}</span><span class="sq-loc">${locHtml(r)}</span>`+
+      (!r.done&&r.how?`<span class="sq-mode ${r.how.auto?'auto':'npc'}">${r.how.auto?L('自动触发','Auto-trigger'):L('找人接取','Talk to giver')}</span>`:'')+
+       `<span class="sq-one">${linkify(one||'',true)}</span>${optPreview(r)}</summary>`+
      `<div class="sq-body">${bodyHtml(r)}</div></details>`;
  }
  function optPreview(r){
@@ -218,10 +250,10 @@ function initQuest(){
     list.slice(0,3).map(g=>{
       const ev=g.eval||{},cls=ev.ok===true?' ok':(ev.ok===false?' no':'');
       const txt=g.text||'',short=txt.length>28?txt.slice(0,28)+'…':txt;
-      const need=txt&&txt!=='无额外条件'?`<em>需 ${esc(short)}</em>`:'';
-      return `<span class="sq-opt-tag${cls}" title="${esc('选项「'+g.option+'」 · 需 '+(txt||'无额外条件'))}"><span data-loc="raw">${esc(g.option)}</span>${need}</span>`;
-    }).join('')+
-     (list.length>3?`<span class="sq-opt-tag more">等 ${list.length} 个选项</span>`:'')+
+       const need=txt&&txt!=='无额外条件'?`<em><span>${L('需 ','Need: ')}</span><span>${esc(short)}</span></em>`:'';
+       return `<span class="sq-opt-tag${cls}" title="${esc('选项「'+g.option+'」 · 需 '+(txt||'无额外条件'))}"><span data-loc="raw">${esc(g.option)}</span>${need}</span>`;
+     }).join('')+
+      (list.length>3?`<span class="sq-opt-tag more">${L('等 '+list.length+' 个选项',list.length+' options total')}</span>`:'')+
      `</span>`;
  }
  // ---- 剧情线结构：按 next 边建图，分叉用并列路线渲染，不再按层号从上往下堆 ----
@@ -274,8 +306,9 @@ function initQuest(){
  function forkMeta(ids){
    const keys=ids.map(id=>(byId[id]||{}).branch_key||'');
    const exclusive=keys.every(k=>k===keys[0]);
-   return {exclusive:exclusive,
-     label:(ids.length>2?'多选一':'二选一')+(exclusive?' · 只能走一条':' · 可以都做')};
+    return {exclusive:exclusive,
+      label:L(ids.length>2?'多选一':'二选一',ids.length>2?'Choose 1 of '+ids.length:'Choose 1 of 2')
+        +(exclusive?L(' · 只能走一条',' · mutually exclusive'):L(' · 可以都做',' · can do all'))};
  }
  function laneHtml(line,start,g,ctx,seen){
    const walked=laneWalk(start,g);
@@ -289,12 +322,12 @@ function initQuest(){
    const tag=laneTag(walked,ctx.peerNodes||[],ctx.exclusive);
    let inner=visible.map(r=>ringHtml(line,r)).join('');
    if(nx.length>1)inner+=forkHtml(line,nx,g,ctx,seen,true);
-   return `<div class="sq-lane${tag.indexOf('sq-tag sel')>=0?' sel':''}">`+
-     `<div class="sq-lane-h"><b>${esc((walked[0]||{}).name||'路线')}</b>`+
-     `<span class="sq-lane-step">${walked.length} 步</span>${tag}</div>${inner}</div>`;
- }
- function forkHtml(line,ids,g,ctx,seen,nested){
-   const meta=forkMeta(ids);
+    return `<div class="sq-lane${tag.indexOf('sq-tag sel')>=0?' sel':''}">`+
+      `<div class="sq-lane-h"><b data-loc="raw">${esc((walked[0]||{}).name||L('路线','Route'))}</b>`+
+      `<span class="sq-lane-step">${L(walked.length+' 步',walked.length+' '+(walked.length===1?'step':'steps'))}</span>${tag}</div>${inner}</div>`;
+  }
+  function forkHtml(line,ids,g,ctx,seen,nested){
+    const meta=forkMeta(ids);
    const walked=ids.map(id=>laneWalk(id,g));
    const peerNodes=[].concat.apply([],walked);
    // 路线按“已选 → 可接取 → 未开启”排前排，但路线内部的步骤永远保持真实先后。
@@ -306,8 +339,8 @@ function initQuest(){
      if(html)lanes.push(html);
    });
    if(!lanes.length)return '';
-   return `<div class="sq-fork${nested?' nest':''}"><div class="sq-fork-h">${esc(meta.label)}`+
-     `<em>${meta.exclusive?'已选一条后，另一条不再计入未完成':'各条路互不影响'}</em></div>`+
+    return `<div class="sq-fork${nested?' nest':''}"><div class="sq-fork-h">${esc(meta.label)}`+
+      `<em>${meta.exclusive?L('已选一条后，另一条不再计入未完成','Once chosen, the other branch does not count as unfinished'):L('各条路互不影响','Each branch is independent')}</em></div>`+
      `<div class="sq-lanes${nested?' nest':''}">${lanes.join('')}</div></div>`;
  }
  function lineNodes(line){return (line.quests||[]).map(id=>byId[id]).filter(Boolean)}
@@ -320,8 +353,8 @@ function initQuest(){
      const lanes=g.roots.slice().sort((a,b)=>laneRank(laneWalk(a,g))-laneRank(laneWalk(b,g)))
        .map(id=>laneHtml(line,id,g,{peerNodes:peerNodes,exclusive:false},seen)).filter(Boolean);
      if(lanes.length){
-       out+=`<div class="sq-fork roots"><div class="sq-fork-h">${g.roots.length} 个独立起点`+
-         `<em>每条路各自独立，不需要按顺序做</em></div><div class="sq-lanes">${lanes.join('')}</div></div>`;
+        out+=`<div class="sq-fork roots"><div class="sq-fork-h">${L(g.roots.length+' 个独立起点',g.roots.length+' independent starting points')}`+
+          `<em>${L('每条路各自独立，不需要按顺序做','Each path is independent; no fixed order needed')}</em></div><div class="sq-lanes">${lanes.join('')}</div></div>`;
      }
    }else{
      let cur=g.roots[0],prefix='',fork='';
@@ -337,7 +370,7 @@ function initQuest(){
    }
     // 兜底：万一以后配置里出现环或断链，没画到的节点单独收在最后，不能丢。
     const left=(line.quests||[]).map(id=>byId[id]).filter(r=>r&&!seen.has(r.id)&&nodeMatch(line,r));
-   if(left.length)out+=`<div class="sq-fork"><div class="sq-fork-h">未接上主线<em>配置里的后继关系断了</em></div>`+
+    if(left.length)out+=`<div class="sq-fork"><div class="sq-fork-h">${L('未接上主线','Unlinked to main line')}<em>${L('配置里的后继关系断了','Next-link missing in config')}</em></div>`+
      `<div class="sq-lanes nest">${left.map(r=>ringHtml(line,r)).join('')}</div></div>`;
    return out;
  }
@@ -378,17 +411,17 @@ function initQuest(){
    const place=t.place||'';
    const opts=(t.options||[]).map(o=>{
      const q=byId[o.quest]||{};
-     return `<button type="button" class="sq-int-opt" data-jump="${o.quest}" title="点这里跳到「${esc(q.name||'后续任务')}」">`+
-       `<span class="sq-int-optn">选择「${esc(o.text||'调查')}」</span>`+
-       (o.gate&&o.gate!=='无额外条件'?`<em>需 ${esc(o.gate)}</em>`:'')+
-       `<span class="sq-int-to">→ ${esc(q.name||'后续任务')}${q.id?' · '+esc(statusText(q)):''}</span></button>`;
+      return `<button type="button" class="sq-int-opt" data-jump="${o.quest}" title="点这里跳到「${esc(q.name||'后续任务')}」">`+
+        `<span class="sq-int-optn"><span>${L('选择 ','Choose ')}</span><span data-loc="raw">${esc(o.text||L('调查','Investigate'))}</span></span>`+
+        (o.gate&&o.gate!=='无额外条件'?`<em><span>${L('需 ','Need: ')}</span><span>${esc(o.gate)}</span></em>`:'')+
+        `<span class="sq-int-to">→ <span data-loc="raw">${esc(q.name||L('后续任务','Next quest'))}</span>${q.id?'<span> · </span><span>'+esc(statusText(q))+'</span>':''}</span></button>`;
    }).join('');
-   return `<div class="sq-ring sq-ring-int"><div class="sq-rail"><span class="sq-dot">起</span><i class="sq-bar"></i></div>`+
-     `<div class="sq-nodes"><details class="sq-node sq-int" open>`+
-       `<summary><span class="sq-step">起</span><span class="sq-nm">${esc(t.spot||'场景交互')}</span>`+
-       `<span class="sq-badge b-ready">交互点</span>`+
-       (place?`<span class="sq-loc">${esc(place)}</span>`:'')+
-       `<span class="sq-one">${esc(t.open?('开启：'+t.open):'')}</span></summary>`+
+    return `<div class="sq-ring sq-ring-int"><div class="sq-rail"><span class="sq-dot">${L('起','Start')}</span><i class="sq-bar"></i></div>`+
+      `<div class="sq-nodes"><details class="sq-node sq-int" open>`+
+        `<summary><span class="sq-step">${L('起','Start')}</span><span class="sq-nm" data-loc="raw">${esc(t.spot||L('场景交互','Scene interaction'))}</span>`+
+        `<span class="sq-badge b-ready">${L('交互点','Interaction')}</span>`+
+        (place?`<span class="sq-loc" data-loc="raw">${esc(place)}</span>`:'')+
+        `<span class="sq-one">${esc(t.open?(L('开启：','Unlock: ')+t.open):'')}</span></summary>`+
        `<div class="sq-body"><div class="sq-sec">这里的选项 · 各接一条支线</div>`+
        `<div class="sq-int-opts">${opts||'<span class="sq-note">交互后接取后续任务</span>'}</div></div>`+
      `</details></div></div>`;
@@ -413,12 +446,12 @@ function initQuest(){
    }
     return `<details class="sq-line" data-line="${esc(line.id)}"${open?' open':''}>`+
       `<summary class="sq-line-h"><span class="sq-chap ${chapCls(line.chapter)}">${esc(line.chapter)}</span>`+
-      (line.region?`<span class="sq-region">${esc(line.region)}</span>`:'')+
+      (line.region?`<span class="sq-region" data-loc="raw">${esc(line.region)}</span>`:'')+
       `<span class="sq-lname" data-loc="raw">${esc(line.name)}</span>`+
      `<span class="sq-badge b-${esc(line.status_key||'wait')}">${esc(line.status_label||'')}</span>`+
      subNotes.join('')+
-     (npcs.length?`<span class="sq-npc">${esc(npcs.slice(0,3).join('、'))}</span>`:'')+
-     `<span class="sq-prog" title="已走环数 / 可走环数（不含未选分支、已错过与旧版废弃）">${line.total?('已走 '+line.done+'/'+line.total):(line.status_key==='missed'?'无法再接':(line.status_key==='unpicked'?'已走其他分支':'—'))}</span>`+
+      (npcs.length?`<span class="sq-npc" data-loc="raw">${esc(npcs.slice(0,3).join('、'))}</span>`:'')+
+      `<span class="sq-prog" title="已走环数 / 可走环数（不含未选分支、已错过与旧版废弃）">${line.total?L('已走 '+line.done+'/'+line.total,'Progress '+line.done+'/'+line.total):(line.status_key==='missed'?L('无法再接','Unavailable'):(line.status_key==='unpicked'?L('已走其他分支','Took other branch'):'—'))}</span>`+
      (()=>{const hi=hiOfLine(line);return hi.length?`<span class="sq-hiwrap" title="未完成支线里品质 ≥4 的奖励">${hi.slice(0,2).map(x=>hiChip(x)).join('')}${hi.length>2?`<span class="sq-hi-more">+${hi.length-2}</span>`:''}</span>`:''})()+
      `<span class="sq-caret">›</span></summary>`+
       `<div class="sq-spine"${open?'':' data-lazy="1"'}>${body}</div></details>`;
@@ -440,7 +473,7 @@ function initQuest(){
       (r.hidden?'<span class="sq-tag hid">不显示在任务面板</span>':'')+
       (r.retry_of?'<span class="sq-tag retry" title="失败后的重试记录，跟随宿主任务展示，不单独成线">重试</span>':'')+
       ((r.retry_ids||[]).length?'<span class="sq-tag retry" title="小游戏失败后会生成重试任务，不单独占线">失败可重试</span>':'')+
-      `<span class="sq-rwline">${rewardChips(r,2)}</span><span class="sq-loc">${esc(locText(r))}</span></summary>`+
+      `<span class="sq-rwline">${rewardChips(r,2)}</span><span class="sq-loc">${locHtml(r)}</span></summary>`+
       `<div class="sq-fbody"${open?'':' data-lazy="1"'}>${open?flatBodyHtml(r):''}</div></details>`;
   }
  function flatHtml(){
@@ -452,7 +485,7 @@ function initQuest(){
    list.forEach(r=>{const name=lineOf[r.id]||r.chain_name||'其他支线';(groups[name]=groups[name]||[]).push(r)});
    return Object.keys(groups).sort((a,b)=>a.localeCompare(b,'zh-CN')).map(name=>{
      const items=groups[name].sort((a,b)=>(a.chain_index||0)-(b.chain_index||0)||a.id-b.id);
-     return `<div class="sq-flat-g">${esc(name)}<span>${items.length} 个</span></div>`+items.map(flatCard).join('');
+      return `<div class="sq-flat-g"><span data-loc="raw">${esc(name)}</span><span>${L(items.length+' 个',items.length+' quests')}</span></div>`+items.map(flatCard).join('');
    }).join('');
  }
  function renderChips(){
@@ -500,9 +533,7 @@ function initQuest(){
    FILTERS.map(([value,label])=>`<button class="chip" data-st="${value}">${label}<i>${chipCount(value)}</i></button>`).join('')+`</div>`+
    `<div id="qcount" class="result-info"></div><div id="qlist"></div>`+
    legend+
-   `<div class="tip">「剧情线」按委托人 / 章节把支线串成一条路：点剧情线展开脊柱，点任务看触发条件、选项门槛与奖励。`+
-   `隐藏任务用虚线框标出，触发方式直接写在任务名下面；同一处只能选一条的分支会并排显示，已选 / 未选一眼可辨。`+
-   `搜索框会直接定位并展开对应剧情线里的任务。折叠状态、筛选与搜索会记住。</div>`;
+    `<div class="tip">${esc(L('「剧情线」按委托人 / 章节把支线串成一条路：点剧情线展开脊柱，点任务看触发条件、选项门槛与奖励。隐藏任务用虚线框标出，触发方式直接写在任务名下面；同一处只能选一条的分支会并排显示，已选 / 未选一眼可辨。搜索框会直接定位并展开对应剧情线里的任务。折叠状态、筛选与搜索会记住。','Storylines group side quests by giver and chapter: click a storyline to unfold its path, or a quest to see trigger conditions, option gates and rewards. Hidden quests use dashed borders with trigger details below the name; mutually exclusive branches sit side by side so chosen and missed paths are clear. Search locates and expands quests directly. Collapse state, filters and search are remembered.'))}</div>`;
 
  $('qview').onclick=e=>{const b=e.target.closest('[data-view]');if(!b)return;state.view=b.dataset.view;store.set(KEY,state);render()};
  $('qstatus').onclick=e=>{const b=e.target.closest('[data-st]');if(!b)return;state.status=b.dataset.st;store.set(KEY,state);render()};

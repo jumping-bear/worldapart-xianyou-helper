@@ -1,5 +1,6 @@
 /* 心法与功法：配装体检 + 获取路线（总览 / 心法 / 功法 / 共鸣）。 */
 (function(){
+const L=(zh,en)=>window.XY_LANG==='en'?en:zh;
 const TAB_KEY='worldapart.martial.tab.v1';
 const FILTER_KEY='worldapart.martial.filters.v1';
 const TABS=[['overview','总览'],['core','心法'],['arts','功法'],['resonance','共鸣'],['build','搭配']];
@@ -102,8 +103,92 @@ function heroText(m,pending){
  const issues=m.diagnosis||[];
  const high=issues.filter(item=>item.level==='high').length;
  const mid=issues.filter(item=>item.level==='mid').length;
- const base=high?`有 ${high} 处高优先级问题`:(mid?`配装没有硬伤，有 ${mid} 处可优化`:'配装没有发现问题');
- return pending.length?`${base}；背包还有 ${pending.length} 种卷册待参悟`:`${base}；背包没有待参悟卷册`;
+ const base=L(high?`有 ${high} 处高优先级问题`:(mid?`配装没有硬伤，有 ${mid} 处可优化`:'配装没有发现问题'),
+  high?`${high} high-priority issue(s)`:(mid?`No critical issues; ${mid} improvement(s)`:'No build issues found'));
+ return pending.length?base+L(`；背包还有 ${pending.length} 种卷册待参悟`, `; ${pending.length} scroll type(s) in bag to comprehend`)
+  :base+L('；背包没有待参悟卷册','; no scrolls pending comprehension');
+}
+
+// 体检结论在 view 内按规则 id 重组完整中英文句式；功法/心法名独立 data-loc=raw 节点，避免 trText 局部替换混排。
+function levelLabel(item){
+ const en={high:'High',mid:'Medium',low:'Low',info:'Info',warn:'Warn'};
+ const zh={high:'高',mid:'中',low:'低',info:'提示',warn:'告警'};
+ return L(zh[item.level]||item.level_name||'',en[item.level]||item.level_name||'');
+}
+function diagHtml(m,item){
+ const text=String(item.text||'');
+ if(window.XY_LANG!=='en')return esc(text);
+ const id=String(item.id||'');
+ const quotes=Array.from(text.matchAll(/「([^」]*)」/g)).map(x=>x[1]);
+ const namesHtml=quotes.map(rawHtml).join(', ');
+ const moreM=text.match(/等 (\d+) 本/);
+ const moreTotal=moreM?Number(moreM[1]):0;
+ const more=moreTotal>quotes.length?` and ${moreTotal-quotes.length} more`:'';
+ if(id==='R01'){const n=(text.match(/还有 (\d+) 个/)||[])[1]||'0';return `${n} empty core passive slot(s) remaining`;}
+ if(id==='R02')return `${namesHtml}${more} learned but not equipped${text.includes('槽位已满')?' (slots full, replacement required)':''}`;
+ if(id==='R03'){const slots=((text.match(/第 ([\d、]+) 格/)||[])[1]||'').replace(/、/g,', ');return `${namesHtml}: technique slot(s) ${slots} empty`;}
+ if(id==='R04')return `${namesHtml}${more} learned but not active`;
+ if(id==='R05'){
+  const em=text.match(/」是(.*?)系，装在(.*?)系心法「/);
+  const el1=em?rawHtml(em[1]):'',el2=em?rawHtml(em[2]):'';
+  return `${quotes[0]?rawHtml(quotes[0]):''} is ${el1} element, installed on ${el2} core ${quotes[1]?rawHtml(quotes[1]):''}`;
+ }
+ if(id==='R06'){
+  const hi=text.match(/「([^」]*)」是(.*?)功法，高于心法「([^」]*)」的(.*?)，/);
+  if(hi)return `${rawHtml(hi[1])} is ${rawHtml(hi[2])} tier, higher than core ${rawHtml(hi[3])} (${rawHtml(hi[4])}); game rejects equipping higher-tier arts`;
+  const lo=text.match(/「([^」]*)」是(.*?)功法，心法「([^」]*)」是(.*?)，/);
+  if(lo)return `${rawHtml(lo[1])} is ${rawHtml(lo[2])} tier, while core ${rawHtml(lo[3])} is ${rawHtml(lo[4])}; lower-tier art does not meet this core's tier requirement`;
+ }
+ if(id==='R07'){
+  const inner=(text.match(/同元素心法冲突：(.*)，游戏/)||[])[1]||'';
+  const pairs=Array.from(inner.matchAll(/([^、\s]+)系 (\d+) 本/g)).map(x=>`${rawHtml(x[1])} x${x[2]}`).join(', ');
+  return `Same-element core conflict: ${pairs||esc(inner)}; game treats same-element cores as conflicting`;
+ }
+ if(id==='R08'){
+  const mm=text.match(/有(.*?)版「(.*?)」可换/);
+  if(mm)return `Learned ${rawHtml(mm[1])} version of ${rawHtml(mm[2])} available to swap in`;
+ }
+ if(id==='R09'){
+  const mm=text.match(/有 (\d+) 本卷册没参悟（(.*) ([^）]+)）/);
+  if(mm)return `${mm[1]} scroll(s) not yet comprehended (${rawHtml(mm[2])}, ${esc(mm[3])})`;
+ }
+ if(id==='R10'){
+  const mm=text.match(/共鸣技能 (\d+)\/(\d+)/)||[];
+  return `Resonance skills ${mm[1]||0}/${mm[2]||0}${quotes[0]?`; ${rawHtml(quotes[0])} learned but not installed`:''}${text.includes('共鸣槽已满')?' (resonance slots full)':''}`;
+ }
+ if(id==='R11'){
+  return text.split('；').map(part=>{
+   const rm=part.match(/(\d+) 个共鸣技能当前版本未开放获取/);
+   if(rm)return `${rm[1]} resonance skill(s) not obtainable in current version`;
+   const pq=Array.from(part.matchAll(/「([^」]*)」/g)).map(x=>x[1]);
+   const pm=part.match(/等 (\d+) 本/);
+   const extra=pm&&Number(pm[1])>pq.length?` and ${Number(pm[1])-pq.length} more`:'';
+   if(pq.length)return `${pq.map(rawHtml).join(', ')}${extra} art(s) source not open in current version`;
+   return `<span data-loc="raw">${esc(part)}</span>`;
+  }).join('; ');
+ }
+ if(id==='R12'){
+  const mm=text.match(/有 (\d+) 条配置未识别或缺失，已保留条目：(.*)/);
+  if(mm)return `${mm[1]} config item(s) unrecognized or missing; kept entry: <span data-loc="raw">${esc(mm[2])}</span>`;
+ }
+ if(id==='R13'){
+  const tm=text.match(/等 (\d+) 个共鸣/);
+  const total=tm?Number(tm[1]):quotes.length;
+  const extra=total>quotes.length?` and ${total-quotes.length} more`:'';
+  return `${namesHtml}${extra} meet dual-cultivation intimacy and layer-gap conditions; dual cultivate with the linked character to unlock`;
+ }
+ return `<span data-loc="raw">${esc(text)}</span>`;
+}
+function caveatHtml(m,school){
+ if(window.XY_LANG!=='en')return school.caveat?`<div class="martial-same-note">${esc(school.caveat)}</div>`:'';
+ const fallbackNeed=Number((String(school.caveat||'').match(/(?:需求|达到) (\d+)/)||[])[1])||0;
+ const need=Number(school.top_need)||fallbackNeed;
+ if(!need)return school.caveat?`<div class="martial-same-note"><span data-loc="raw">${esc(school.caveat)}</span></div>`:'';
+ let els=Array.isArray(school.top_elements)?school.top_elements.filter(Boolean):[];
+ if(!els.length&&school.core&&Number(school.core.element))els=[Number(school.core.element)];
+ const elHtml=els.map(el=>(m.elements||{})[String(el)]?rawHtml(m.elements[String(el)]):'').filter(Boolean).join(', ');
+ const who=els.length>1?`${elHtml} spirit roots must each reach ${need} points`:`${elHtml||'Corresponding element'} spirit root must reach ${need} points`;
+ return `<div class="martial-same-note">Top True Intent tier: ${who} (unit: spirit root points, not combat stacks; game checks effective spirit root including sect and attribute bonuses)</div>`;
 }
 
 function priorityHtml(m){
@@ -112,14 +197,14 @@ function priorityHtml(m){
  const cards=issues.slice(0,3).map(item=>{
   const target=item.target||{};
   return `<button type="button" class="martial-todo ${LEVEL_CLASS[item.level]||'info'}" data-target-kind="${esc(target.kind||'')}" data-target-id="${esc(target.id||0)}">
-   <span class="martial-todo-lv">${esc(item.level_name||'')}</span><b>${esc(item.text)}</b><span class="martial-todo-act">去处理</span></button>`;
+   <span class="martial-todo-lv">${esc(levelLabel(item))}</span><b>${diagHtml(m,item)}</b><span class="martial-todo-act">${L('去处理','Handle')}</span></button>`;
  });
  if(pending.length){
   cards.push(`<button type="button" class="martial-todo info" data-target-kind="bag" data-target-id="0">
-   <span class="martial-todo-lv">提示</span><b>${pending.length} 种卷册在包里没参悟</b><span class="martial-todo-act">看清单</span></button>`);
+   <span class="martial-todo-lv">${L('提示','Tip')}</span><b>${L(`${pending.length} 种卷册在包里没参悟`,`${pending.length} scroll type(s) in bag not yet comprehended`)}</b><span class="martial-todo-act">${L('看清单','View list')}</span></button>`);
  }
- if(!cards.length)return '<div class="martial-todo ok"><b>配装检查通过，没有高/中优先级问题</b></div>';
- const more=issues.length>3?`<div class="martial-todo-more">另有 ${issues.length-3} 条，展开下方「完整体检」查看</div>`:'';
+ if(!cards.length)return `<div class="martial-todo ok"><b>${L('配装检查通过，没有高/中优先级问题','Build check passed: no high/medium priority issues')}</b></div>`;
+ const more=issues.length>3?`<div class="martial-todo-more">${L(`另有 ${issues.length-3} 条，展开下方「完整体检」查看`,`${issues.length-3} more; expand Full Check below`)}</div>`:'';
  return cards.join('')+more;
 }
 
@@ -138,8 +223,8 @@ function resourcesHtml(m){
  if(idleCores.length)blocks.push(`<div class="martial-res-block"><div class="martial-label">心法已学未装 ${idleCores.length}</div><div class="martial-chips">${resChips(idleCores,'core')}</div></div>`);
  if(idleArts.length)blocks.push(`<div class="martial-res-block"><div class="martial-label">功法已学未运转 ${idleArts.length}</div><div class="martial-chips">${resChips(idleArts,'art')}</div></div>`);
  if(idleRes.length)blocks.push(`<div class="martial-res-block"><div class="martial-label">共鸣已学未装 ${idleRes.length}</div><div class="martial-chips">${resChips(idleRes,'resonance')}</div></div>`);
- if(scrolls.length)blocks.push(`<div class="martial-res-block"><div class="martial-label">卷册待参悟 ${scrolls.length} 种</div><div class="martial-scroll-list">${scrolls.map(item=>`<div class="martial-scroll-row"><span class="martial-bag-name">${esc(item.name)}</span><span class="badge">${esc(item.kind)}</span><span class="martial-bag-progress">${esc(item.comprehend)}/${esc(item.limit||'?')}</span>${item.count>1?`<span class="badge">×${esc(item.count)}</span>`:''}</div>`).join('')}</div></div>`);
- return blocks.length?blocks.join(''):'<div class="empty">没有闲置资源</div>';
+ if(scrolls.length)blocks.push(`<div class="martial-res-block"><div class="martial-label">${L(`卷册待参悟 ${scrolls.length} 种`,`${scrolls.length} scroll type(s) to comprehend`)}</div><div class="martial-scroll-list">${scrolls.map(item=>`<div class="martial-scroll-row"><span class="martial-bag-name">${rawHtml(item.name)}</span><span class="badge">${L(item.kind,item.kind==='功法'?'Art':item.kind==='心法'?'Core':item.kind)}</span><span class="martial-bag-progress">${esc(item.comprehend)}/${esc(item.limit||'?')}</span>${item.count>1?`<span class="badge">×${esc(item.count)}</span>`:''}</div>`).join('')}</div></div>`);
+ return blocks.length?blocks.join(''):`<div class="empty">${L('没有闲置资源','No idle resources')}</div>`;
 }
 
 function overviewHtml(m){
@@ -148,8 +233,8 @@ function overviewHtml(m){
  const maxPoint=Math.max(1,...spirit.map(item=>Number(item.point)||0));
  const pending=uniqueScrolls(m);
  const hero=`<div class="martial-hero"><div class="martial-hero-top">
-   <div class="martial-hero-title">${esc(ch.name||'未知角色')}<span>${esc(ch.sect_name||'未入宗门')} · ${esc(ch.realm||'待识别')}${ch.layer?` · 第 ${esc(ch.layer_index||ch.layer)} 层`:''}</span></div>
-   <div class="martial-hero-stats">${[['心法',st.core_used,st.core_total],['功法',st.art_used,st.art_total],['共鸣',st.resonance_used,st.resonance_total]].map(item=>`<div><b>${esc(item[1]||0)}<i>/${esc(item[2]||0)}</i></b><span>${item[0]}</span></div>`).join('')}</div>
+    <div class="martial-hero-title">${rawOr(ch.name,L('未知角色','Unknown character'))}<span>${ch.sect_name?rawHtml(ch.sect_name):L('未入宗门','No sect')} · ${ch.realm?rawHtml(ch.realm):L('待识别','TBD')}${ch.layer?` · ${L(`第 ${ch.layer_index||ch.layer} 层`,`Layer ${ch.layer_index||ch.layer}`)}`:''}</span></div>
+    <div class="martial-hero-stats">${[['心法',L('心法','Cores'),st.core_used,st.core_total],['功法',L('功法','Arts'),st.art_used,st.art_total],['共鸣',L('共鸣','Resonance'),st.resonance_used,st.resonance_total]].map(item=>`<div><b>${esc(item[2]||0)}<i>/${esc(item[3]||0)}</i></b><span>${item[1]}</span></div>`).join('')}</div>
   </div><div class="martial-hero-summary">${esc(heroText(m,pending))}</div>
   ${spirit.length?`<div class="martial-spirit martial-spirit-inline">${spirit.map(item=>`<div class="martial-spirit-row"><span class="martial-spirit-name">${esc(item.name)}</span><span class="martial-spirit-bar"><i style="width:${Math.max(2,Math.round((Number(item.point)||0)*100/maxPoint))}%"></i></span><b>${esc(item.point)}</b></div>`).join('')}</div>`:''}
  </div>`;
@@ -167,10 +252,10 @@ function overviewHtml(m){
  const supportHtml=!equip.support_recorded
   ? '<div class="empty" id="martial-resonance-slots">存档未记录共鸣槽（旧存档）</div>'
   : `<div class="martial-resonance-grid" id="martial-resonance-slots">${support.map(slot=>`<div class="martial-resonance${slot.empty?' empty':''}"><span class="martial-resonance-no">${esc(Number(slot.slot)+1)}</span><span class="martial-resonance-name">${slot.empty?'空':esc(slot.name)}</span>${slot.empty?'':`<span class="badge">${esc(slot.element_name)}</span>`}</div>`).join('')}</div>`;
-  const diagnosis=(m.diagnosis||[]).map(item=>`<button type="button" class="martial-diag ${LEVEL_CLASS[item.level]||'info'}" data-target-kind="${esc((item.target||{}).kind||'')}" data-target-id="${esc((item.target||{}).id||0)}"><span class="martial-diag-lv">${esc(item.level_name||'')}</span><span class="martial-diag-text">${esc(item.text)}</span></button>`).join('');
+  const diagnosis=(m.diagnosis||[]).map(item=>`<button type="button" class="martial-diag ${LEVEL_CLASS[item.level]||'info'}" data-target-kind="${esc((item.target||{}).kind||'')}" data-target-id="${esc((item.target||{}).id||0)}"><span class="martial-diag-lv">${esc(levelLabel(item))}</span><span class="martial-diag-text">${diagHtml(m,item)}</span></button>`).join('');
  const notes=(m.warnings||[]).length?`<details class="martial-note" id="martial-note"><summary>数据说明（${(m.warnings||[]).length}）</summary><div>${(m.warnings||[]).map(esc).join('<br>')}${((m.catalog_stats||{}).excluded||[]).length?`<br>已排除：${((m.catalog_stats||{}).excluded||[]).map(item=>esc((item.name||'未识别心法')+'：'+item.reason)).join('；')}`:''}</div></details>`:'';
  const plans=(m.plans||[]).map(item=>planCard(item)).join('');
- const schools=(m.schools||[]).map(item=>schoolCard(item)).join('');
+  const schools=(m.schools||[]).map(item=>schoolCard(m,item)).join('');
  return `${hero}
   <div class="martial-sec-title">优先处理 <span>先解决这些</span></div>
   <div class="martial-todos">${priorityHtml(m)}</div>
@@ -186,14 +271,33 @@ function overviewHtml(m){
 
 function confirmBadge(status){return `<span class="badge martial-confirm ${status==='可确认'?'ok':'review'}">${esc(status||'待复核')}</span>`}
 
+function planFmtHtml(txt){
+ const s=String(txt||''),zh=window.XY_LANG!=='en';
+ if(zh)return `<span data-loc="raw">${esc(s)}</span>`;
+ let m;
+ if((m=s.match(/^共 (\d+) 步，(\d+) 步可直接执行，(\d+) 步需要游戏内确认$/)))return `<span>${m[1]} steps total · ${m[2]} directly executable · ${m[3]} need in-game confirmation</span>`;
+ if((m=s.match(/^共 (\d+) 条获取路线，(\d+) 条来源可确认，(\d+) 条需要人工确认$/)))return `<span>${m[1]} acquisition routes · ${m[2]} sources confirmed · ${m[3]} need manual check</span>`;
+ if((m=s.match(/^共鸣槽已满，「(.*)」需要替换现有共鸣$/)))return `<span>Resonance slots full · replace a slot with </span>${rawHtml(m[1])}`;
+ if((m=s.match(/^共鸣槽装上「(.*)」$/)))return `<span>Install in resonance slot: </span>${rawHtml(m[1])}`;
+ const exact={
+  '替换规则未在配置中记录':'No replacement rule recorded in config',
+  '只使用已学会与在包资源；同名换版仅按同名字段对照，不推断升阶。':'Uses only learned skills and scrolls in bag; same-name versions are matched by name only without inferring upgrades.',
+  '候选按「已有卷册 → 货架 → 请教 → 仅卷册 → 未开放」排列，仅为可执行顺序，不是推荐指数。':'Ordered by executability: owned scroll → shop shelf → request guidance → scroll only → unavailable (not a recommendation score).',
+  '游戏装配规则判定同元素心法冲突，建议只保留一本（具体取舍请确认）':'Game rules conflict same-element core arts; keep only one (choose in-game).',
+  '当前配装没有可补的缺口':'Current loadout has no gap to fix'
+ };
+ if(exact[s])return `<span>${exact[s]}</span>`;
+ // 其余含配置专名的后端方案句保留完整原文，避免 trText 局部替换拼出中英混杂句。
+ return `<span data-loc="raw">${esc(s)}</span>`;
+}
 function planCard(plan){
  const items=(plan.steps||[]).map((step,index)=>({step,index}));
  const render=item=>{
   const step=item.step,target=step.target||{};
   return `<button type="button" class="martial-step" data-target-kind="${esc(target.kind||'')}" data-target-id="${esc(target.id||0)}">
    <span class="martial-step-no">${item.index+1}</span>
-   <span class="martial-step-body"><b>${esc(step.text)}</b>${step.detail?`<i>${esc(step.detail)}</i>`:''}</span>
-   ${step.cost?`<span class="martial-step-cost">${esc(step.cost)}</span>`:''}${confirmBadge(step.confirm)}
+   <span class="martial-step-body"><b>${planFmtHtml(step.text)}</b>${step.detail?`<i>${planFmtHtml(step.detail)}</i>`:''}</span>
+   ${step.cost?`<span class="martial-step-cost">${planFmtHtml(step.cost)}</span>`:''}${confirmBadge(step.confirm)}
   </button>`;
  };
  const groups={};
@@ -204,32 +308,32 @@ function planCard(plan){
   if(!list.length)return;
   if(key==='卷册'){
    const minutes=list.reduce((sum,item)=>sum+(Number(item.step.minutes)||0),0);
-   blocks.push(`<details class="martial-plan-group"><summary>卷册参悟 ${list.length} 种${minutes?` · 合计 ${minutes} 分钟`:''}</summary><div class="martial-steps">${list.map(render).join('')}</div></details>`);
+   blocks.push(`<details class="martial-plan-group"><summary>${esc(L(`卷册参悟 ${list.length} 种${minutes?` · 合计 ${minutes} 分钟`:''}`,`Scroll comprehension ${list.length} types${minutes?` · ${minutes} min`:''}`))}</summary><div class="martial-steps">${list.map(render).join('')}</div></details>`);
   }else{
    blocks.push(`<div class="martial-steps">${list.map(render).join('')}</div>`);
   }
  });
  const totals=plan.totals||{};
  const parts=[];
- if(Number(totals.price))parts.push(`${esc(totals.price)} 灵石`);
- if(Number(totals.affinity))parts.push(`好感 ${esc(totals.affinity)}`);
- if(Number(totals.minutes))parts.push(`参悟 ${esc(totals.minutes)} 分钟`);
- const totalText=parts.length?`合计：${parts.join(' · ')}`:'不额外消耗资源';
- return `<article class="martial-plan"><div class="martial-plan-head"><b>${esc(plan.title)}</b>${confirmBadge(plan.confirm)}</div>
-  <div class="martial-plan-summary">${esc(plan.summary)}</div>
-  ${blocks.join('')||'<div class="muted">没有可执行步骤</div>'}
+ if(Number(totals.price))parts.push(L(`${esc(totals.price)} 灵石`,`${esc(totals.price)} spirit stones`));
+ if(Number(totals.affinity))parts.push(L(`好感 ${esc(totals.affinity)}`,`Affinity ${esc(totals.affinity)}`));
+ if(Number(totals.minutes))parts.push(L(`参悟 ${esc(totals.minutes)} 分钟`,`${esc(totals.minutes)} min study`));
+ const totalText=parts.length?`${L('合计：','Total: ')}${parts.join(' · ')}`:L('不额外消耗资源','No extra cost');
+ return `<article class="martial-plan"><div class="martial-plan-head"><b>${planFmtHtml(plan.title)}</b>${confirmBadge(plan.confirm)}</div>
+  <div class="martial-plan-summary">${planFmtHtml(plan.summary)}</div>
+  ${blocks.join('')||`<div class="muted">${esc(L('没有可执行步骤','No executable steps'))}</div>`}
   <div class="martial-plan-total">${totalText}</div>
-  ${plan.note?`<div class="martial-same-note">${esc(plan.note)}</div>`:''}</article>`;
+  ${plan.note?`<div class="martial-same-note">${planFmtHtml(plan.note)}</div>`:''}</article>`;
 }
 
-function schoolCard(school){
+function schoolCard(m,school){
  const core=school.core||{};
- const arts=(school.arts||[]).map(item=>`<button type="button" class="martial-chip martial-chip-btn" data-target-kind="art" data-target-id="${esc(item.id)}">${esc(item.name)}${item.state==='已学会未运转'?'<i>未运转</i>':item.state==='尚未获得'?'<i>未获得</i>':''}</button>`).join('')||'<span class="muted">无同系功法</span>';
- return `<article class="martial-school"><div class="martial-school-head"><b>${esc(school.name)}</b>${school.current?'<span class="badge">当前门派</span>':''}<span class="badge">${esc(school.element_name||'元素待识别')}</span><span class="badge">${esc(school.tier_name||'境界待识别')}</span>${confirmBadge(school.status)}</div>
-  <div class="martial-line"><b>心法</b><button type="button" class="martial-link" data-target-kind="core" data-target-id="${esc(core.id||0)}">${esc(core.name||'—')}</button>${stateBadge(core.state)}${core.slots?`<span class="muted">${esc(core.slots)} 格</span>`:''}</div>
-  <div class="martial-line"><b>同系功法</b><span class="martial-chips">${arts}</span></div>
-  <div class="martial-plan-total">已学 ${esc(school.learned||0)}/${esc((school.arts||[]).length)} 本${school.note?` · ${esc(school.note)}`:''}</div>
-  ${school.caveat?`<div class="martial-same-note">${esc(school.caveat)}</div>`:''}</article>`;
+ const arts=(school.arts||[]).map(item=>`<button type="button" class="martial-chip martial-chip-btn" data-target-kind="art" data-target-id="${esc(item.id)}">${rawOr(item.name,'—')}${item.state==='已学会未运转'?`<i>${L('未运转','inactive')}</i>`:item.state==='尚未获得'?`<i>${L('未获得','unobtained')}</i>`:''}</button>`).join('')||`<span class="muted">${L('无同系功法','No same-element arts')}</span>`;
+  return `<article class="martial-school"><div class="martial-school-head"><b>${rawOr(school.name,'—')}</b>${school.current?`<span class="badge">${L('当前门派','Current sect')}</span>`:''}<span class="badge">${rawOr(school.element_name,L('元素待识别','TBD'))}</span><span class="badge">${rawOr(school.tier_name,L('境界待识别','TBD'))}</span>${confirmBadge(school.status)}</div>
+   <div class="martial-line"><b>${L('心法','Core')}</b><button type="button" class="martial-link" data-target-kind="core" data-target-id="${esc(core.id||0)}">${rawOr(core.name,'—')}</button>${stateBadge(core.state)}${core.slots?`<span class="muted">${L(`${core.slots} 格`,`${core.slots} slots`)}</span>`:''}</div>
+   <div class="martial-line"><b>${L('同系功法','Same-element arts')}</b><span class="martial-chips">${arts}</span></div>
+   <div class="martial-plan-total">${L(`已学 ${school.learned||0}/${(school.arts||[]).length} 本`,`Learned ${school.learned||0}/${(school.arts||[]).length}`)}${school.note?` · <span data-loc="raw">${esc(school.note)}</span>`:''}</div>
+   ${caveatHtml(m,school)}</article>`;
 }
 
 function percentText(text){
@@ -307,8 +411,8 @@ function coreListHtml(m){
 
 function coreCard(m,row){
  const tiers=(row.tiers||[]).length
-  ? `<table class="martial-tiers"><thead><tr><th>需求</th><th>真意</th><th>效果</th></tr></thead><tbody>${row.tiers.map(item=>`<tr><td class="martial-need">${esc(item.need)} ${esc(row.unit)}</td><td>${rawOr(item.name,'—')}</td><td>${rawOr(item.desc,'—')}</td></tr>`).join('')}</tbody></table>`
-  : '<div class="muted">无真意档位</div>';
+  ? `<table class="martial-tiers"><thead><tr><th>${L('灵根需求','Spirit root req.')}</th><th>${L('真意','True Intent')}</th><th>${L('效果','Effect')}</th></tr></thead><tbody>${row.tiers.map(item=>{const el=(item.element||row.element)?(m.elements||{})[String(item.element||row.element)]:'';return `<tr><td class="martial-need">${el?rawHtml(el)+' ':''}${esc(item.need)} ${L('灵根点','spirit root pts')}</td><td>${rawOr(item.name,'—')}</td><td>${rawOr(item.desc,'—')}</td></tr>`}).join('')}</tbody></table>`
+  : `<div class="muted">${L('无真意档位','No True Intent tiers')}</div>`;
  const init=(row.init_arts||[]).length
   ? row.init_arts.map(item=>`<span class="martial-chip">${rawOr(item.name,'未识别功法')}${item.book?'':'<i>入门</i>'}</span>`).join('')
   : '—';
@@ -323,7 +427,7 @@ function coreCard(m,row){
   </summary><div class="martial-body">
    <div class="martial-desc">${rawOr(row.desc,'暂无说明')}</div>
    <div class="martial-cols">
-    <div class="martial-block"><div class="martial-label">心法真意（${esc(row.stack||'层数')}）</div>${tiers}</div>
+    <div class="martial-block"><div class="martial-label">${L('心法真意（按对应元素灵根点解锁）','True Intent tiers (unlocked by element spirit root points)')}</div>${tiers}</div>
     <div class="martial-block"><div class="martial-label">基础信息</div>
      <div class="martial-line"><b>功法格数</b><span>${esc(row.slots||'—')}</span></div>
      <div class="martial-line"><b>初始功法</b>${init}</div>
@@ -474,10 +578,15 @@ function spiritOf(m,element){
 }
 
 function coreTierInfo(m,core){
+ // 每个档位按自身 element 的基础灵根点（存档 spirit_root_point_map）比对；有效灵根含加成，游戏判定更高或相等。
  const points=spiritOf(m,core.element);
  const tiers=core.tiers||[];
- const unlocked=tiers.filter(item=>Number(item.need)<=points).length;
- const next=tiers.find(item=>Number(item.need)>points)||null;
+ let unlocked=0,next=null;
+ tiers.forEach(item=>{
+  const pts=spiritOf(m,item.element||core.element);
+  if(Number(item.need)<=pts)unlocked++;
+  else if(!next)next=Object.assign({},item,{points:pts});
+ });
  return {points:points,unlocked:unlocked,total:tiers.length,next:next};
 }
 
@@ -717,11 +826,15 @@ function buildResultHtml(m){
  const coreBlocks=cores.map(core=>{
   const info=coreTierInfo(m,core);
   const chips=(core.tiers||[]).map(item=>{
-   const on=Number(item.need)<=info.points;
-   return `<span class="martial-chip${on?'':' off'}">${esc(item.need)} ${esc(core.unit||'层')} · ${esc(item.name||'—')}${on?' ✓':''}</span>`;
+   const pts=spiritOf(m,item.element||core.element);
+   const on=Number(item.need)<=pts;
+   const el=(m.elements||{})[String(item.element||core.element)];
+   return `<span class="martial-chip${on?'':' off'}">${el?rawHtml(el)+' ':''}${esc(item.need)} ${L('灵根点','spirit root pts')} · ${rawOr(item.name,'—')}${on?' ✓':''}</span>`;
   }).join('');
-  return `<div class="martial-build-core"><div class="martial-build-core-head"><b>${esc(core.name)}</b><span class="badge">${esc(core.element_name)}</span><span class="badge">${esc(core.tier_name)}</span>${stateBadge(core.state)}</div>
-   <div class="martial-build-core-meta">灵根 ${esc(info.points)} 点 → 解锁 ${esc(info.unlocked)}/${esc(info.total)} 档${info.next?`；下一档需 ${esc(info.next.need)} 点，差 ${esc(info.next.need-info.points)}`:'；已满档'}</div>
+  const nextEl=info.next?(m.elements||{})[String(info.next.element||core.element)]:'';
+  const nextText=info.next?L(`；下一档需 ${nextEl?nextEl:''}${info.next.need} 灵根点（基础差 ${Math.max(0,info.next.need-info.next.points)}）`, `; next tier needs ${info.next.need} spirit root pts (base short by ${Math.max(0,info.next.need-info.next.points)})`):L('；已满档','; all tiers met');
+  return `<div class="martial-build-core"><div class="martial-build-core-head"><b>${rawOr(core.name,'—')}</b><span class="badge">${rawOr(core.element_name,'—')}</span><span class="badge">${rawOr(core.tier_name,'—')}</span>${stateBadge(core.state)}</div>
+   <div class="martial-build-core-meta">${L(`基础灵根 ${info.points} 点 → 已解锁 ${info.unlocked}/${info.total} 档`, `Base spirit root ${info.points} pts -> unlocked ${info.unlocked}/${info.total} tiers`)}${nextText}</div>
    <div class="martial-chips">${chips||'<span class="muted">无真意档位</span>'}</div></div>`;
  }).join('');
  const condRows=conds.length?conds.map(item=>{
@@ -744,7 +857,7 @@ function buildResultHtml(m){
   </div>
   <div class="martial-build-block"><div class="martial-label">待处理</div>
    ${issues.length?issues.map(text=>`<div class="martial-build-issue">· ${esc(text)}</div>`).join(''):'<div class="martial-build-issue ok">当前组合没有发现结构问题</div>'}
-   <div class="martial-same-note">真意档位 = 该元素灵根点 ≥ 配置阈值；灵根点来自存档，阈值来自心法 sub_passives。</div>
+    <div class="martial-same-note">${L('真意档位解锁 = 对应元素有效灵根点 ≥ sub_passives.element_count（IsUnlockedForPlayer）；此处勾选按存档基础灵根点估算，未计宗门/属性灵根加成，阈值单位为灵根点而非战斗层数。','True Intent unlock = effective spirit root points of the matching element >= sub_passives.element_count (IsUnlockedForPlayer); checkmarks here estimate with saved base spirit root points only (sect/attribute bonuses excluded). Threshold unit is spirit root points, not combat stacks.')}</div>
    <div class="martial-same-note">共鸣条件从效果原文提取「携带 X 系心法」与【X…Y】相生标签，未识别的不计入统计。</div>
    <div class="martial-same-note">不计算伤害倍率，也不给推荐指数。</div>
   </div>

@@ -190,3 +190,142 @@ def test_build_schema_fields_and_fallbacks():
     meta = dict(_base_meta(), attributes=m["attributes"], layer_realms=m["layer_realms"])
     r = scan(_base_save(), meta)
     assert r["attrs"][0]["level"] == 1 and r["attrs"][1]["name"] == "未识别属性"
+
+
+def _render_explore(rows, lang):
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node unavailable")
+    script = r"""
+const fs=require('fs'),vm=require('vm');
+const cfg=JSON.parse(process.argv[1]);
+function mkEl(extra){return Object.assign({innerHTML:'',dataset:{},classList:{toggle:()=>{}},onclick:null},extra||{});}
+const panel=mkEl(),body=mkEl(),count=mkEl();
+Object.defineProperty(count,'textContent',{get(){return this._t||'';},set(v){this._t=String(v);this.innerHTML='';}});
+panel.querySelector=(sel)=>sel==='#ex-body'?body:sel==='#ex-count'?count:null;
+const viewBtns=['attr','place','task'].map(v=>mkEl({dataset:{view:v}}));
+const attrBtns=(cfg.attrIds||[]).map(id=>mkEl({dataset:{attr:String(id)}}));
+panel.querySelectorAll=(sel)=>sel==='[data-view]'?viewBtns:sel==='[data-attr]'?attrBtns:[];
+const store={_m:{},get(k,d){return k in this._m?this._m[k]:d;},set(k,v){this._m[k]=v;}};
+const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ctx={window:{XY_LANG:cfg.lang},console,store,esc,DATA:{modules:cfg.modules},
+  $:id=>id==='explore'?panel:null,sourceHtml:()=>'<div class="source"></div>'};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(cfg.viewPath,'utf8'),ctx);
+ctx.window.PROGRESS_VIEWS.explore(ctx.DATA);
+const ctrl=panel.innerHTML,cc=()=>count.innerHTML||count.textContent;
+const out={attr:{count:cc(),body:body.innerHTML,ctrl}};
+viewBtns[1].onclick();out.place={count:cc(),body:body.innerHTML};
+viewBtns[0].onclick();attrBtns[0].onclick();out.attrFocus={count:cc(),body:body.innerHTML};
+attrBtns[0].onclick();viewBtns[2].onclick();out.task={count:cc(),body:body.innerHTML};
+process.stdout.write(JSON.stringify(out));
+"""
+    proc = subprocess.run(
+        ["node", "-e", script, json.dumps({
+            "lang": lang, "modules": {"explore": {"rows": rows}},
+            "attrIds": [a["id"] for a in rows["attrs"]],
+            "viewPath": str(Path(__file__).with_name("view.js")),
+        }, ensure_ascii=False)],
+        capture_output=True, text=True, encoding="utf-8", timeout=30, check=True,
+    )
+    return json.loads(proc.stdout)
+
+
+def _explore_loc_violations(html):
+    import json
+    import re
+    import subprocess
+    import tempfile
+    from html.parser import HTMLParser
+    from pathlib import Path
+    from app.i18n import EN
+    from app.page.translation import TRANSLATION
+
+    class Walker(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.stack = []
+            self.nonraw = []
+            self.raw_text = []
+
+        def handle_starttag(self, tag, attrs):
+            d = dict(attrs)
+            prev = self.stack[-1][1] if self.stack else False
+            raw = prev or d.get("data-loc") == "raw"
+            self.stack.append((tag, raw))
+            for key in ("title", "placeholder", "aria-label"):
+                if d.get(key):
+                    (self.raw_text if raw else self.nonraw).append(d[key])
+
+        def handle_endtag(self, tag):
+            for i in range(len(self.stack) - 1, -1, -1):
+                if self.stack[i][0] == tag:
+                    del self.stack[i:]
+                    break
+
+        def handle_data(self, data):
+            if data.strip():
+                raw = self.stack[-1][1] if self.stack else False
+                (self.raw_text if raw else self.nonraw).append(data)
+
+    walker = Walker()
+    walker.feed(html)
+    strings = sorted(set(walker.nonraw))
+    cjk = [s for s in strings if re.search(r"[\u4e00-\u9fff]", s)]
+    with tempfile.TemporaryDirectory() as tmp:
+        tr_path = Path(tmp) / "tr.js"
+        en_path = Path(tmp) / "en.json"
+        tr_path.write_text(TRANSLATION, encoding="utf-8")
+        en_path.write_text(json.dumps(EN, ensure_ascii=False), encoding="utf-8")
+        runner = (
+            "global.window={};const fs=require('fs');"
+            "const DATA={lang:'en',i18n:JSON.parse(fs.readFileSync(process.argv[2],'utf8'))};"
+            "eval(fs.readFileSync(process.argv[1],'utf8'));"
+            "const arr=JSON.parse(fs.readFileSync(0,'utf8'));"
+            "const out={};for(const s of arr)out[s]=trText(s);"
+            "process.stdout.write(JSON.stringify(out));"
+        )
+        res = subprocess.run(["node", "-e", runner, str(tr_path), str(en_path)],
+                             input=json.dumps(strings, ensure_ascii=False),
+                             capture_output=True, text=True, encoding="utf-8", timeout=30, check=True)
+    changed = {s: t for s, t in json.loads(res.stdout).items() if s != t}
+    return cjk, changed, walker.raw_text
+
+
+def test_explore_view_english_loc_clean_and_config_raw():
+    meta = _base_meta()
+    save_obj = _base_save()
+    for i in range(2, 14):
+        save_obj["npcs"][f"k{i}"] = {
+            "npcCfgId": 11, "worldStatus": 1, "currentSpaceUuid": 1,
+            "intimacy": 20, "npc_interaction_runtime": {"special_sub_id": 1},
+        }
+    save_obj["npcs"]["ret"] = {
+        "npcCfgId": 11, "worldStatus": 2, "currentSpaceUuid": 1,
+        "intimacy": 20, "npc_interaction_runtime": {"special_sub_id": 1},
+    }
+    rows = scan(save_obj, meta)
+    rows["warnings"] = rows["warnings"] + ["祝鸣珂 的所在场景未在配置中匹配"]
+    en = _render_explore(rows, "en")
+    for key in ("attr", "place", "attrFocus", "task"):
+        block = en[key]
+        html = block.get("ctrl", "") + "<p>" + block["count"] + "</p>" + block["body"]
+        cjk, changed, _ = _explore_loc_violations(html)
+        assert cjk == [] and changed == {}, (key, cjk, changed)
+        for bad in ("Commission目标", "只看精力够", "入口按 EXP", "展开其余", "EXP升级", "不在current"):
+            assert bad not in html, (key, bad)
+    ctrl = en["attr"]["ctrl"]
+    assert "Commission targets" in ctrl and "Enough stamina only" in ctrl
+    assert "outside this world" in ctrl and "EXP to next level" in en["attr"]["body"]
+    assert "Show " in en["attr"]["body"]
+    assert "data-loc=\"raw\">切磋</span>" in en["attr"]["body"]
+    assert "data-loc=\"raw\">甲</b>" in en["attr"]["body"] or ">甲</b>" in en["attr"]["body"]
+    assert 'data-loc="raw">灵石</span>' in en["attr"]["body"]
+    assert 'data-loc="raw">[委托]切磋甲</b>' in en["task"]["body"]
+
+    zh = _render_explore(rows, "zh")
+    assert "只看精力够" in zh["attr"]["ctrl"] and "委托目标" in zh["attr"]["ctrl"]

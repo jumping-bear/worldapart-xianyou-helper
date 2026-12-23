@@ -210,6 +210,97 @@ def test_phase_materials_all_required_and_empty_mat_phase():
     assert st_empty["next"]["kind"] == "phase" and st_empty["next"]["materials"] == []
 
 
+def _free_mat_effect_row(row_id, node_id, qi, domain=19, source_type=4, unlock=1,
+                         method="阶段突破免材料"):
+    return {
+        "id": row_id, "sourceType": source_type, "sourceId": node_id,
+        "unlockValue": unlock, "effectDomain": domain,
+        "effectName": _txt("魔修免材料%d" % row_id),
+        "effectExprs": [{
+            "func": ["call", {
+                "target": ["index", {
+                    "target": ["variable", {"name": "魔修"}],
+                    "index": ["string", {"value": method}],
+                }],
+                "arguments": [["int", {"value": qi}]],
+            }],
+            "args": [],
+        }],
+    }
+
+
+def _phase_break_obj(layer_id=103, learned=None, qi=0, with_demonic=True, with_talent=True):
+    obj = _save_at(layer_id, exp=200)
+    if with_talent and learned is not None:
+        obj["playerModel"]["talent_path"] = {"talent_path_learned_nodes": list(learned)}
+    if with_demonic:
+        obj["playerModel"]["demonic_cultivator"] = {"current_demonic_qi": qi}
+    return obj
+
+
+def test_demonic_phase_material_free_rules_and_boundaries():
+    t = _mini_tables()
+    for row in t["tbcultivatelayer"]:
+        row["version_required"] = min(row["version_required"], 3)
+    # 缺 tbexploreleveloutgameeffect 表时安全为空，不错误免材料
+    built0 = build(t)
+    assert built0["demonic_phase_free"] == []
+    assert "tbexploreleveloutgameeffect" in TABLES
+    assert not scan(_phase_break_obj(learned=[906], qi=999), built0)["phase_material_free"]
+
+    # 混入非魔修域、非免材料表达式、其它 sourceType，验证只按配置表达式/域派生
+    t["tbexploreleveloutgameeffect"] = [
+        _free_mat_effect_row(4000906, 906, 100),  # 与正式配置同结构，阈值 100 来自表达式参数
+        _free_mat_effect_row(9999991, 906, 10, domain=2),       # 非魔修域 → 忽略
+        _free_mat_effect_row(9999992, 906, 10, method="魔气上限增加"),  # 非免材料效果 → 忽略
+        _free_mat_effect_row(9999993, 888, 1, source_type=2),  # 非天赋节点来源 → scan 不采用
+    ]
+    meta = build(t)
+    assert len(meta["demonic_phase_free"]) == 2
+    by_node = {r["source_id"]: r for r in meta["demonic_phase_free"]}
+    assert by_node[906]["qi"] == 100 and by_node[888]["qi"] == 1
+
+    # 非魔修（未学节点）：正常阶段突破，5 件材料全需
+    st0 = scan(_phase_break_obj(learned=[905], qi=999), meta)
+    assert st0["next"]["kind"] == "phase" and not st0["phase_material_free"]
+    assert len(st0["next"]["materials"]) == 5 and st0["missing"] > 0
+    # 魔修已学节点但魔气不足（99 < 100）：不免材料
+    st_low = scan(_phase_break_obj(learned=[906], qi=99), meta)
+    assert not st_low["phase_material_free"] and len(st_low["next"]["materials"]) == 5
+    # 魔修已学节点且魔气恰好等于阈值（100）：阶段突破全免，境界突破 preview 材料不受影响
+    st_ok = scan(_phase_break_obj(learned=[906], qi=100), meta)
+    assert st_ok["phase_material_free"] and st_ok["next"]["material_free"] is True
+    assert st_ok["next"]["materials"] == [] and st_ok["missing"] == 0
+    assert st_ok["preview"] and st_ok["preview"]["materials"], "境界突破材料不应被魔修免材料清空"
+    mod_ok = enrich({"rows": st_ok}, meta)
+    assert all(not row["current"] or row["optional"] or row["on_target"] for row in mod_ok["materials"])
+    assert all(row["id"] not in (9200 + i for i in range(5)) or not row["on_target"]
+               for row in mod_ok["materials"])
+
+    # 缺字段边界：缺 demonic_cultivator / 缺 current_demonic_qi / 缺 talent_path 均不免材料
+    for obj in (
+        _phase_break_obj(learned=[906], with_demonic=False),
+        _phase_break_obj(learned=None, with_talent=False),
+    ):
+        st_miss = scan(obj, meta)
+        assert not st_miss["phase_material_free"] and len(st_miss["next"]["materials"]) == 5
+    obj_no_key = _phase_break_obj(learned=[906], qi=0)
+    obj_no_key["playerModel"]["demonic_cultivator"] = {}
+    assert not scan(obj_no_key, meta)["phase_material_free"]
+    # 魔气字段兼容负数/脏值时不崩溃且不满足正阈值
+    assert not scan(_phase_break_obj(learned=[906], qi=-5), meta)["phase_material_free"]
+
+    # 动态新增配置行自动生效：新节点阈值 50；与节点 906(100) 同时已学时按 BuildSnapshot 取最小阈值 50
+    t2 = copy.deepcopy(t)
+    t2["tbexploreleveloutgameeffect"].append(_free_mat_effect_row(4000999, 777, 50))
+    meta2 = build(t2)
+    assert len(meta2["demonic_phase_free"]) == 3
+    assert not scan(_phase_break_obj(learned=[777], qi=49), meta2)["phase_material_free"]
+    assert scan(_phase_break_obj(learned=[777], qi=50), meta2)["phase_material_free"]
+    both = scan(_phase_break_obj(learned=[906, 777], qi=60), meta2)
+    assert both["phase_material_free"] and both["phase_free_qi"] == 50
+
+
 def test_monster_refresh_filter_dedup_spawned_ids_and_cd():
     meta = build(_mini_tables())
     spaces = {
@@ -292,6 +383,19 @@ def test_view_js_offline_render_and_node_check():
     st = scan(_save_at(102, spaces=spaces), meta)
     m = enrich({"rows": st}, meta)
     m["src"] = "test"
+    m["spirit"]["config"]["total"] = 2000
+    m["spirit"]["config"]["drag"] = 15
+    # 注入拍卖/偷窃/NPC 持有样本，覆盖混合文案的英文渲染
+    if m["preview"] and m["preview"]["materials"]:
+        pm0 = m["preview"]["materials"][0]
+        pm0["auction"] = [{"venue": "天宗拍卖行", "qty": 2}]
+        pm0["held"] = [{"cfg": 11, "count": 1, "name": "测试人物"}]
+    for row in m["materials"]:
+        if row["id"] == 9001:
+            row["sources"] = [{"kind": "steal", "label": "可偷窃",
+                               "detail": "基础成功率 24%（需 NPC 持有）", "conf": "mechanic"}]
+            row["held"] = [{"cfg": 11, "count": 1, "name": "测试人物"}]
+            row["auction"] = [{"venue": "天宗拍卖行", "qty": 2}]
     m["materials"].append({
         "id": 777777, "name": "未识别物品", "desc": "", "quality": 3, "type_label": "突破材料",
         "owned": 0, "need": 1, "current": True, "optional": False, "has_source": True,
@@ -303,11 +407,12 @@ def test_view_js_offline_render_and_node_check():
     harness = r"""
 const fs=require('fs');
 const viewSrc=fs.readFileSync(process.argv[2],'utf8');
-function run(lang){
+function run(lang,override){
   const els={}, storeMap={};
   global.window={XY_LANG:lang, PROGRESS_VIEWS:{}};
   global.LANG=lang;
-  global.DATA={modules:{realm:JSON.parse(JSON.stringify(payload))},lang:lang};
+  const data=override||JSON.parse(JSON.stringify(payload));
+  global.DATA={modules:{realm:data},lang:lang};
   global.QUALITY_NAMES=['凡品','高品','珍品','绝品','仙品','圣品'];
   global.qName=q=>{const v=parseInt(q,10);if(!isFinite(v)||v<0)return '';return QUALITY_NAMES[v]||String(v)};
   global.qClass=(q,prefix)=>{let v=parseInt(q,10);if(!isFinite(v)||v<0)v=0;return (prefix||'q')+Math.min(v,5)};
@@ -327,7 +432,11 @@ function run(lang){
   return {html:els.realm.innerHTML, mats:els['realm-mats'].innerHTML};
 }
 const payload=%s;
-console.log(JSON.stringify({zh:run('zh'), en:run('en')}));
+const freePayload=JSON.parse(JSON.stringify(payload));
+freePayload.next=Object.assign({},freePayload.next,{kind:'phase',version_locked:false,label:'炼气中期（阶段突破）',material_free:true,materials:[],days:20});
+freePayload.phase_material_free=true;
+freePayload.phase_preview=Object.assign({},freePayload.phase_preview,{material_free:true,materials:[]});
+console.log(JSON.stringify({zh:run('zh'), en:run('en'), enFree:run('en',freePayload)}));
 """ % json.dumps(m, ensure_ascii=False)
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "render_realm.js"
@@ -351,5 +460,52 @@ console.log(JSON.stringify({zh:run('zh'), en:run('en')}));
     assert "绝品" in zh_mats and "境界突破必需 ×2" in zh_mats
     assert 'data-loc="raw"' in zh_mats  # 配置原文描述/名称分节点
     # 英文界面：自写 UI 文案为英文，配置名称保留
-    en_html = out["en"]["html"]
+    en_html, en_mats = out["en"]["html"], out["en"]["mats"]
     assert "Breakthrough target" in en_html and "Version cap" in en_html and "Monster spawns" in en_html
+
+    # 真实英文非 raw 残留回归：trText 对无 CJK 文本节点直接跳过；凡非 data-loc="raw" 的文本节点
+    # 在英文模式下都不应含中文，否则会触发半句替换（如「1 人Owned」「In auction有」）。
+    import re
+    from html.parser import HTMLParser
+
+    void_tags = {"input", "br", "hr", "img", "meta", "link", "col", "source", "wbr"}
+
+    class NonRawText(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.stack = []
+            self.texts = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag in void_tags:
+                return
+            parent_raw = self.stack[-1] if self.stack else False
+            own_raw = parent_raw or dict(attrs).get("data-loc") == "raw"
+            self.stack.append(own_raw)
+
+        def handle_endtag(self, tag):
+            if tag not in void_tags and self.stack:
+                self.stack.pop()
+
+        def handle_data(self, data):
+            if not (self.stack and self.stack[-1]) and data.strip():
+                self.texts.append(data.strip())
+
+    en_free_html = out["enFree"]["html"]
+    for label, fragment in (("html", en_html), ("mats", en_mats), ("free_html", en_free_html)):
+        parser = NonRawText()
+        parser.feed(fragment)
+        official_exact = {"凡品", "高品", "珍品", "绝品", "仙品", "圣品"}  # 公共 EN 词典精确词条
+        bad = [t for t in parser.texts if re.search(r"[\u4e00-\u9fff]", t) and t not in official_exact]
+        assert not bad, "%s 非 raw 英文文本节点仍含中文: %r" % (label, bad[:10])
+
+    assert "exp per spot" in en_html and "exp per drag" in en_html
+    assert "Select up to" in en_html and "本境界辅材" not in en_html.replace("data-loc", "")
+    assert "Success rate 40%" in en_html or "Success rate " in en_html
+    assert "In current auction" in en_html
+    assert "NPC holding" in en_mats or "NPC holding" in en_html
+    assert "Base success rate 24%" in en_mats and "被发现" not in en_mats
+    # 纯品质节点交给公共官方英文词条，不包 data-loc="raw"
+    assert 'class="rm-quality ' in en_mats
+    assert not re.search(r'class="rm-quality [^"]*"[^>]*data-loc="raw"', en_mats)
+    assert "Demonic material-free effect active" in en_free_html

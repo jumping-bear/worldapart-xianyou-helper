@@ -246,5 +246,145 @@ class RoutineTests(unittest.TestCase):
         self.assertEqual(completed, [{"name": "短节", "info": "本届已完成"}])
 
 
+def _render_view(rows, lang, extra_modules=None, enabled=None):
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node unavailable")
+    script = r"""
+const fs=require('fs'),vm=require('vm');
+const cfg=JSON.parse(process.argv[1]);
+const panel={innerHTML:''};
+const input={value:'',valueAsNumber:NaN,validity:{valid:true}};
+const output={hidden:true,_t:'',_h:'',
+  set textContent(v){this._t=String(v);this._h='';},get textContent(){return this._t;},
+  set innerHTML(v){this._h=String(v);this._t='';},get innerHTML(){return this._h;}};
+const goal={open:false,isConnected:true,addEventListener:()=>{}};
+panel.querySelector=(sel)=>sel==='#rt-days'?input:sel==='#rt-check'?output:sel==='.rt-goal'?goal:null;
+const store={get:(k,d)=>d,set:()=>{}};
+const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const modules=Object.assign({routine:{src:'s1',stamp:1,rows:cfg.rows}},cfg.extra||{});
+const ctx={window:{XY_LANG:cfg.lang},console,document:{getElementById:()=>panel},store,esc,
+  DATA:{lang:cfg.lang,enabled:cfg.enabled||[],modules},
+  entities:{profile:()=>'p',home:()=>{},button:(k,name,text)=>`<button type="button" data-entity="${esc(k)}"><span>${esc(text||name)}</span></button>`},
+  progressUI:{link:(k,text)=>`<button type="button" class="xy-link"><span>${esc(text)}</span></button>`}};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(cfg.viewPath,'utf8'),ctx);
+ctx.window.PROGRESS_VIEWS.routine(ctx.DATA);
+input.value='40';input.valueAsNumber=40;if(input.oninput)input.oninput();
+process.stdout.write(JSON.stringify({main:panel.innerHTML,plan:output.innerHTML||output.textContent}));
+"""
+    view_path = str(Path(__file__).with_name("view.js"))
+    proc = subprocess.run(
+        ["node", "-e", script, json.dumps({
+            "lang": lang, "rows": rows, "extra": extra_modules or {},
+            "enabled": enabled or [], "viewPath": view_path,
+        }, ensure_ascii=False)],
+        capture_output=True, text=True, encoding="utf-8", timeout=30, check=True,
+    )
+    return json.loads(proc.stdout)
+
+
+def _loc_violations(html):
+    import re
+    import subprocess
+    import tempfile
+    from html.parser import HTMLParser
+    from app.i18n import EN
+    from app.page.translation import TRANSLATION
+
+    class Walker(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.stack = []
+            self.nonraw = []
+            self.raw_text = []
+
+        def handle_starttag(self, tag, attrs):
+            d = dict(attrs)
+            prev = self.stack[-1][1] if self.stack else False
+            raw = prev or d.get("data-loc") == "raw"
+            self.stack.append((tag, raw))
+            for key in ("title", "placeholder", "aria-label"):
+                if d.get(key):
+                    (self.raw_text if raw else self.nonraw).append(d[key])
+
+        def handle_endtag(self, tag):
+            for i in range(len(self.stack) - 1, -1, -1):
+                if self.stack[i][0] == tag:
+                    del self.stack[i:]
+                    break
+
+        def handle_data(self, data):
+            if data.strip():
+                raw = self.stack[-1][1] if self.stack else False
+                (self.raw_text if raw else self.nonraw).append(data)
+
+    walker = Walker()
+    walker.feed(html)
+    strings = sorted(set(walker.nonraw))
+    cjk = [s for s in strings if re.search(r"[\u4e00-\u9fff]", s)]
+    with tempfile.TemporaryDirectory() as tmp:
+        tr_path = Path(tmp) / "tr.js"
+        en_path = Path(tmp) / "en.json"
+        tr_path.write_text(TRANSLATION, encoding="utf-8")
+        en_path.write_text(json.dumps(EN, ensure_ascii=False), encoding="utf-8")
+        runner = (
+            "global.window={};const fs=require('fs');"
+            "const DATA={lang:'en',i18n:JSON.parse(fs.readFileSync(process.argv[2],'utf8'))};"
+            "eval(fs.readFileSync(process.argv[1],'utf8'));"
+            "const arr=JSON.parse(fs.readFileSync(0,'utf8'));"
+            "const out={};for(const s of arr)out[s]=trText(s);"
+            "process.stdout.write(JSON.stringify(out));"
+        )
+        res = subprocess.run(["node", "-e", runner, str(tr_path), str(en_path)],
+                             input=json.dumps(strings, ensure_ascii=False),
+                             capture_output=True, text=True, encoding="utf-8", timeout=30, check=True)
+    tr_map = json.loads(res.stdout)
+    changed = {s: t for s, t in tr_map.items() if s != t}
+    return cjk, changed, walker.raw_text
+
+
+def test_view_english_loc_clean_and_config_raw():
+    obj = save(2, 28)
+    force_id, force = next((key, force) for key, force in RoutineTests.data["commission"].items()
+                           if force["type"] == 1 and force["pool"])
+    obj["playerModel"]["questComponent"]["commission_task_component"] = {"force_records": {
+        force_id: {"refresh_time": date(2, 1), "task_ids": [next(iter(force["pool"]))]},
+    }}
+    obj["playerModel"]["ainpc_haggle"] = {"cycle_index": 0, "total_used_count": 0}
+    obj["playerModel"]["ainpc_chat_reward"] = {"cycle_index": 0, "total_used_count": 0}
+    rows = scan(obj, RoutineTests.data)
+    extra = {
+        "realm": {"src": "s1", "stamp": 1,
+                  "next": {"label": "炼气 · 2 层", "exp_need": 100, "exp_have": 40,
+                           "materials": [{"id": 501, "name": "丹霞凝魄砂", "owned": 0, "need": 2}]},
+                  "materials": [{"id": 501, "name": "丹霞凝魄砂",
+                                 "sources": [{"kind": "shop", "label": "天雍·杂货铺"}],
+                                 "held": [{"name": "祝鸣珂"}]}],
+                  "monsters": {"spawns": [], "rare_spawns": []}},
+        "items": {"src": "s1", "stamp": 1},
+    }
+    rendered = _render_view(rows, "en", extra, ["realm", "items"])
+    html = rendered["main"]
+    for bad in ("reputationCommission", "距下月", "议价", "仙友Gift", "仙友赠礼", "Held by · 祝鸣珂"):
+        assert bad not in html, bad
+    assert "Town commissions" in html and "days to next month" in html and "Haggling" in html
+    assert "30/30 left" in html and "Held by" in html
+    _, _, raw_text = _loc_violations(html)
+    for name in ("天雍·杂货铺", "祝鸣珂", "丹霞凝魄砂"):
+        assert name in raw_text, name
+    for part in (html, rendered["plan"]):
+        cjk, changed, _ = _loc_violations(part)
+        assert cjk == [] and changed == {}
+
+    empty_render = _render_view({"available": False, "warnings": ["还没有可用存档。"]}, "en")
+    assert _loc_violations(empty_render["main"])[:2] == ([], {})
+
+    zh = _render_view(rows, "zh", extra, ["realm", "items"])["main"]
+    assert "议价" in zh and "城镇声望委托" in zh and "仙友赠礼" in zh
+
+
 if __name__ == "__main__":
     unittest.main()

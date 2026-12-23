@@ -7,7 +7,7 @@ from .scan import enrich, meta, post, prepare, scan, summary
 
 KEY, LABEL = "items", "NPC物品"
 KEY, LABEL_EN = "items", "NPC Items"
-ORDER, SELECT, SCHEMA = 60, "latest", 31  # 模块自有缓存版本，改数据结构时只递增这里
+ORDER, SELECT, SCHEMA = 60, "latest", 32  # 模块自有缓存版本，改数据结构时只递增这里
 SNAPSHOT = "items_meta.json"
 TABLES = frozenset({
     "tbnpcbasecfg", "tbspace", "tbcultivaterealm", "tbitem", "tbsteal", "tbitemtype",
@@ -15,7 +15,7 @@ TABLES = frozenset({
     "tbnpcinteractaffinitycostrule", "tbinteractaction", "tbcultivatelayer",
     "tbcultivatephase", "tbgametimemonth", "tbtalentpathnode", "tbexploreleveloutgameeffect",
     "tbelement", "tbalchemymaterial", "tbpillherb", "tbalchemyprototype",
-    "tbskill", "tbpassiveskill", "tbattribute",
+    "tbskill", "tbpassiveskill", "tbattribute", "tbconditionexpr",
     # 常量分片由共享层按 tbconstants / tbconstants.* 原名全量保留，无需逐个登记；
     # 只声明主表，避免游戏未来增减分片时触发「缺少配置表」。
     "tbconstants", "tbrewarddrop",

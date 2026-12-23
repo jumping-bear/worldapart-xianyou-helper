@@ -57,8 +57,9 @@ function addHolder(tid,row,owned){
 function talentText(t){return textCache.get(String(t.id))||''}
 function talentBadges(t,m){
  const quality=t.quality==null?L('未知品质','Unknown quality'):qName(t.quality),cat=categoryLabel(t);
+ const catRaw=!!(catValue(t)&&t.category_name);
  const realmRaw=(m.realms||{})[String(t.realm_id??0)],realm=realmRaw||L('未识别境界','Unknown realm');
- return `<span class="badge">${esc(quality)}</span><span class="badge category-badge">${esc(cat)}</span><span class="badge"${realmRaw?' data-loc="raw"':''}>${esc(realm)}</span>`;
+ return `<span class="badge">${esc(quality)}</span><span class="badge category-badge"${catRaw?' data-loc="raw"':''}>${esc(cat)}</span><span class="badge"${realmRaw?' data-loc="raw"':''}>${esc(realm)}</span>`;
 }
 function statusOf(row){
  if(isLive(row))return {cls:'talent-live',label:L('在世','Active')};
@@ -94,13 +95,13 @@ function initTalent(){
  const realms=uniq(talents.map(t=>String(t.realm_id??0)));
  const regions=uniq(m.rows.filter(isLive).map(regionOf));
  const opts=(values,kind,allLabel)=>`<option value="">${esc(allLabel)}</option>`+values.map(v=>{
-  let label=v,value=v;
-  if(kind==='分类'){const sample=talents.find(t=>catValue(t)===v)||{category:v};label=categoryLabel(sample)}
+  let label=v,value=v,rawOpt=false;
+  if(kind==='分类'){const sample=talents.find(t=>catValue(t)===v)||{category:v};label=categoryLabel(sample);rawOpt=!!(catValue(sample)&&sample.category_name)}
   if(kind==='品质'){label=v?qName(v):L('未知品质','Unknown quality');value=v||'__unknown__'}
-  if(kind==='境界')label=(m.realms||{})[v]||L('未识别境界','Unknown realm');
-  if(kind==='区域'&&v==='未知区域')label=L('未知区域','Unknown region');
-  if(kind==='具体位置'&&v==='未知地点')label=L('未知地点','Unknown location');
-  return `<option value="${esc(value)}">${esc(label)}</option>`
+  if(kind==='境界'){const rr=(m.realms||{})[v];label=rr||L('未识别境界','Unknown realm');rawOpt=!!rr}
+  if(kind==='区域'){if(v==='未知区域')label=L('未知区域','Unknown region');else rawOpt=true}
+  if(kind==='具体位置'){if(v==='未知地点')label=L('未知地点','Unknown location');else rawOpt=true}
+  return `<option value="${esc(value)}"${rawOpt?' data-loc="raw"':''}>${esc(label)}</option>`
  }).join('');
  const advancedCount=advancedKeys.filter(key=>filters[key]!==''&&filters[key]!=null).length;
  $('talent').innerHTML=sourceHtml(m)+`
@@ -121,7 +122,7 @@ function initTalent(){
    <label class="talent-check"><input type="checkbox" id="fvisitable"${filters.visitable?' checked':''}><span>${esc(L('只看可拜访','Visitable only'))}</span></label>
    <div class="filter-actions"><button type="button" id="fclear" class="filter-button">${esc(L('清空筛选','Clear filters'))}</button></div>
   </div>
-  <details id="fadvanced" class="advanced-filters"${advancedCount?' open':''}><summary>${esc(L('更多筛选','More filters'))} <span id="fadvancedcount" class="filter-count">${advancedCount?`（${advancedCount}）`:''}</span></summary><div class="advanced-grid">
+  <details id="fadvanced" class="advanced-filters"${advancedCount?' open':''}><summary>${esc(L('更多筛选','More filters'))} <span id="fadvancedcount" class="filter-count">${advancedCount?esc(L(`（${advancedCount}）`,`(${advancedCount})`)):''}</span></summary><div class="advanced-grid">
    <label><span>${esc(L('天赋品质','Quality'))}</span><select id="fquality">${opts(qualities,'品质',L('全部品质','All qualities'))}</select></label>
    <label><span>${esc(L('天赋分类','Category'))}</span><select id="fcategory">${opts(categories,'分类',L('全部分类','All categories'))}</select></label>
    <label><span>${esc(L('天赋境界','Realm'))}</span><select id="frealm">${opts(realms,'境界',L('全部境界','All realms'))}</select></label>
@@ -136,7 +137,7 @@ function initTalent(){
   if(filters.location&&!locations.includes(filters.location))filters.location='';
   $('flocation').innerHTML=opts(locations,'具体位置',L('全部位置','All locations'));$('flocation').value=filters.location||'';
  }
- function updateAdvancedCount(){const count=advancedKeys.filter(key=>filters[key]!==''&&filters[key]!=null).length;$('fadvancedcount').textContent=count?`（${count}）`:''}
+ function updateAdvancedCount(){const count=advancedKeys.filter(key=>filters[key]!==''&&filters[key]!=null).length;$('fadvancedcount').textContent=count?L(`（${count}）`,`(${count})`):''}
  function saveAndRender(){store.set(KEY,filters);updateAdvancedCount();renderTalentList()}
  $('fregion').value=filters.region||'';
  updateLocations();
@@ -308,7 +309,7 @@ function effectChipsHtml(talents,q){
  return terms.map(term=>{
   const lower=term.toLowerCase(),count=base.filter(t=>talentText(t).includes(lower)).length;
   if(!count)return '';
-  return `<button type="button" class="chip${active===lower?' on':''}" data-eff="${esc(term)}">${esc(term)}<i>${count}</i></button>`;
+  return `<button type="button" class="chip${active===lower?' on':''}" data-eff="${esc(term)}"><span data-loc="raw">${esc(term)}</span><i>${count}</i></button>`;
  }).join('');
 }
 function renderTalentList(){

@@ -11,6 +11,9 @@ from collections import defaultdict
 from meta_update import SCHEMA, _int, _plain, _rows, _text, build_spaces
 
 MATERIAL_TYPES = {94: "阶段灵物", 97: "境界灵物", 98: "助道灵物"}
+# 代码枚举：ExploreLevelOutGameEffectDomain.DEMNIC_CULTIVATTOR / SourceType.TALENT_PATH_NODE
+DEMONIC_EFFECT_DOMAIN = 19
+TALENT_NODE_SOURCE_TYPE = 4
 TYPE_RANK = {97: 0, 94: 1, 98: 2}
 QUEST_STATES = {0: "可接取", 1: "进行中", 2: "已完成", 3: "已提交", 4: "已失败", 5: "已放弃", 6: "待提交"}
 SOURCE_RANK = {"official": 0, "quest": 1, "monster": 2, "auction": 3, "tournament": 4,
@@ -146,6 +149,56 @@ def _referenced_material_ids(tables):
             for entry in _qty_list(row.get("breakthrough_material")):
                 ids.add(entry["id"])
     return ids
+
+
+def _demonic_phase_free_rules(tables):
+    """从 tbexploreleveloutgameeffect 的魔修域（domain=19）表达式中提取「魔修.阶段突破免材料(阈值)」。
+
+    表达式映射依据 DemonicCultivatorOutGameEffectDomain.ExpressionContext 的
+    [ExprFunction("阶段突破免材料")] EnableMaterialFreePhaseBreakthrough(requiredDemonicQi)。
+    不绑定固定配置行或节点 ID，新增/修改配置行后重新导出快照即自动生效。
+    """
+    rules = []
+
+    def extract_qi(node):
+        found = []
+        if isinstance(node, dict):
+            target = node.get("target")
+            if isinstance(target, list) and len(target) > 1 and target[0] == "index" \
+                    and isinstance(target[1], dict) and isinstance(node.get("arguments"), list):
+                tinfo = target[1]
+                owner, index = tinfo.get("target"), tinfo.get("index")
+                if (isinstance(owner, list) and len(owner) > 1 and owner[0] == "variable"
+                        and isinstance(owner[1], dict) and owner[1].get("name") == "魔修"
+                        and isinstance(index, list) and len(index) > 1 and index[0] == "string"
+                        and isinstance(index[1], dict) and index[1].get("value") == "阶段突破免材料"):
+                    for arg in node["arguments"]:
+                        if isinstance(arg, list) and len(arg) > 1 and arg[0] == "int" \
+                                and isinstance(arg[1], dict):
+                            qi = _int(arg[1].get("value"))
+                            if qi > 0:  # DemonicCultivatorPhaseBreakthroughOutGameEffectData 构造要求阈值 > 0
+                                found.append(qi)
+                            break
+            for value in node.values():
+                found.extend(extract_qi(value))
+        elif isinstance(node, list):
+            for item in node:
+                found.extend(extract_qi(item))
+        return found
+
+    for row in _rows(tables.get("tbexploreleveloutgameeffect")):
+        if not isinstance(row, dict) or _int(row.get("effectDomain")) != DEMONIC_EFFECT_DOMAIN:
+            continue
+        qis = extract_qi(row.get("effectExprs"))
+        if qis:
+            rules.append({
+                "source_type": _int(row.get("sourceType")),
+                "source_id": _int(row.get("sourceId")),
+                "unlock": _int(row.get("unlockValue")),
+                "qi": min(qis),
+                "name": _plain(row.get("effectName")),
+            })
+    return rules
 
 
 def _attr_meta(tables):
@@ -686,6 +739,7 @@ def build(tables):
         "space_names": _space_names(tables),
         "quest_states": {str(key): value for key, value in QUEST_STATES.items()},
         "type_labels": {str(key): value for key, value in MATERIAL_TYPES.items()},
+        "demonic_phase_free": _demonic_phase_free_rules(tables),
         "current_major_version": consts["current_major_version"],
         "wild_monster_refresh_days": consts["wild_monster_refresh_days"],
     }

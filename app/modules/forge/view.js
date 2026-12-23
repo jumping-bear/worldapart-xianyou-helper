@@ -14,6 +14,7 @@ function initForge(){
  const realmName=id=>rawRealm(id)||L('未识别境界','Unknown realm');
  const attrName=id=>(m.attributes||{})[String(id)]||L('未识别属性','Unknown attribute');
  const qLabel=q=>{const v=typeof qName==='function'?qName(q):'';return v||''};
+ const qSpan=(q,fb)=>'<span>'+esc(qLabel(q)||fb||'')+'</span>';
  const tierRow=id=>(m.score_tiers||[]).find(x=>Number(x.id)===Number(id));
  const tierLabel=id=>{const r=tierRow(id);return (r&&r.name)||(Number(id)?L('未识别品阶','Unknown tier'):'')};
  const ratio=(a,b)=>b>0?Math.max(0,Math.min(100,Math.round(a*100/b))):0;
@@ -35,7 +36,7 @@ function initForge(){
  const readyCount=pityList.filter(p=>p.next).length;
  const pityText=p=>p.next?L('下一次必出','Next wash'):L('再洗 '+p.left+' 次','In '+p.left+' washes');
  const pityCardVal=readyCount?L(readyCount+' 档下次必出',readyCount+' tiers ready'):(nearest?pityText(nearest):L('暂无','N/A'));
- const pityCardSub=nearest?L('最快：','Soonest: ')+rawTag(nearest.realm_name)+(qLabel(nearest.quality)||nearest.quality_name?' · '+esc(qLabel(nearest.quality)||nearest.quality_name):''):(pityList.length?L('全部档位已达触发线','All tiers ready'):L('暂无保底配置','No pity config'));
+  const pityCardSub=nearest?L('最快：','Soonest: ')+rawTag(nearest.realm_name)+(qLabel(nearest.quality)||nearest.quality_name?'<span> · </span>'+qSpan(nearest.quality,nearest.quality_name):''):(pityList.length?L('全部档位已达触发线','All tiers ready'):L('暂无保底配置','No pity config'));
  const expText=st.is_max_level?L('已满级','Max level'):((st.exp||0)+' / '+(st.exp_need||'—'));
  const expSub=st.is_max_level?L('已达配置最高等级','Highest configured level'):(st.exp_need&&st.exp>=st.exp_need?L('已达升级线','Ready to level up'):L('继续炼制积累','Keep refining'));
  const lvSub=(st.level_title?rawTag(st.level_title):'')+(st.true_fire?L(' · 基础真火 ',' · True fire ')+st.true_fire:'');
@@ -57,7 +58,7 @@ function initForge(){
   const wash=(e.effects||[]).map(x=>elemRaw(x.e)+' '+x.energy+' · '+(x.mat_name?rawTag(x.mat_name):esc(L('未识别物品','Unknown item')))+'×'+x.count).join('；')||esc(L('无','None'));
   const reachBadge=e.can_reach?'<span class="badge fok-badge">'+L('灵蕴可达','Spirit OK')+'</span>':'<span class="badge fmiss">'+L('灵蕴不足','Spirit low')+'</span>';
   const hasCountGap=(e.need||[]).some(r=>r.gap>0);
-  return '<tr class="row'+(!e.can_reach?' fmiss-row':'')+'"><td><div class="who">'+rawTag(e.name)+(hasCountGap?'<span class="badge fmiss">'+L('件数缺口','Qty short')+'</span>':'')+'</div><div class="bed">'+esc(e.realm_name||'')+' · '+esc(e.slot_name||'')+' · '+e.board+'×'+e.board+'</div></td>'+
+  return '<tr class="row'+(!e.can_reach?' fmiss-row':'')+'"><td><div class="who">'+rawTag(e.name)+(hasCountGap?'<span class="badge fmiss">'+L('件数缺口','Qty short')+'</span>':'')+'</div><div class="bed" data-loc="raw">'+esc(e.realm_name||'')+' · '+esc(e.slot_name||'')+' · '+e.board+'×'+e.board+'</div></td>'+
    '<td style="width:52px">×'+e.count+'</td><td>'+need+'</td><td>'+e.reach_spirit+' / '+e.rec_total+' '+reachBadge+'</td><td class="muted">'+wash+'</td></tr>';
  }).join('');
  const pityQs=uniq(pityList.map(p=>Number(p.quality)));
@@ -81,7 +82,7 @@ function initForge(){
   (st.has_wash_counter?'':esc(L(' 当前存档无洗练保底计数记录，按 0 次累积展示。',' No wash counter records in save; showing counters from 0.')))+'</div>'
   :'<div class="empty">'+L('暂无洗练保底数据','No wash pity data')+'</div>');
  const elemCards=(st.elements||[]).map(e=>'<div class="card"><div class="k">'+elemRaw(e.element)+L('行材料',' materials')+'</div><div class="v">'+e.count+'<span> '+L('件','pcs')+'</span></div><div class="s">'+L('灵性 ','Spirit ')+e.spirit+'</div></div>').join('')||'<div class="card"><div class="k">'+L('材料','Materials')+'</div><div class="v">0</div></div>';
- const materialRowsHtml=(st.materials||[]).map(r=>'<tr class="row"><td><div class="who '+qClass(r.quality,'fq')+'" style="color:var(--tier-fg)">'+rawTag(r.name)+'</div><div class="bed">'+(qLabel(r.quality)?esc(qLabel(r.quality))+' · ':'')+elemRaw(r.element)+' · '+rawTag(rawRealm(r.realm))+(rawRealm(r.realm)?'':esc(realmName(r.realm)))+'</div></td>'+
+  const materialRowsHtml=(st.materials||[]).map(r=>'<tr class="row"><td><div class="who '+qClass(r.quality,'fq')+'" style="color:var(--tier-fg)">'+rawTag(r.name)+'</div><div class="bed">'+(qLabel(r.quality)?qSpan(r.quality)+'<span> · </span>':'')+elemRaw(r.element)+'<span> · </span>'+rawTag(rawRealm(r.realm))+(rawRealm(r.realm)?'':esc(realmName(r.realm)))+'</div></td>'+
   '<td style="width:56px">×'+r.count+'</td><td style="width:60px">'+r.spirit+'</td><td class="muted">'+L('灵性合计 ','Total spirit ')+(r.count*r.spirit)+'</td></tr>').join('');
  const artRows=(st.artifacts||[]).map(a=>{
   const affixes=(a.affixes||[]).map(x=>{
@@ -91,8 +92,8 @@ function initForge(){
   }).join('')||'<span class="muted">'+L('无词条','No affixes')+'</span>';
   const attrs=(a.attrs||[]).map(pair=>(pair[0]==='未识别属性'?esc(pair[0]):rawTag(pair[0]))+' +'+pair[1]).join(' · ')||'—';
   const wash=(a.wash||[]).map(w=>elemRaw(w.e)+' '+rawTag(w.material)+'×'+w.count).join('；')||'—';
-  const pityRowsHtml=(a.pity||[]).map(p=>'<div class="fline">'+esc(qLabel(p.quality)||p.quality_name||'')+'：<b class="'+(p.next?'fready':'')+'">'+esc(pityText(p))+'</b> <span class="muted">（'+L('已累积 ','count ')+p.count+' / '+p.total+'）</span></div>').join('')||'<div class="fline muted">'+L('当前境界无保底配置','No pity for this realm')+'</div>';
-  const pityMini=(a.pity||[]).map(p=>'<span class="fpity-mini'+(p.next?' fready':'')+'">'+esc(qLabel(p.quality)||p.quality_name||'')+'·'+esc(p.next?L('下次必出','ready'):L('再洗 '+p.left,'in '+p.left))+'</span>').join('');
+   const pityRowsHtml=(a.pity||[]).map(p=>'<div class="fline">'+qSpan(p.quality,p.quality_name)+'<span>'+esc(L('：',': '))+'</span><b class="'+(p.next?'fready':'')+'">'+esc(pityText(p))+'</b> <span class="muted">'+esc(L('（已累积 ','(count '))+p.count+' / '+p.total+esc(L('）',')'))+'</span></div>').join('')||'<div class="fline muted">'+L('当前境界无保底配置','No pity for this realm')+'</div>';
+   const pityMini=(a.pity||[]).map(p=>'<span class="fpity-mini'+(p.next?' fready':'')+'">'+qSpan(p.quality,p.quality_name)+'<span>·</span><span>'+esc(p.next?L('下次必出','ready'):L('再洗 '+p.left,'in '+p.left))+'</span></span>').join('');
   return '<details class="fart"><summary><span class="fname">'+rawTag(a.name)+'</span>'+
    (a.equipped?'<span class="badge dao">'+L('已装备','Equipped')+'</span>':'')+
    (a.slot_name?'<span class="badge">'+esc(a.slot_name)+'</span>':'')+
@@ -111,22 +112,22 @@ function initForge(){
  let state=Object.assign({q:'',realm:'',slot:''},savedFilter&&typeof savedFilter==='object'?savedFilter:{});
  if(typeof state.q!=='string')state.q='';
  function protoCard(p){
-  const need=(p.need||[]).map(r=>elemPlain(r.e)+' '+r.v).join(' · ')||L('无指定','None');
-  const rec=(p.rec||[]).map(r=>elemPlain(r.e)+' '+r.v).join(' · ')||'—';
-  const washSlots=(p.effects||[]).map(x=>'<span class="fchip">'+(rawElem(x.e)?rawTag(rawElem(x.e)):esc(elemPlain(x.e)))+' '+x.energy+' · '+(x.mat_name?rawTag(x.mat_name):esc(L('未识别物品','Unknown item')))+'×'+x.count+'</span>').join('')||'<span class="muted">'+L('无词条槽','No affix slots')+'</span>';
-  const tr=id=>{const r=tierRow(id);return r&&r.name?rawTag(r.name):esc(L('未识别品阶','Unknown tier'))};
-  const tierHtml=(p.tiers||[]).map(t=>'<div class="fline"><b>'+tr(t.t)+'</b>'+L('门槛 ','Min ')+t.min+' · '+((t.attrs||[]).map(pair=>esc(attrName(pair[0]))+' +'+pair[1]).join(' / ')||'—')+'</div>').join('');
-  const tiers=(p.tiers||[]).map(t=>tierLabel(t.t)+' '+t.min).join(' / ');
-  return '<details class="fproto"><summary><span class="fname">'+rawTag(p.name)+'</span>'+
-   '<span class="badge">'+(rawRealm(p.realm)?rawTag(rawRealm(p.realm)):esc(realmName(p.realm)))+'</span>'+
-   (slotName(p.slot)?'<span class="badge">'+esc(slotName(p.slot))+'</span>':'')+
-   '<span class="badge">'+p.board+'×'+p.board+'</span>'+
-   '<span class="badge">'+L('需 ','Req ')+esc(need)+'</span>'+
-   '<span class="ftiers">'+esc(tiers)+'</span></summary>'+
-   '<div class="fbody"><div class="fcols">'+
-   '<div class="fcol"><div class="fcol-t">'+L('棋盘（虚线＝封炉格，带色格＝聚灵格）','Board (dashed = blocked, colored = bonus)')+'</div>'+grid(p)+'</div>'+
-   '<div class="fcol"><div class="fcol-t">'+L('炼制要求','Requirements')+'</div><div class="fline">'+L('五行需求 ','Element req ')+'<b>'+esc(need)+'</b></div>'+
-   '<div class="fline">'+L('推荐灵蕴 ','Rec spirit ')+esc(rec)+'（'+L('合计 ','total ')+p.rec_total+'）</div><div class="fline">'+L('真火消耗 ','True fire ')+p.energy+'</div></div>'+
+   const needHtml=(p.need||[]).map(r=>elemRaw(r.e)+'<span> '+r.v+'</span>').join('<span> · </span>')||'<span>'+esc(L('无指定','None'))+'</span>';
+   const recHtml=(p.rec||[]).map(r=>elemRaw(r.e)+'<span> '+r.v+'</span>').join('<span> · </span>')||'<span>—</span>';
+   const washSlots=(p.effects||[]).map(x=>'<span class="fchip">'+(rawElem(x.e)?rawTag(rawElem(x.e)):esc(elemPlain(x.e)))+'<span> '+x.energy+' · </span>'+(x.mat_name?rawTag(x.mat_name):esc(L('未识别物品','Unknown item')))+'<span>×'+x.count+'</span></span>').join('')||'<span class="muted">'+L('无词条槽','No affix slots')+'</span>';
+   const tr=id=>{const r=tierRow(id);return r&&r.name?rawTag(r.name):esc(L('未识别品阶','Unknown tier'))};
+   const tierHtml=(p.tiers||[]).map(t=>'<div class="fline"><b>'+tr(t.t)+'</b><span>'+esc(L('门槛 ','Min '))+t.min+' · </span>'+((t.attrs||[]).map(pair=>rawTag(attrName(pair[0]))+'<span> +'+pair[1]+'</span>').join('<span> / </span>')||'—')+'</div>').join('');
+   const tiers=(p.tiers||[]).map(t=>tierLabel(t.t)+' '+t.min).join(' / ');
+   return '<details class="fproto"><summary><span class="fname">'+rawTag(p.name)+'</span>'+
+    '<span class="badge">'+(rawRealm(p.realm)?rawTag(rawRealm(p.realm)):esc(realmName(p.realm)))+'</span>'+
+    (slotName(p.slot)?'<span class="badge">'+esc(slotName(p.slot))+'</span>':'')+
+    '<span class="badge">'+p.board+'×'+p.board+'</span>'+
+    '<span class="badge"><span>'+esc(L('需 ','Req '))+'</span>'+needHtml+'</span>'+
+    '<span class="ftiers">'+esc(tiers)+'</span></summary>'+
+    '<div class="fbody"><div class="fcols">'+
+    '<div class="fcol"><div class="fcol-t">'+L('棋盘（虚线＝封炉格，带色格＝聚灵格）','Board (dashed = blocked, colored = bonus)')+'</div>'+grid(p)+'</div>'+
+    '<div class="fcol"><div class="fcol-t">'+L('炼制要求','Requirements')+'</div><div class="fline"><span>'+esc(L('五行需求 ','Element req '))+'</span><b>'+needHtml+'</b></div>'+
+    '<div class="fline"><span>'+esc(L('推荐灵蕴 ','Rec spirit '))+'</span>'+recHtml+'<span>'+esc(L('（合计 ',' (total '))+p.rec_total+esc(L('）',')'))+'</span></div><div class="fline"><span>'+esc(L('真火消耗 ','True fire '))+'</span>'+p.energy+'</div></div>'+
    '<div class="fcol"><div class="fcol-t">'+L('词条槽 · 洗练材料','Affix slots · wash materials')+'</div><div class="fchips">'+washSlots+'</div></div>'+
    '<div class="fcol"><div class="fcol-t">'+L('品阶门槛','Score tier thresholds')+'</div>'+tierHtml+'</div>'+
    '</div></div></details>';

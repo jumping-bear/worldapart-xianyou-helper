@@ -1,6 +1,7 @@
 /* 奇遇：页面渲染（自 output.py 原样搬入）。 */
 (function(){
 const EVENT_FILTER_KEY='worldapart.event.filters.v1';
+const L=(zh,en)=>window.XY_LANG==='en'?en:zh;
 function initEvent(){
  const m=DATA.modules&&DATA.modules.event;if(!m)return;
  const host=$('event'),st=m.rows||{},rows=st.rows||[],catalog=st.reward_index||[];
@@ -13,14 +14,16 @@ function initEvent(){
  const itemNames={};catalog.forEach(x=>itemNames[x.item]=x.name);
  const condQuests=st.cond_quests||{},condItems=st.cond_items||{},openState={};
  const rawSpan=t=>`<span data-loc="raw">${esc(t)}</span>`;
- const attrs=st.attrs||{},money=st.money||0,ch=st.character||DATA.character||{};
+  const attrs=st.attrs||{},money=st.money||0,ch=st.character||DATA.character||{};
+  // 奇遇对话内选项条件/检定：已解锁 function_kind=3 洗炼（一窍通玄）时按最高探索属性等级算。
+  const effLevel=aid=>{const base=(attrs[aid]||{}).level||0;if(!st.eval_attr_max)return base;let m=base;for(const k in attrs){const v=attrs[k];if(v&&(v.level||0)>m)m=v.level||0}return m};
  let state=Object.assign({q:'',status:'',open:'',realm:'',mode:'event',missing:false,condOnly:false,itemQuality:'',itemType:'',itemUse:false,itemSort:'score',focus:0},store.get(EVENT_FILTER_KEY,{}));
- const gradeName=g=>(st.grades||{})[String(g)]||('第'+(g||'?')+'档');
+ const gradeName=g=>(st.grades||{})[String(g)]||L('第'+(g||'?')+'档',(g||'?')+' tier');
  const gradeCls=g=>'g'+(g||0);
- const confName=c=>c==='exact'?'位置确定':c==='inferred'?'位置推断':'位置未定';
+ const confName=c=>c==='exact'?L('位置确定','Exact'):c==='inferred'?L('位置推断','Inferred'):L('位置未定','Unknown');
  const confCls=c=>c==='exact'?'loc-exact':c==='inferred'?'loc-inferred':'loc-unknown';
- const locText=r=>{const l=r.location;if(!l)return '位置未定';const path=((l.path&&l.path.length)?l.path:[l.name]).join(' / ');return (l.spot?l.spot+' · ':'')+path};
- const locHtml=r=>{const l=r.location;if(!l)return '<span class="evloc">位置未定</span>';return `<span class="evloc" data-loc="raw">${esc(locText(r))}</span>`};
+ const locText=r=>{const l=r.location;if(!l)return L('位置未定','Unknown');const path=((l.path&&l.path.length)?l.path:[l.name]).join(' / ');return (l.spot?l.spot+' · ':'')+path};
+ const locHtml=r=>{const l=r.location;if(!l)return `<span class="evloc">${esc(L('位置未定','Unknown'))}</span>`;return `<span class="evloc" data-loc="raw">${esc(locText(r))}</span>`};
  const itemName=id=>itemNames[id]||'未识别物品';
  const cmp=(a,op,b)=>{if(a===null||a===undefined)return null;switch(op){case'>=':return a>=b;case'>':return a>b;case'<=':return a<=b;case'<':return a<b;case'==':return a===b;case'!=':return a!==b;default:return null}};
   const checkCfg=st.attr_check||{};
@@ -49,7 +52,7 @@ function initEvent(){
    let ok=true;
    for(const k of c.checks){
     let value=null,part=null;
-    if(k.t==='attr'){value=(attrs[k.a]||{}).level||0;part=cmp(value,k.op,k.v)}
+     if(k.t==='attr'){value=effLevel(k.a);part=cmp(value,k.op,k.v)}
     else if(k.t==='check'){part=checkCondPass(k);if(part===null)return null}
     else if(k.t==='money'){part=cmp(money,k.op,k.v)}
     else if(k.t==='item'){if(!(k.i in condItems))return null;part=cmp(condItems[k.i],k.op,k.v)}
@@ -68,7 +71,7 @@ function initEvent(){
   };
   const checkText=k=>{
    if(k.t==='check'){
-    const a=attrs[k.a]||{},lv=a.level||0,cached=checkCached(k.a,k.v),rate=checkRate(lv,k.v);
+    const a=attrs[k.a]||{},lv=effLevel(k.a),cached=checkCached(k.a,k.v),rate=checkRate(lv,k.v);
     const tail=cached===null?`成功率 ${rate}%`:(cached?'已检定成功':'已检定失败');
     const base=`${k.n||a.name||'未识别属性'}检定（要求 Lv${k.v}，${tail}）`;
     return k.neg?`非（${base}）`:base;
@@ -77,24 +80,45 @@ function initEvent(){
    if(k.t==='item')return `${k.n||itemName(k.i)} ${k.op} ${k.v}`;
    return k.t==='attr'?`${(attrs[k.a]||{}).name||'未识别属性'}等级 ${k.op} ${k.v}`:`灵石 ${k.op} ${k.v}`;
   };
+  const attrSpan=name=>`<span>${esc(name||L('未识别属性','Unknown attribute'))}</span>`;
+  const checkHtml=k=>{
+   if(k.t==='check'){
+    const a=attrs[k.a]||{},lv=effLevel(k.a),cached=checkCached(k.a,k.v),rate=checkRate(lv,k.v);
+    const tailZh=cached===null?`成功率 ${rate}%`:(cached?'已检定成功':'已检定失败');
+    const tailEn=cached===null?`${rate}% chance`:(cached?'passed':'failed');
+    const inner=`${attrSpan(k.n||a.name)}<span>${esc(L(`检定（要求 Lv${k.v}，${tailZh}）`,` check (Lv${k.v}, ${tailEn})`))}</span>`;
+    return k.neg?`<span>${esc(L('非（','Not ('))}</span>${inner}<span>${esc(L('）',')'))}</span>`:inner;
+   }
+   if(k.t==='quest'){
+    const txt=k.txt||k.n||L('任务条件','Quest condition');
+    return k.neg?`<span>${esc(L('非（','Not ('))}</span>${rawSpan(txt)}<span>${esc(L('）',')'))}</span>`:rawSpan(txt);
+   }
+   if(k.t==='item')return `${rawSpan(k.n||itemName(k.i))}<span>${esc(` ${k.op} ${k.v}`)}</span>`;
+   if(k.t==='attr')return `${attrSpan((attrs[k.a]||{}).name)}<span>${esc(L('等级 ',' level ')+`${k.op} ${k.v}`)}</span>`;
+   return `<span>${esc(L('灵石 ','Spirit stones ')+`${k.op} ${k.v}`)}</span>`;
+  };
+  const condHtmlFor=c=>{
+   const base=(c&&c.checks&&c.checks.length)?c.checks.map(checkHtml).join(`<span>${esc(L(' 且 ',' and '))}</span>`):(c&&c.text?rawSpan(c.text):'');
+   return c&&c.need===false&&base&&!(c.checks&&c.checks[0]&&c.checks[0].neg)?`<span>${esc(L('非（','Not ('))}</span>${base}<span>${esc(L('）',')'))}</span>`:base;
+  };
   const condSummary=r=>{
    const seen=new Set(),list=[];
-   const push=(opt,label,ok,gate)=>{const key=opt+'|'+label;if(seen.has(key))return;seen.add(key);list.push({opt,label,ok,gate})};
+   const push=(opt,label,ok,gate,html)=>{const key=opt+'|'+label;if(seen.has(key))return;seen.add(key);list.push({opt,label,html:html||`<span>${esc(label)}</span>`,ok,gate})};
    for(const n of Object.values((r.tree||{}).nodes||{})){
     for(const o of n.options||[])for(const c of o.conds||[]){
      const opt=o.t||'继续';let listed=0;
      for(const k of c.checks||[]){
-      let value=null,label='';
-      if(k.t==='attr'){const a=attrs[k.a]||{};value=a.level||0;label=`${a.name||'未识别属性'}等级 ${k.op} ${k.v}（当前 ${value} 级）`}
-      else if(k.t==='check'){push(opt,checkText(k),checkCondPass(k),false);listed++;continue}
-      else if(k.t==='money'){value=money;label=`灵石 ${k.op} ${k.v}（当前 ${value}）`}
-      else if(k.t==='item'){if(!(k.i in condItems))continue;value=condItems[k.i];label=`${k.n||itemName(k.i)} ${k.op} ${k.v}（当前 ${value}）`}
-      else if(k.t==='quest'){push(opt,k.txt||c.text||k.n||'任务条件',condPass({checks:[k],need:c.need}),false);listed++;continue}
+      let value=null,label='',html='';
+      if(k.t==='attr'){const a=attrs[k.a]||{};value=effLevel(k.a);label=`${a.name||'未识别属性'}等级 ${k.op} ${k.v}（当前 ${value} 级）`;html=`${attrSpan(a.name)}<span>${esc(L(`等级 ${k.op} ${k.v}（当前 ${value} 级）`,` level ${k.op} ${k.v} (now ${value})`))}</span>`}
+      else if(k.t==='check'){push(opt,checkText(k),checkCondPass(k),false,checkHtml(k));listed++;continue}
+      else if(k.t==='money'){value=money;label=`灵石 ${k.op} ${k.v}（当前 ${value}）`;html=`<span>${esc(L(label,`Spirit stones ${k.op} ${k.v} (now ${value})`))}</span>`}
+      else if(k.t==='item'){if(!(k.i in condItems))continue;value=condItems[k.i];label=`${k.n||itemName(k.i)} ${k.op} ${k.v}（当前 ${value}）`;html=`${rawSpan(k.n||itemName(k.i))}<span>${esc(L(` ${k.op} ${k.v}（当前 ${value}）`,` ${k.op} ${k.v} (now ${value})`))}</span>`}
+      else if(k.t==='quest'){const qtxt=k.txt||c.text||k.n||L('任务条件','Quest condition');push(opt,qtxt,condPass({checks:[k],need:c.need}),false,rawSpan(qtxt));listed++;continue}
       else continue;
-      push(opt,label,condPass({checks:[k],need:c.need}),(k.t==='attr'||k.t==='money')&&['>=','>','=='].includes(k.op));
+      push(opt,label,condPass({checks:[k],need:c.need}),(k.t==='attr'||k.t==='money')&&['>=','>','=='].includes(k.op),html);
       listed++;
      }
-     if(!listed&&c.text)push(opt,c.text,condPass(c),false);
+     if(!listed&&c.text)push(opt,c.text,condPass(c),false,rawSpan(c.text));
     }
    }
    return list;
@@ -110,14 +134,15 @@ function initEvent(){
   const rows=[];
   (e.reqs||[]).forEach(list=>{
    const text=(list||[]).map(condBrief).filter(Boolean).join(' 且 ');
-   if(text&&!rows.some(x=>x.text===text))rows.push({text:text,ok:groupPass(list)});
+   const html=(list||[]).map(condHtmlFor).filter(Boolean).join(`<span>${esc(L(' 且 ',' and '))}</span>`);
+   if(text&&!rows.some(x=>x.text===text))rows.push({text:text,html:html,ok:groupPass(list)});
   });
   if(!rows.length)return '';
-  return `<div class="ereq"><b>获取条件</b>`+rows.slice(0,3).map(x=>
-   `<span class="cchip ${x.ok===true?'ok':x.ok===false?'bad':'unk'}">${x.ok===true?'✓':x.ok===false?'✗':'?'} ${esc(x.text)}</span>`).join('<span class="muted small">或</span>')+
-   (rows.length>3?`<span class="cchip unk">等 ${rows.length} 条走法</span>`:'')+`</div>`;
+  return `<div class="ereq"><b>${esc(L('获取条件','Requirements'))}</b>`+rows.slice(0,3).map(x=>
+   `<span class="cchip ${x.ok===true?'ok':x.ok===false?'bad':'unk'}">${x.ok===true?'✓':x.ok===false?'✗':'?'} ${x.html}</span>`).join(`<span class="muted small">${esc(L('或','or'))}</span>`)+
+   (rows.length>3?`<span class="cchip unk">${esc(L('等 '+rows.length+' 条走法','and '+rows.length+' routes'))}</span>`:'')+`</div>`;
  };
- const rewardChip=(x,got)=>`<span class="efchip ${qClass(x.quality,'fq')}${got?' got':''}" title="${esc((x.desc||'')+' · 掉率 '+x.chance+'%')}">${esc(x.name)} ×${x.min===x.max?x.min:x.min+'-'+x.max}${x.chance>=100?'':'<i>'+x.chance+'%</i>'}<span class="q">${qName(x.quality||0)}</span></span>`;
+ const rewardChip=(x,got)=>`<span class="efchip ${qClass(x.quality,'fq')}${got?' got':''}" title="${esc((x.desc||'')+L(' · 掉率 ',' · Drop rate ')+x.chance+'%')}">${rawSpan(x.name)} ×${x.min===x.max?x.min:x.min+'-'+x.max}${x.chance>=100?'':'<i>'+x.chance+'%</i>'}<span class="q">${qName(x.quality||0)}</span></span>`;
  const chanceOf=x=>{const n=Number(x&&x.chance);return isFinite(n)?n:0};
  // “随机其一”掉落池：同一掉落池里多项 chance 均 <100 且合计 ≈100（允许浮点误差）。
  const isDropPool=rs=>rs&&rs.length>1&&rs.every(x=>chanceOf(x)<100)&&Math.abs(rs.reduce((a,x)=>a+chanceOf(x),0)-100)<=0.5;
@@ -136,7 +161,9 @@ function initEvent(){
   const qs=rs.map(x=>x.quality||0);
   const q=qs.every(v=>v===qs[0])?qs[0]:0;
   const title=rs.map(x=>`${x.name} · 掉率 ${chanceOf(x)}%${x.desc?'：'+x.desc:''}`).join('\n');
-  return `<span class="efchip ${qClass(q,'fq')}${got?' got':''}" title="${esc(title)}">${esc(pool)}${count}（${rs.length} 选 1）：${labels.map(esc).join(' / ')}${uniform?` · 各 ${chances[0]}%`:''}<span class="q">${qs.every(v=>v===qs[0])?qName(qs[0]):'随机其一'}</span></span>`;
+  const poolHtml=(suffix&&suffix.length>=2)?esc(L('随机','Random '))+rawSpan(suffix):esc(L('随机其一','Random one'));
+  const pickLabel=L(`${count}（${rs.length} 选 1）：`, `${count.replace(' ×',' ×')} (${rs.length} choose 1): `);
+  return `<span class="efchip ${qClass(q,'fq')}${got?' got':''}" title="${esc(title)}">${poolHtml}<span>${esc(pickLabel)}</span>${labels.map(rawSpan).join(' / ')}${uniform?`<span>${esc(L(' · 各 ',' · each ')+chances[0]+'%')}</span>`:''}<span class="q">${qs.every(v=>v===qs[0])?qName(qs[0]):L('随机其一','Random one')}</span></span>`;
  };
  const rewardsHtml=(rs,got,mode)=>mode==='one'&&isDropPool(rs)?poolChip(rs,got):rs.map(x=>rewardChip(x,got)).join('');
  // 未达成结局里、品质 ≥3（紫品起）且还没拥有的奖励：先把值钱的东西亮出来。
@@ -155,7 +182,7 @@ function initEvent(){
   (r.followups||[]).forEach(take);
   return Object.values(seen).sort((a,b)=>(b.quality||0)-(a.quality||0)||a.name.localeCompare(b.name,'zh'));
  };
- const hiChips=(list,limit)=>list.slice(0,limit).map(x=>`<span class="ev-hi-chip ${qClass(x.quality,'f')}" title="${esc(x.desc||'')}">${esc(x.name)}</span>`).join('')+
+ const hiChips=(list,limit)=>list.slice(0,limit).map(x=>`<span class="ev-hi-chip ${qClass(x.quality,'f')}" title="${esc(x.desc||'')}" data-loc="raw">${esc(x.name)}</span>`).join('')+
   (list.length>limit?`<span class="ev-hi-more">+${list.length-limit}</span>`:'');
  const realmRows=topRows.filter(r=>Number(r.realm||0)===Number(st.current_realm||0));
  const gateRows=topRows.filter(r=>!r.achieved&&groupMembers(r).some(m=>condSummary(m).some(c=>c.gate&&c.ok===false)));
@@ -164,11 +191,11 @@ function initEvent(){
  // 五张统计卡压成一行小字：这页首屏要让给搜索和奇遇列表。
  const cards=
   `<div class="ev-stats">`+
-  `<span><b>${stats.achieved||0}</b> / ${stats.events||0} 已达成</span>`+
-  `<span>当前境界可做 <b>${realmRows.filter(r=>!r.achieved&&r.sect_ok!==false).length}</b> / ${realmRows.length}</span>`+
-  `<span>门槛不足 <b>${gateRows.length}</b> 个</span>`+
-  `<span>未拿高品质 <b>${hiPending.length}</b> 种${hiPending.length?`（最值 ${esc(hiPending[0].name)}）`:''}</span>`+
-  `<span>奖励图鉴 <b>${catalog.length}</b> 种 · 未拥有 ${catalog.filter(x=>!x.owned).length}</span>`+
+  `<span><b>${stats.achieved||0}</b> / ${stats.events||0}${esc(L(' 已达成',' Achieved'))}</span>`+
+  `<span>${esc(L('当前境界可做 ','Current realm available '))}<b>${realmRows.filter(r=>!r.achieved&&r.sect_ok!==false).length}</b> / ${realmRows.length}</span>`+
+  `<span>${esc(L('门槛不足 ','Insufficient gate '))}<b>${gateRows.length}</b>${esc(L(' 个',' events'))}</span>`+
+  `<span>${esc(L('未拿高品质 ','Unclaimed high-quality '))}<b>${hiPending.length}</b>${esc(L(' 种',' types'))}${hiPending.length?`<span>${esc(L('（最值 ',' (best: '))}</span>${rawSpan(hiPending[0].name)}<span>${esc(L('）',')'))}</span>`:''}</span>`+
+  `<span>${esc(L('奖励图鉴 ','Reward catalog '))}<b>${catalog.length}</b>${esc(L(' 种 · 未拥有 ',' types · unowned '))}${catalog.filter(x=>!x.owned).length}</span>`+
   `</div>`;
  
  function treeHtml(r,id,seen,depth){
@@ -182,39 +209,38 @@ function initEvent(){
   let html=`<div class="tnode">${narration?`<div class="ttext" data-loc="raw" title="${esc(narration)}">${esc(narration.length>90?narration.slice(0,90)+'…':narration)}</div>`:''}`;
   (n.options||[]).forEach(o=>{
    const seenText=new Set(),chips=[];
-   (o.conds||[]).forEach(c=>{
-    const full=c.text||condBrief(c)||'条件';if(seenText.has(full))return;seenText.add(full);
-    const p=condPass(c);
-    const brief=condBrief(c)||full;
-    const short=brief.length>40?brief.slice(0,40)+'…':brief;
-    chips.push(`<span class="cchip ${p===true?'ok':p===false?'bad':'unk'}" title="${esc(full)}">${p===true?'✓':p===false?'✗':'?'} ${esc(short)}</span>`);
-   });
-   const shown=chips.slice(0,4),more=chips.length-shown.length;
-   html+=`<div class="topt${picked.has(o.t)?' picked':''}"><span class="tarrow">↳</span>${o.t?`<b data-loc="raw">${esc(o.t)}</b>`:'<span class="muted">继续</span>'}`+
-    shown.join('')+(more?`<span class="cchip unk">+${more} 条条件</span>`:'')+(o.hide_on_fail?'<span class="effchip note" title="该选项条件不满足时不会显示在游戏选项列表里">不满足时隐藏</span>':'')+(o.multi?'<span class="effchip">结果随机</span>':'')+(o.note?`<span class="effchip note" title="这个选项始终可选；条件只决定走哪段结果">${esc(o.note)}</span>`:'')+(o.eff||[]).map(e=>`<span class="effchip">${esc(e)}</span>`).join('')+`</div>`;
-   if(o.to&&o.to.startsWith('e:')){
-    const eid=+o.to.slice(2),e=(r.endings||[]).find(x=>x.id===eid);
-    html+=`<div class="tend"><span>结局：</span>${e?`<b data-loc="raw">${esc(e.title)}</b><span class="egrade ${gradeCls(e.grade)}">${esc(e.grade_name||gradeName(e.grade))}</span>${rewardsHtml(e.rewards,e.got,e.reward_mode)}`:'<span>未记录结局</span>'}</div>`;
-   }else if(o.to){
-    html+=`<div class="tbranch">${treeHtml(r,o.to,seen,depth+1)}</div>`;
-   }
-   (o.after||[]).forEach(tid=>{
-    const eid=+tid.slice(2),e=(r.endings||[]).find(x=>x.id===eid);
-    html+=`<div class="tend"><span>结算结局：</span>${e?`<b data-loc="raw">${esc(e.title)}</b>${rewardsHtml(e.rewards,e.got,e.reward_mode)}`:'<span>未记录结局</span>'}</div>`;
-   });
-   // 同文案选项合并后，条件分支仍完整展开，不能丢分支。
-   (o.alts||[]).forEach(a=>{
-    const lab=(a.conds||[]).map(condBrief).filter(Boolean).join(' 且 ');
-    let inner='';
-    if(a.to&&a.to.startsWith('e:')){
-     const eid=+a.to.slice(2),e=(r.endings||[]).find(x=>x.id===eid);
-     inner=`<div class="tend"><span>结局：</span>${e?`<b data-loc="raw">${esc(e.title)}</b>${rewardsHtml(e.rewards,e.got,e.reward_mode)}`:'<span>未记录结局</span>'}</div>`;
-    }else if(a.to){inner=treeHtml(r,a.to,seen,depth+1)}
-    (a.after||[]).forEach(tid=>{
-     const eid=+tid.slice(2),e=(r.endings||[]).find(x=>x.id===eid);
-     inner+=`<div class="tend"><span>结算结局：</span>${e?`<b data-loc="raw">${esc(e.title)}</b>${rewardsHtml(e.rewards,e.got,e.reward_mode)}`:'<span>未记录结局</span>'}</div>`;
+    (o.conds||[]).forEach(c=>{
+     const full=c.text||condBrief(c)||L('条件','Condition');if(seenText.has(full))return;seenText.add(full);
+     const p=condPass(c);
+     const html=(c.checks&&c.checks.length)?condHtmlFor(c):(c.text?rawSpan(c.text):`<span>${esc(condBrief(c)||full)}</span>`);
+     chips.push(`<span class="cchip ${p===true?'ok':p===false?'bad':'unk'}" title="${esc(full)}">${p===true?'✓':p===false?'✗':'?'} ${html}</span>`);
     });
-    if(inner)html+=`<div class="tbranch alt"><div class="talt-h"><span>分支条件：</span><span>${esc(lab||'另一走法')}</span></div>${inner}</div>`;
+   const shown=chips.slice(0,4),more=chips.length-shown.length;
+    html+=`<div class="topt${picked.has(o.t)?' picked':''}"><span class="tarrow">↳</span>${o.t?`<b data-loc="raw">${esc(o.t)}</b>`:`<span class="muted">${esc(L('继续','Continue'))}</span>`}`+
+     shown.join('')+(more?`<span class="cchip unk">${esc(L('+'+more+' 条条件','+'+more+' conditions'))}</span>`:'')+(o.hide_on_fail?`<span class="effchip note" title="${esc(L('该选项条件不满足时不会显示在游戏选项列表里','Hidden from game options when its condition fails'))}">${esc(L('不满足时隐藏','Hidden on fail'))}</span>`:'')+(o.multi?`<span class="effchip">${esc(L('结果随机','Random result'))}</span>`:'')+(o.note?`<span class="effchip note" title="${esc(L('这个选项始终可选；条件只决定走哪段结果','Always selectable; conditions only pick the outcome'))}">${rawSpan(o.note)}</span>`:'')+(o.eff||[]).map(e=>`<span class="effchip">${rawSpan(e)}</span>`).join('')+`</div>`;
+    if(o.to&&o.to.startsWith('e:')){
+     const eid=+o.to.slice(2),e=(r.endings||[]).find(x=>x.id===eid);
+     html+=`<div class="tend"><span>${esc(L('结局：','Ending: '))}</span>${e?`<b data-loc="raw">${esc(e.title)}</b><span class="egrade ${gradeCls(e.grade)}">${esc(e.grade_name||gradeName(e.grade))}</span>${rewardsHtml(e.rewards,e.got,e.reward_mode)}`:`<span>${esc(L('未记录结局','Unrecorded ending'))}</span>`}</div>`;
+    }else if(o.to){
+     html+=`<div class="tbranch">${treeHtml(r,o.to,seen,depth+1)}</div>`;
+    }
+    (o.after||[]).forEach(tid=>{
+     const eid=+tid.slice(2),e=(r.endings||[]).find(x=>x.id===eid);
+     html+=`<div class="tend"><span>${esc(L('结算结局：','Settlement ending: '))}</span>${e?`<b data-loc="raw">${esc(e.title)}</b>${rewardsHtml(e.rewards,e.got,e.reward_mode)}`:`<span>${esc(L('未记录结局','Unrecorded ending'))}</span>`}</div>`;
+    });
+    // 同文案选项合并后，条件分支仍完整展开，不能丢分支。
+    (o.alts||[]).forEach(a=>{
+     const lab=(a.conds||[]).map(condBrief).filter(Boolean).join(' 且 ');
+     let inner='';
+     if(a.to&&a.to.startsWith('e:')){
+      const eid=+a.to.slice(2),e=(r.endings||[]).find(x=>x.id===eid);
+      inner=`<div class="tend"><span>${esc(L('结局：','Ending: '))}</span>${e?`<b data-loc="raw">${esc(e.title)}</b><span class="egrade ${gradeCls(e.grade)}">${esc(e.grade_name||gradeName(e.grade))}</span>${rewardsHtml(e.rewards,e.got,e.reward_mode)}`:`<span>${esc(L('未记录结局','Unrecorded ending'))}</span>`}</div>`;
+     }else if(a.to){inner=treeHtml(r,a.to,seen,depth+1)}
+     (a.after||[]).forEach(tid=>{
+      const eid=+tid.slice(2),e=(r.endings||[]).find(x=>x.id===eid);
+      inner+=`<div class="tend"><span>${esc(L('结算结局：','Settlement ending: '))}</span>${e?`<b data-loc="raw">${esc(e.title)}</b>${rewardsHtml(e.rewards,e.got,e.reward_mode)}`:`<span>${esc(L('未记录结局','Unrecorded ending'))}</span>`}</div>`;
+     });
+     if(inner)html+=`<div class="tbranch alt"><div class="talt-h"><span>${esc(L('分支条件：','Branch condition: '))}</span>${lab?rawSpan(lab):`<span>${esc(L('另一走法','Alternative route'))}</span>`}</div>${inner}</div>`;
    });
   });
   seen.delete(id);
@@ -228,62 +254,62 @@ function initEvent(){
   const os=r.open_status;
   const prereqs=r.prereqs||[];
   const prereqGap=prereqs.some(p=>p.type==='quest'&&!p.or_branch&&!p.ok);
-  const prereqHtml=prereqs.length?`<div class="evline evprereq"><b>前置</b><div class="evprereqs">`+
-   prereqs.map(p=>{
-    if(p.type==='flag')return `<div class="evprereq-item"><div class="evprereq-head"><span class="cchip unk">?</span><b data-loc="raw">${esc(p.name)}</b><span class="muted small">剧情标记（非任务）</span></div><div class="evprereq-obtain">${esc(p.note||'需在对应场景完成前置剧情')}</div></div>`;
-    const hidden=p.hidden?'<span class="cchip unk">隐藏任务</span>':'';
-    const obtain=(p.obtain||[]).map(esc).join('；');
-    const alt=(p.other_branch||[]).length?`<div class="evprereq-warn">当前存档走的是「${esc(p.other_branch.join('」「'))}」分支，不会获得本任务</div>`:'';
-    const chipCls=p.or_branch?(p.ok?'ok':'unk'):(p.ok?'ok':'bad'),chipSym=p.or_branch?(p.ok?'✓':'○'):(p.ok?'✓':'✗');
-    return `<div class="evprereq-item ${p.ok?'ok':p.or_branch?'':'bad'}"><div class="evprereq-head"><span class="cchip ${chipCls}">${chipSym}</span><b data-loc="raw">${esc(p.name)}</b>${hidden}${p.or_branch?'<span class="muted small">替代条件之一</span>':''}<span class="muted small">当前：${esc(p.state_label||'未获得')}</span></div>`+
-     `<div class="evprereq-obtain">获取：${obtain||'随任务流程推进'}</div>${alt}</div>`;
+   const prereqHtml=prereqs.length?`<div class="evline evprereq"><b>${esc(L('前置','Prerequisites'))}</b><div class="evprereqs">`+
+    prereqs.map(p=>{
+     if(p.type==='flag')return `<div class="evprereq-item"><div class="evprereq-head"><span class="cchip unk">?</span><b data-loc="raw">${esc(p.name)}</b><span class="muted small">${esc(L('剧情标记（非任务）','Story flag (not a quest)'))}</span></div><div class="evprereq-obtain">${rawSpan(p.note||L('需在对应场景完成前置剧情','Complete the prerequisite story in the corresponding scene'))}</div></div>`;
+     const hidden=p.hidden?`<span class="cchip unk">${esc(L('隐藏任务','Hidden quest'))}</span>`:'';
+     const obtain=(p.obtain||[]).map(rawSpan).join('；');
+     const alt=(p.other_branch||[]).length?`<div class="evprereq-warn"><span>${esc(L('当前存档走的是「','Current save took "'))}</span>${p.other_branch.map(rawSpan).join(L('」「','" / "'))}<span>${esc(L('」分支，不会获得本任务','" branch and cannot obtain this quest'))}</span></div>`:'';
+     const chipCls=p.or_branch?(p.ok?'ok':'unk'):(p.ok?'ok':'bad'),chipSym=p.or_branch?(p.ok?'✓':'○'):(p.ok?'✓':'✗');
+     return `<div class="evprereq-item ${p.ok?'ok':p.or_branch?'':'bad'}"><div class="evprereq-head"><span class="cchip ${chipCls}">${chipSym}</span><b data-loc="raw">${esc(p.name)}</b>${hidden}${p.or_branch?`<span class="muted small">${esc(L('替代条件之一','Alternative condition'))}</span>`:''}<span class="muted small">${esc(L('当前：','Current: '))}</span><span class="muted small">${esc(p.state_label||L('未获得','Not obtained'))}</span></div>`+
+      `<div class="evprereq-obtain">${esc(L('获取：','Obtain: '))}${obtain?`<span>${obtain}</span>`:`<span>${esc(L('随任务流程推进','Progress with the quest'))}</span>`}</div>${alt}</div>`;
    }).join('')+`</div></div>`:'';
-  const triggerHint=(r.open&&r.open.trigger_note)?`<div class="evline muted small">${esc(r.open.trigger_note)}</div>`:'';
+  const triggerHint=(r.open&&r.open.trigger_note)?`<div class="evline muted small">${rawSpan(r.open.trigger_note)}</div>`:'';
   const whyKey='why:'+r.id;
-  const whyHtml=(!r.achieved&&os!=='pass'&&((r.open_blockers||[]).length||(r.open&&r.open.trigger_note)))?
-   `<details class="evwhy" data-dkey="${whyKey}"${openState[whyKey]?' open':''}><summary>为什么没触发（对照当前存档）</summary><div class="evchecks">`+
-   (r.open_blockers||[]).map(c=>`<div class="evcheck bad">✗ ${esc(c.text)}${c.cur!==undefined?`<span class="muted small"> · 当前：${esc(String(c.cur_label||c.cur))}</span>`:''}</div>`).join('')+
-   (r.open&&r.open.trigger_note?`<div class="evcheck info">ⓘ ${esc(r.open.trigger_note)}</div>`:'')+
-   (r.one_off?`<div class="evcheck info">ⓘ 一次性奇遇：触发并完成后不再出现</div>`:'')+
-   `</div></details>`:'';
-  const openBadge=os==='pass'?'<span class="badge ok">已开启</span>':
-   os==='unknown'?'<span class="badge">待确认</span>':'<span class="badge off">未开启</span>';
-  const badges=openBadge+(prereqGap&&!r.achieved?'<span class="badge off">前置未满足</span>':'')+`<span class="badge ${r.achieved?'ok':'off'}">${r.achieved?(r.memory_only?'回忆已收录':(r.achieved_via_branch?'分支达成':'已达成')):'未达成'}</span>`+
-   `<span class="badge">${r.memory_only?'结局未记录':'结局 '+got+'/'+endings.length}</span>`+
-   `<span class="badge">${r.one_off?'一次性':'可重复'}</span>`+
-   (r.repeat?`<span class="badge">${esc(r.repeat.label)}</span>`:'')+
-   (r.memory_got&&!r.memory_only?'<span class="badge">回忆已收录</span>':'')+
-   (r.history_only?'<span class="badge">历史达成</span>':'')+
-   (branches.length?`<span class="badge">含 ${branches.length} 条分支</span>`:'')+
-   (nested&&r.branch_selected?'<span class="badge ok">已选此分支</span>':'')+
-   (nested&&r.branch_closed?'<span class="badge off">未选分支</span>':'')+
-   (!nested&&r.parent&&byId[r.parent]?`<span class="badge">隶属 ${esc(byId[r.parent].name)}</span>`:'')+
-   (r.sect&&r.sect_ok===false?`<span class="badge off">需入${esc(r.sect_name)}</span>`:'')+
-   `<span class="badge ${confCls((r.location||{}).conf)}">${confName((r.location||{}).conf)}</span>`;
+   const whyHtml=(!r.achieved&&os!=='pass'&&((r.open_blockers||[]).length||(r.open&&r.open.trigger_note)))?
+    `<details class="evwhy" data-dkey="${whyKey}"${openState[whyKey]?' open':''}><summary>${esc(L('为什么没触发（对照当前存档）','Why not triggered (vs current save)'))}</summary><div class="evchecks">`+
+    (r.open_blockers||[]).map(c=>`<div class="evcheck bad">✗ ${rawSpan(c.text)}${c.cur!==undefined?`<span class="muted small">${esc(L(' · 当前：',' · Current: ')+String(c.cur_label||c.cur))}</span>`:''}</div>`).join('')+
+    (r.open&&r.open.trigger_note?`<div class="evcheck info">ⓘ ${rawSpan(r.open.trigger_note)}</div>`:'')+
+    (r.one_off?`<div class="evcheck info">ⓘ ${esc(L('一次性奇遇：触发并完成后不再出现','One-off encounter: never appears again after completion'))}</div>`:'')+
+    `</div></details>`:'';
+   const openBadge=os==='pass'?`<span class="badge ok">${esc(L('已开启','Open'))}</span>`:
+    os==='unknown'?`<span class="badge">${esc(L('待确认','To confirm'))}</span>`:`<span class="badge off">${esc(L('未开启','Not open'))}</span>`;
+   const badges=openBadge+(prereqGap&&!r.achieved?`<span class="badge off">${esc(L('前置未满足','Prereq unmet'))}</span>`:'')+`<span class="badge ${r.achieved?'ok':'off'}">${esc(r.achieved?(r.memory_only?L('回忆已收录','In memoir'):(r.achieved_via_branch?L('分支达成','Branch done'):L('已达成','Achieved'))):L('未达成','Not achieved'))}</span>`+
+    `<span class="badge">${r.memory_only?esc(L('结局未记录','Ending unrecorded')):`${esc(L('结局 ','Endings '))}${got}/${endings.length}`}</span>`+
+    `<span class="badge">${esc(r.one_off?L('一次性','One-off'):L('可重复','Repeatable'))}</span>`+
+    (r.repeat?`<span class="badge">${rawSpan(r.repeat.label)}</span>`:'')+
+    (r.memory_got&&!r.memory_only?`<span class="badge">${esc(L('回忆已收录','In memoir'))}</span>`:'')+
+    (r.history_only?`<span class="badge">${esc(L('历史达成','Previously achieved'))}</span>`:'')+
+    (branches.length?`<span class="badge">${esc(L('含 '+branches.length+' 条分支',branches.length+' branches'))}</span>`:'')+
+    (nested&&r.branch_selected?`<span class="badge ok">${esc(L('已选此分支','Branch chosen'))}</span>`:'')+
+    (nested&&r.branch_closed?`<span class="badge off">${esc(L('未选分支','Branch not chosen'))}</span>`:'')+
+    (!nested&&r.parent&&byId[r.parent]?`<span class="badge">${esc(L('隶属 ','Parent: '))}${rawSpan(byId[r.parent].name)}</span>`:'')+
+    (r.sect&&r.sect_ok===false?`<span class="badge off">${esc(L('需入','Requires '))}<span>${esc(r.sect_name)}</span></span>`:'')+
+    `<span class="badge ${confCls((r.location||{}).conf)}">${esc(confName((r.location||{}).conf))}</span>`;
   const condHtml=conds.length?(()=>{
    const groups={};conds.forEach(c=>{(groups[c.opt]=groups[c.opt]||[]).push(c)});
-   return `<div class="evline"><b>选项条件</b><div class="condopts">`+Object.keys(groups).map(opt=>
-    `<div class="condopt"><span class="condname">${esc(opt)}</span>`+
-    groups[opt].map(c=>`<span class="cchip ${c.ok===false?'bad':c.ok===true?'ok':'unk'}">${c.ok===false?'✗':c.ok===true?'✓':'?'} ${esc(c.label)}</span>`).join('')+
-    `</div>`).join('')+`</div></div>`;
-  })():'';
-  const grants=(r.grants||[]).length?`<div class="evline"><b>实际所得</b>${r.grants.map(g=>`${rawSpan(itemName(g.item))}<span> ×${g.count}${g.delivered?'':'（未交付）'}</span>`).join('<span> · </span>')}</div>`:'';
-  const picked=(r.choices||[]).length?`<div class="evline"><b>选择记录</b>${r.choices.map(c=>esc(c.text)+(c.count>1?`<span class="muted">（累计选 ${c.count} 次）</span>`:'')).join(' · ')}</div>`+
-   `<div class="muted small">括号里是存档累计点击次数，不是奖励倍数。</div>`:'';
-  const unknown=r.unknown_ending?`<div class="evline"><b>结局</b>未记录结局（配置未收录）</div>`:'';
-  const repeatHint=r.repeat?`<div class="evline muted">${esc(r.repeat.label)}：自身血 ${r.repeat.own} 次 / 野兽 ${r.repeat.beast} 次${r.repeat.ending_title?`，最近结算「${esc(r.repeat.ending_title)}」`:''}。存档只保留累计次数与最近一次结算，逐次选择没有记录。</div>`:'';
-  const memoryHint=r.memory_only?'<div class="evline muted">回忆里已收录这条奇遇，但存档没有留下结局结算记录（可重复奇遇的结算会被重置）。</div>':'';
-  const closedHint=r.branch_closed?'<div class="evline muted">母奇遇已因其它分支达成，此分支不再计入未完成。</div>':'';
-  const noChoice=r.narration_only
-    ? '<div class="evline muted">纯旁白事件：配置里没有选项，进入后直接结算。</div>'
-    : ((!(r.choices||[]).length && !r.tree)
-      ? '<div class="evline muted">这条奇遇没有可选分支，剧情自动推进。</div>' : '');
-  const followupHtml=(r.followups||[]).length?`<div class="evfollow"><div class="evbranch-head">后续委托 · 不计入主线结局</div>`+
-   r.followups.map(f=>`<div class="evline"><b data-loc="raw">${esc(f.name)}</b>`+
-    `<span class="badge ${f.got?'ok':f.state_label==='可领取'?'warn':f.state_label==='未接取'?'off':''}">${esc(f.state_label||'')}</span>`+
-    ((f.trigger_path||[]).length?`<div class="muted small"><span>触发：</span>${f.trigger_path.map(step=>rawSpan(step)).join(' → ')}</div>`:'')+
-    `<div class="muted small">${f.wait_days?`等待 ${f.wait_days} 个游戏日 · `:''}回 ${esc((f.location||[]).join(' · '))} 领取</div>`+
-    `<div class="small"><span>后续结局「</span>${rawSpan(f.title)}<span>」</span>${(f.detail||[]).length?f.detail.map(x=>rawSpan(x)).join(' · '):''}</div>`+
+    return `<div class="evline"><b>${esc(L('选项条件','Option conditions'))}</b><div class="condopts">`+Object.keys(groups).map(opt=>
+     `<div class="condopt"><span class="condname">${opt==='继续'?esc(L('继续','Continue')):rawSpan(opt)}</span>`+
+     groups[opt].map(c=>`<span class="cchip ${c.ok===false?'bad':c.ok===true?'ok':'unk'}">${c.ok===false?'✗':c.ok===true?'✓':'?'} ${c.html||esc(c.label)}</span>`).join('')+
+     `</div>`).join('')+`</div></div>`;
+   })():'';
+   const grants=(r.grants||[]).length?`<div class="evline"><b>${esc(L('实际所得','Actual gains'))}</b>${r.grants.map(g=>`${rawSpan(itemName(g.item))}<span> ×${g.count}${g.delivered?'':esc(L('（未交付）',' (undelivered)'))}</span>`).join('<span> · </span>')}</div>`:'';
+   const picked=(r.choices||[]).length?`<div class="evline"><b>${esc(L('选择记录','Choice log'))}</b>${r.choices.map(c=>rawSpan(c.text)+(c.count>1?`<span class="muted">${esc(L('（累计选 '+c.count+' 次）',' (chosen '+c.count+'x)'))}</span>`:'')).join(' · ')}</div>`+
+    `<div class="muted small">${esc(L('括号里是存档累计点击次数，不是奖励倍数。','Numbers in parentheses are cumulative clicks in the save, not reward multipliers.'))}</div>`:'';
+   const unknown=r.unknown_ending?`<div class="evline"><b>${esc(L('结局','Ending'))}</b>${esc(L('未记录结局（配置未收录）','Unrecorded ending (not in config)'))}</div>`:'';
+   const repeatHint=r.repeat?`<div class="evline muted">${rawSpan(r.repeat.label)}<span>${esc(L('：自身血 '+r.repeat.own+' 次 / 野兽 '+r.repeat.beast+' 次',': own blood '+r.repeat.own+' / beast '+r.repeat.beast))}</span>${r.repeat.ending_title?`<span>${esc(L('，最近结算「','; last settled "'))}</span>${rawSpan(r.repeat.ending_title)}<span>${esc(L('」','"'))}</span>`:''}<span>${esc(L('。存档只保留累计次数与最近一次结算，逐次选择没有记录。','. The save only keeps cumulative counts and the last settlement.'))}</span></div>`:'';
+   const memoryHint=r.memory_only?`<div class="evline muted">${esc(L('回忆里已收录这条奇遇，但存档没有留下结局结算记录（可重复奇遇的结算会被重置）。','Recorded in memoir, but the save has no ending settlement record (repeatable settlements reset).'))}</div>`:'';
+   const closedHint=r.branch_closed?`<div class="evline muted">${esc(L('母奇遇已因其它分支达成，此分支不再计入未完成。','Parent event already completed via another branch; not counted as incomplete.'))}</div>`:'';
+   const noChoice=r.narration_only
+     ? `<div class="evline muted">${esc(L('纯旁白事件：配置里没有选项，进入后直接结算。','Narration-only event: settles immediately on entry.'))}</div>`
+     : ((!(r.choices||[]).length && !r.tree)
+       ? `<div class="evline muted">${esc(L('这条奇遇没有可选分支，剧情自动推进。','No selectable branches; story advances automatically.'))}</div>` : '');
+   const followupHtml=(r.followups||[]).length?`<div class="evfollow"><div class="evbranch-head">${esc(L('后续委托 · 不计入主线结局','Follow-up quests · not counted in main endings'))}</div>`+
+    r.followups.map(f=>`<div class="evline"><b data-loc="raw">${esc(f.name)}</b>`+
+     `<span class="badge ${f.got?'ok':f.state_label==='可领取'?'warn':f.state_label==='未接取'?'off':''}">${esc(f.state_label||'')}</span>`+
+     ((f.trigger_path||[]).length?`<div class="muted small"><span>${esc(L('触发：','Trigger: '))}</span>${f.trigger_path.map(step=>rawSpan(step)).join(' → ')}</div>`:'')+
+     `<div class="muted small">${f.wait_days?`<span>${esc(L('等待 '+f.wait_days+' 个游戏日 · ','Wait '+f.wait_days+' game days · '))}</span>`:''}<span>${esc(L('回 ','Return to '))}</span>${(f.location||[]).map(rawSpan).join(' · ')}<span>${esc(L(' 领取',' to claim'))}</span></div>`+
+     `<div class="small"><span>${esc(L('后续结局「','Follow-up ending "'))}</span>${rawSpan(f.title)}<span>${esc(L('」','"'))}</span>${(f.detail||[]).length?f.detail.map(x=>rawSpan(x)).join(' · '):''}</div>`+
     ((f.rewards||[]).length?`<div class="efchips">${rewardsHtml(f.rewards,f.got,'all')}</div>`:'')+
     `</div>`).join('')+`</div>`:'';
   const body=endings.map((e,i)=>{
@@ -294,49 +320,49 @@ function initEvent(){
    (e.got?'<span class="badge ok">已达成</span>':'')+
    (e.history_got&&!e.got?'<span class="badge">历史达成</span>':'')+
    (e.reward_ok===false?'<span class="badge warn">奖励未收录</span>':'')+
-   `</summary><div class="eend-body">${endReqHtml(e)}${e.rewards.length?`<div class="erewards"><b>${e.reward_mode==='one'?'随机获得其一':'结局奖励 · 全部获得'}</b>${e.reward_mode==='one'?'<span class="muted small">按权重随机获得其中一项</span>':''}<div class="efchips">${rewardsHtml(e.rewards,e.got,e.reward_mode)}</div></div>`:'<div class="muted small">无奖励记录</div>'}`+
-   `${(e.path||[]).length?`<div class="epath"><b>达成路径</b><div class="psteps">${e.path.map((step,i)=>`<span class="pstep"><i>${i+1}</i>${esc(step)}</span>`).join('<span class="parrow">›</span>')}</div></div>`:''}`+
+   `</summary><div class="eend-body">${endReqHtml(e)}${e.rewards.length?`<div class="erewards"><b>${esc(e.reward_mode==='one'?L('随机获得其一','Randomly obtain one'):L('结局奖励 · 全部获得','Ending rewards · all obtained'))}</b>${e.reward_mode==='one'?`<span class="muted small">${esc(L('按权重随机获得其中一项','One weighted random item'))}</span>`:''}<div class="efchips">${rewardsHtml(e.rewards,e.got,e.reward_mode)}</div></div>`:`<div class="muted small">${esc(L('无奖励记录','No reward record'))}</div>`}`+
+    `${(e.path||[]).length?`<div class="epath"><b>${esc(L('达成路径','Completion path'))}</b><div class="psteps">${e.path.map((step,i)=>`<span class="pstep"><i>${i+1}</i>${rawSpan(step)}</span>`).join('<span class="parrow">›</span>')}</div></div>`:''}`+
    `${e.summary?`<div class="eend-sum" data-loc="raw">${esc(e.summary)}</div>`:''}`+
    `${(e.detail||[]).length?`<div class="eend-detail">${e.detail.map(x=>rawSpan(x)).join('<span> · </span>')}</div>`:''}</div></details>`;
   }).join('');
   const treeKey='tree:'+r.id;
-  const tree=r.tree?`<details class="etree" data-dkey="${treeKey}"${openState[treeKey]?' open':''}><summary>完整对话分支（可选） <span class="muted">静态可确认 ${r.tree_endings||0}/${endings.length} 条结局</span></summary>`+
+  const tree=r.tree?`<details class="etree" data-dkey="${treeKey}"${openState[treeKey]?' open':''}><summary>${esc(L('完整对话分支（可选）','Full dialogue tree (optional)'))} <span class="muted">${esc(L('静态可确认 '+ (r.tree_endings||0)+'/'+endings.length+' 条结局','Statically confirmed '+(r.tree_endings||0)+'/'+endings.length+' endings'))}</span></summary>`+
    `<div class="treewrap">${treeHtml(r,r.tree.root,new Set(),0)}</div>`+
-   `<div class="muted small">分支只作补充；优先看上方每条结局的奖励和「达成路径」。✓/✗ 表示当前角色是否满足条件，未标结局的分支由游戏结算判定。</div></details>`:'';
-  const branchHtml=branches.length?`<div class="evbranches"><div class="evbranch-head">分支路线 ${branches.length} 条 · 任一分支达成即视为整条奇遇完成，其余分支不再计入未完成</div>`+
+   `<div class="muted small">${esc(L('分支只作补充；优先看上方每条结局的奖励和「达成路径」。✓/✗ 表示当前角色是否满足条件，未标结局的分支由游戏结算判定。','Branches are supplementary; check each ending\'s rewards and completion path above first. ✓/✗ shows whether your character meets conditions; branches without an ending are settled by the game.'))}</div></details>`:'';
+  const branchHtml=branches.length?`<div class="evbranches"><div class="evbranch-head">${esc(L('分支路线 '+branches.length+' 条 · 任一分支达成即视为整条奇遇完成，其余分支不再计入未完成',branches.length+' branch routes · completing any branch completes the event; others no longer count as incomplete'))}</div>`+
    branches.map(k=>eventCard(k,true)).join('')+`</div>`:'';
   const hi=hiRewardsOf(r);
-  const hiHtml=hi.length?`<span class="ev-hi" title="未拥有的高品质奖励（品质 ≥3）">${hiChips(hi,3)}</span>`:'';
+  const hiHtml=hi.length?`<span class="ev-hi" title="${esc(L('未拥有的高品质奖励（品质 ≥3）','Unowned high-quality rewards (quality ≥3)'))}">${hiChips(hi,3)}</span>`:'';
   const cardKey='e:'+r.id,cardOpen=openState[cardKey]||state.focus===r.id;
   return `<details class="ev${nested?' evbranch':''}${r.branch_selected?' branch-done':''}${r.branch_closed?' branch-closed':''}" data-event="${r.id}" data-dkey="${cardKey}"${cardOpen?' open':''}><summary><span class="evname" data-loc="raw">${esc(r.name)}</span>${hiHtml}${badges}${locHtml(r)}</summary>`+
-   `<div class="evbody">${r.desc?`<div class="evdesc" data-loc="raw">${esc(r.desc)}</div>`:''}${(r.open&&r.open.text)?`<div class="evline"><b>开启条件</b><span>${esc(r.open.text)}</span></div>`:''}${triggerHint}${prereqHtml}${whyHtml}${repeatHint}${memoryHint}${closedHint}${condHtml}${grants}${picked}${unknown}${noChoice}<div>${body}</div>${followupHtml}${tree}${branchHtml}</div></details>`;
+   `<div class="evbody">${r.desc?`<div class="evdesc" data-loc="raw">${esc(r.desc)}</div>`:''}${(r.open&&r.open.text)?`<div class="evline"><b>${esc(L('开启条件','Open condition'))}</b>${rawSpan(r.open.text)}</div>`:''}${triggerHint}${prereqHtml}${whyHtml}${repeatHint}${memoryHint}${closedHint}${condHtml}${grants}${picked}${unknown}${noChoice}<div>${body}</div>${followupHtml}${tree}${branchHtml}</div></details>`;
  }
  function itemCard(x){
   const sources=(x.sources||[]).slice().sort((a,b)=>(b.got?1:0)-(a.got?1:0)||(b.expected||0)-(a.expected||0));
   const srcIds=[...new Set(sources.map(s=>s.event))];
   const endedIds=srcIds.filter(id=>{const r=byId[id];return r&&(r.achieved||r.branch_closed)});
-  const srcBadge=srcIds.length?`<span class="badge ${endedIds.length===srcIds.length?'ok':''}" title="已结算的结局或母奇遇已完成的未选分支都算已结束">来源奇遇 ${endedIds.length}/${srcIds.length} 已完成</span>`:'';
+  const srcBadge=srcIds.length?`<span class="badge ${endedIds.length===srcIds.length?'ok':''}" title="${esc(L('已结算的结局或母奇遇已完成的未选分支都算已结束','Settled endings or unselected branches of completed parent events count as ended'))}">${esc(L('来源奇遇 '+endedIds.length+'/'+srcIds.length+' 已完成',endedIds.length+'/'+srcIds.length+' source events done'))}</span>`:'';
   const rowsHtml=sources.map(s=>{
    const ev=byId[s.event];
    const evDone=!!(ev&&ev.achieved),evClosed=!!(ev&&ev.branch_closed);
-   const status=s.got?' <span class="badge ok">已获得此结局</span>':
-    evDone?' <span class="badge ok">奇遇已完成</span>':
-    evClosed?' <span class="badge off" title="母奇遇已由其它分支达成，此分支未选，该奖励已无法再通过这条分支获取">母奇遇已完成·未选此分支</span>':'';
-   return `<div class="evline"><b data-loc="raw">${esc(s.event_name)}</b><span data-loc="raw">${esc(s.ending_title)}</span>`+
-    ` <span class="muted">${s.chance>=100?'必得':s.chance+'%'} · 期望 ${s.expected}</span>`+
-    status+` <button class="jumpbtn" data-jump="${s.event}">查看奇遇</button></div>`;
+   const status=s.got?` <span class="badge ok">${esc(L('已获得此结局','Ending obtained'))}</span>`:
+    evDone?` <span class="badge ok">${esc(L('奇遇已完成','Event completed'))}</span>`:
+    evClosed?` <span class="badge off" title="${esc(L('母奇遇已由其它分支达成，此分支未选，该奖励已无法再通过这条分支获取','Parent event completed via another branch; reward unavailable here'))}">${esc(L('母奇遇已完成·未选此分支','Parent done · branch unselected'))}</span>`:'';
+   return `<div class="evline"><b data-loc="raw">${esc(s.event_name)}</b> <span data-loc="raw">${esc(s.ending_title)}</span>`+
+    ` <span class="muted">${esc(s.chance>=100?L('必得','Guaranteed'):s.chance+'%')}${esc(L(' · 期望 ',' · expected '))}${esc(String(s.expected))}</span>`+
+    status+` <button class="jumpbtn" data-jump="${s.event}">${esc(L('查看奇遇','View event'))}</button></div>`;
   }).join('');
-  const useHint=t=>({'炼丹药材':'可作炼丹配方材料','炼丹成品':'成品丹药，可用于服用、任务或 NPC 求购','炼器材料':'可作炼器材料','NPC 求购':'NPC 会收购，或任务需要它'}[t]||t);
-  const reasons=(x.reasons||[]).map(t=>`<span class="reason" title="评分理由">${esc(t)}</span>`).join('');
+  const useHint=t=>({'炼丹药材':L('可作炼丹配方材料','Alchemy ingredient'),'炼丹成品':L('成品丹药，可用于服用、任务或 NPC 求购','Finished pill for use, quests or NPC demand'),'炼器材料':L('可作炼器材料','Forging material'),'NPC 求购':L('NPC 会收购，或任务需要它','Bought by NPCs or required by quests')}[t]||t);
+  const reasons=(x.reasons||[]).map(t=>`<span class="reason" title="${esc(L('评分理由','Score reason'))}">${rawSpan(t)}</span>`).join('');
   const uses=(x.use||[]).length?`<div class="reasons">${x.use.map(t=>`<span class="reason use" title="${esc(useHint(t))}">${esc(t)}</span>`).join('')}</div>`:'';
   const ikey='item:'+x.item;
   return `<details class="ev" data-dkey="${ikey}"${openState[ikey]?' open':''}><summary><span class="evname ${qClass(x.quality,'fq')}" data-loc="raw">${esc(x.name)}</span>`+
-   `<span class="badge"><span>${esc(qName(x.quality||0))} · </span><span data-loc="raw">${esc(x.type||'物品')}</span></span>`+
-   `<span class="badge ${x.owned?'ok':'off'}">${x.owned?'已拥有 '+x.owned:'未拥有'}</span>`+
-   `<span class="badge score">参考价值 ${x.score||0}</span>`+
+   `<span class="badge"><span>${esc(qName(x.quality||0))}</span><span> · </span><span>${esc(x.type||L('物品','Item'))}</span></span>`+
+   `<span class="badge ${x.owned?'ok':'off'}">${esc(x.owned?L('已拥有 ','Owned ')+x.owned:L('未拥有','Unowned'))}</span>`+
+   `<span class="badge score">${esc(L('参考价值 ','Ref value '))}${x.score||0}</span>`+
    srcBadge+
-   `<span class="evloc">${sources.length} 个结局产出</span></summary>`+
-   `<div class="evbody">${x.desc?`<div class="itemdesc"><b>物品描述：</b><span data-loc="raw">${esc(x.desc)}</span></div>`:''}`+
+   `<span class="evloc">${sources.length}${esc(L(' 个结局产出',' ending sources'))}</span></summary>`+
+   `<div class="evbody">${x.desc?`<div class="itemdesc"><b>${esc(L('物品描述：','Description: '))}</b><span data-loc="raw">${esc(x.desc)}</span></div>`:''}`+
    `${reasons?`<div class="reasons">${reasons}</div>`:''}${uses}${rowsHtml}</div></details>`;
  }
  function rowHay(r){
@@ -379,10 +405,10 @@ function initEvent(){
  const qualityList=[...new Set(catalog.map(x=>x.quality||0))].sort((a,b)=>a-b);
  const typeList=[...new Set(catalog.map(x=>x.type||'未分类'))].sort((a,b)=>a.localeCompare(b,'zh'));
  function renderItemChips(){
-  $('evitemq').innerHTML='<span class="chip-label">品质</span><button class="chip'+(state.itemQuality===''?' on':'')+'" data-itemq="">全部</button>'+
+  $('evitemq').innerHTML=`<span class="chip-label">${esc(L('品质','Quality'))}</span><button class="chip${state.itemQuality===''?' on':''}" data-itemq="">${esc(L('全部','All'))}</button>`+
    qualityList.map(q=>`<button class="chip${String(state.itemQuality)===String(q)?' on':''}" data-itemq="${q}">${esc(qName(q))}</button>`).join('');
   const sel=$('evitemtype');
-  if(sel)sel.innerHTML='<option value="">全部类别</option>'+typeList.map(t=>`<option value="${esc(t)}"${state.itemType===t?' selected':''}>${esc(t)}</option>`).join('');
+  if(sel)sel.innerHTML=`<option value="">${esc(L('全部类别','All categories'))}</option>`+typeList.map(t=>`<option value="${esc(t)}"${state.itemType===t?' selected':''}>${esc(t)}</option>`).join('');
   document.querySelectorAll('#evitemuse [data-isort]').forEach(b=>b.classList.toggle('on',b.dataset.isort===state.itemSort));
   $('evuseonly').classList.toggle('on',!!state.itemUse);
   $('evunowned').classList.toggle('on',!!state.missing);
@@ -413,20 +439,24 @@ function initEvent(){
   if(state.mode==='item'){
    const list=matchedItems();
    const sortName={'score':'参考价值','quality':'品质','name':'名称'}[state.itemSort]||'参考价值';
-   $('evcount').textContent=`筛选结果：${list.length} / ${catalog.length} 种奖励物品 · 按${sortName}排序 · 未拥有 ${catalog.filter(x=>!x.owned).length} 种 · “NPC 求购”＝NPC 会收购或任务需要`;
-   $('evlist').innerHTML=list.map(itemCard).join('')||'<div class="empty">没有符合条件的奖励物品，试试放宽品质或用途筛选。</div>';
+   const sortText={'score':L('参考价值','reference value'),'quality':L('品质','quality'),'name':L('名称','name')}[state.itemSort]||L('参考价值','reference value');
+   $('evcount').textContent=L(`筛选结果：${list.length} / ${catalog.length} 种奖励物品 · 按${sortName}排序 · 未拥有 ${catalog.filter(x=>!x.owned).length} 种 · “NPC 求购”＝NPC 会收购或任务需要`,
+    `Results: ${list.length} / ${catalog.length} reward items · sorted by ${sortText} · ${catalog.filter(x=>!x.owned).length} unowned · "NPC demand" = bought by NPCs or needed by quests`);
+   $('evlist').innerHTML=list.map(itemCard).join('')||`<div class="empty">${esc(L('没有符合条件的奖励物品，试试放宽品质或用途筛选。','No matching reward items; try relaxing quality or use filters.'))}</div>`;
    return;
   }
   const list=matchedRows();
   const openRank=r=>r.open_status==='pass'?(r.achieved?2:0):(r.open_status==='unknown'?3:(r.achieved?2:4));
   list.sort((a,b)=>openRank(a)-openRank(b)||(a.id-b.id));
   const folded=rows.length-topRows.length;
-  $('evcount').textContent=`筛选结果：${list.length} / ${topRows.length} 个奇遇`+(folded?` · ${folded} 条分支已归到母奇遇下`:'')+
-   (metaStats.hidden_settlements?` · 另有 ${metaStats.hidden_settlements} 条隐藏结算记录（付款/领取记账）未展示`:'');
-  const groups={};list.forEach(r=>{const key=r.realm_name||'未知境界';(groups[key]=groups[key]||[]).push(r)});
-  const empty=state.condOnly?'<div class="empty">当前没有“属性门槛不足”的奇遇；点「挑奖励」可以查看全部奖励与路线。</div>':'<div class="empty">没有符合条件的奇遇</div>';
+  $('evcount').textContent=L(`筛选结果：${list.length} / ${topRows.length} 个奇遇`+(folded?` · ${folded} 条分支已归到母奇遇下`:'')+
+    (metaStats.hidden_settlements?` · 另有 ${metaStats.hidden_settlements} 条隐藏结算记录（付款/领取记账）未展示`:''),
+   `Results: ${list.length} / ${topRows.length} events`+(folded?` · ${folded} branches grouped under parent events`:'')+
+    (metaStats.hidden_settlements?` · ${metaStats.hidden_settlements} hidden settlement records (payment/claim bookkeeping) not shown`:''));
+  const groups={};list.forEach(r=>{const key=r.realm_name||L('未知境界','Unknown realm');(groups[key]=groups[key]||[]).push(r)});
+  const empty=state.condOnly?`<div class="empty">${esc(L('当前没有“属性门槛不足”的奇遇；点「挑奖励」可以查看全部奖励与路线。','No events with insufficient attribute gates right now; click "Pick rewards" to browse all rewards and routes.'))}</div>`:`<div class="empty">${esc(L('没有符合条件的奇遇','No matching encounters'))}</div>`;
   $('evlist').innerHTML=Object.keys(groups).map(key=>
-   `<div class="evgroup">${esc(key)}<span>${groups[key].length} 个</span></div>`+groups[key].map(r=>eventCard(r)).join('')
+    `<div class="evgroup">${esc(key)}<span>${groups[key].length} ${esc(L('个','events'))}</span></div>`+groups[key].map(r=>eventCard(r)).join('')
   ).join('')||empty;
   if(state.focus){
    const card=document.querySelector(`#evlist [data-event="${state.focus}"]`);
@@ -437,37 +467,37 @@ function initEvent(){
  }
  const realmNames=[...new Set(topRows.map(r=>r.realm_name||'未知境界'))];
  const realmList=[...new Set(topRows.map(r=>String(r.realm||0)))];
+ const attrSummary=Object.values(attrs).map(a=>`<span>${rawSpan(a.name)} Lv${a.level}（${a.exp}/${a.next||'—'}）</span>`).join('<span> · </span>')||esc(L('未读取到探索属性','No exploration attributes loaded'));
  host.innerHTML=sourceHtml(m)+cards+
-  `<div class="search-panel"><div class="search-fields" style="grid-template-columns:1fr"><label class="search-field"><span>找奇遇 / 结局 / 奖励物品</span><input id="evq" placeholder="输入奇遇名、结局名或奖励物品名称"></label></div></div>`+
-  `<div class="ev-line"><div class="chips event-chips" id="evmode"><span class="chip-label">视角</span><button class="chip" data-mode="event">按奇遇</button><button class="chip" data-mode="item">按物品反查</button></div>`+
-  `<div class="chips event-chips" id="evstatus"><span class="chip-label">达成</span><button class="chip" data-status="">全部</button><button class="chip" data-status="todo">未达成</button><button class="chip" data-status="done">已达成</button></div></div>`+
-  `<details class="advanced-filters ev-adv" id="evadv"><summary>更多筛选 <span id="evadvcount" class="filter-count"></span></summary>`+
-  `<div class="chips event-chips" id="evopen"><span class="chip-label">开启</span>`+
+  `<div class="search-panel"><div class="search-fields" style="grid-template-columns:1fr"><label class="search-field"><span>${esc(L('找奇遇 / 结局 / 奖励物品','Search event / ending / reward item'))}</span><input id="evq" placeholder="${esc(L('输入奇遇名、结局名或奖励物品名称','Event, ending or reward item name'))}"></label></div></div>`+
+  `<div class="ev-line"><div class="chips event-chips" id="evmode"><span class="chip-label">${esc(L('视角','View'))}</span><button class="chip" data-mode="event">${esc(L('按奇遇','By event'))}</button><button class="chip" data-mode="item">${esc(L('按物品反查','By item'))}</button></div>`+
+  `<div class="chips event-chips" id="evstatus"><span class="chip-label">${esc(L('达成','Status'))}</span><button class="chip" data-status="">${esc(L('全部','All'))}</button><button class="chip" data-status="todo">${esc(L('未达成','Unachieved'))}</button><button class="chip" data-status="done">${esc(L('已达成','Achieved'))}</button></div></div>`+
+  `<details class="advanced-filters ev-adv" id="evadv"><summary>${esc(L('更多筛选','More filters'))} <span id="evadvcount" class="filter-count"></span></summary>`+
+  `<div class="chips event-chips" id="evopen"><span class="chip-label">${esc(L('开启','Open'))}</span>`+
    [['','全部',topRows.length],['pass','已开启',topRows.filter(r=>groupMembers(r).some(m=>m.open_status==='pass')).length],
     ['fail','未开启',topRows.filter(r=>groupMembers(r).some(m=>m.open_status==='fail')).length],
     ['unknown','待确认',topRows.filter(r=>groupMembers(r).some(m=>m.open_status==='unknown')).length]]
-    .map(([v,label,n])=>`<button class="chip" data-open="${v}">${label}<i>${n}</i></button>`).join('')+`</div>`+
-  `<div class="chips event-chips" id="evrealm"><span class="chip-label">境界</span><button class="chip" data-realm="">全部</button>`+
-   (st.current_realm?`<button class="chip" data-realm="__current__">当前境界${st.current_realm_name?' · '+esc(st.current_realm_name):''}</button>`:'')+
-   realmList.map((value,i)=>`<button class="chip" data-realm="${esc(value)}">${esc(realmNames[i]||('境界 '+value))}</button>`).join('')+`</div>`+
-  `<div class="chips event-chips"><button class="chip" id="evcond">只看属性门槛不足</button><button class="chip" id="evmiss">只看有未拥有奖励</button></div>`+
-   `<div class="chips event-chips" id="evgoals"><span class="chip-label">我想…</span>`+
-   `<button class="chip" data-goal="check">出发前检查</button>`+
-   `<button class="chip" data-goal="reward">挑奖励</button>`+
-   `<button class="chip" data-goal="item">奖励图鉴</button>`+
-   `<button class="chip" data-goal="collect">看收集</button><button class="chip" id="evreset">重置筛选</button></div>`+
+    .map(([v,label,n])=>`<button class="chip" data-open="${v}">${esc(L(label,{ '全部':'All','已开启':'Open','未开启':'Closed','待确认':'To confirm'}[label]))}<i>${n}</i></button>`).join('')+`</div>`+
+  `<div class="chips event-chips" id="evrealm"><span class="chip-label">${esc(L('境界','Realm'))}</span><button class="chip" data-realm="">${esc(L('全部','All'))}</button>`+
+   (st.current_realm?`<button class="chip" data-realm="__current__">${esc(L('当前境界','Current realm'))}${st.current_realm_name?` · <span>${esc(st.current_realm_name)}</span>`:''}</button>`:'')+
+   realmList.map((value,i)=>`<button class="chip" data-realm="${esc(value)}">${esc(realmNames[i]||L('境界 '+value,'Realm '+value))}</button>`).join('')+`</div>`+
+  `<div class="chips event-chips"><button class="chip" id="evcond">${esc(L('只看属性门槛不足','Only insufficient attribute gates'))}</button><button class="chip" id="evmiss">${esc(L('只看有未拥有奖励','Only unowned rewards'))}</button></div>`+
+   `<div class="chips event-chips" id="evgoals"><span class="chip-label">${esc(L('我想…','Goals…'))}</span>`+
+   `<button class="chip" data-goal="check">${esc(L('出发前检查','Pre-trip check'))}</button>`+
+   `<button class="chip" data-goal="reward">${esc(L('挑奖励','Pick rewards'))}</button>`+
+   `<button class="chip" data-goal="item">${esc(L('奖励图鉴','Reward catalog'))}</button>`+
+   `<button class="chip" data-goal="collect">${esc(L('看收集','Collection'))}</button><button class="chip" id="evreset">${esc(L('重置筛选','Reset filters'))}</button></div>`+
   `</details>`+
   `<div class="chips event-chips" id="evitemq" style="display:none"></div>`+
-  `<div class="chips event-chips" id="evitemuse" style="display:none"><button class="chip" id="evuseonly">只看有用途</button><button class="chip" id="evunowned">只看未拥有</button><select id="evitemtype" class="itemselect"></select><span class="chip-label">排序</span><button class="chip" data-isort="score">参考价值</button><button class="chip" data-isort="quality">品质</button><button class="chip" data-isort="name">名称</button></div>`+
+  `<div class="chips event-chips" id="evitemuse" style="display:none"><button class="chip" id="evuseonly">${esc(L('只看有用途','Only with uses'))}</button><button class="chip" id="evunowned">${esc(L('只看未拥有','Only unowned'))}</button><select id="evitemtype" class="itemselect"></select><span class="chip-label">${esc(L('排序','Sort'))}</span><button class="chip" data-isort="score">${esc(L('参考价值','Ref value'))}</button><button class="chip" data-isort="quality">${esc(L('品质','Quality'))}</button><button class="chip" data-isort="name">${esc(L('名称','Name'))}</button></div>`+
   `<div id="evcount" class="result-info"></div><div id="evlist"></div>`+
-  `<details class="evnotes"><summary>规则说明 · 境界限制与分支归并</summary><div class="ev-legends"><div class="legend"><span>物品品质：</span>${QUALITY_NAMES.map((n,i)=>`<span><i style="background:var(--q${i})"></i>${n}</span>`).join('')}<span>越靠右越稀有</span></div><div class="legend"><span>结局品级：</span><span><i style="background:#8ee6b3"></i>上品</span><span><i style="background:#b9d9ff"></i>中品</span><span><i style="background:#e88b82"></i>下品</span><span>只代表结局平均奖励高低，具体看掉落</span></div></div><div class="notice"><b>境界提示：</b>奇遇绑定所在地点，配置里没有“境界高就关闭低阶奇遇”的硬限制；突破后低境界奇遇仍需回到对应地点才会遇到。当前境界的奇遇建议先清。</div><div class="notice"><b>分支归并：</b>同一母奇遇下的子奇遇折叠在母奇遇里；任一分支被选择或达成，整条奇遇即视为完成，其余未选分支不再计入未达成。无法确定父子关系的奇遇仍单独展示。</div></details>`+
-  `<div class="tip">选择记录里的“累计选 N 次”是存档里的点击次数，不是奖励倍数。`+
-  `「NPC 求购」表示该物品可被 NPC 收购或用于 NPC 需求任务；「炼丹药材 / 炼器材料」表示可作对应配方材料。`+
-  ` 当前角色属性：${Object.values(attrs).map(a=>`${esc(a.name)} Lv${a.level}（${a.exp}/${a.next||'—'}）`).join(' · ')||'未读取到探索属性'}；灵石 ${money}。`+
-  ` 结局的「达成路径」来自配置里的设计备注，共 ${metaStats.endings_with_path||0}/${stats.endings||0} 条；静态能连到结局的分支共 ${metaStats.tree_endings||0} 条，其余由游戏结算判定。`+
-  ` 奇遇按地点境界分组；配置里没有“角色境界高于某值就关闭奇遇”的硬条件，能否再遇到主要取决于还能不能回到该地点。`+
-  ` 历史达成来自旧存档，按角色保存在本地，不写入游戏存档，也不计入当前完成数。`+
-  (stats.prereq_events?` 前置解析：${stats.prereq_events} 个奇遇有前置任务${stats.prereq_unresolved?`，其中 ${stats.prereq_unresolved} 条获取方式待确认`:''}。`:'')+`</div>`;
+  `<details class="evnotes"><summary>${esc(L('规则说明 · 境界限制与分支归并','Rules · realm limits & branch merging'))}</summary><div class="ev-legends"><div class="legend"><span>${esc(L('物品品质：','Item quality: '))}</span>${QUALITY_NAMES.map((n,i)=>`<span><i style="background:var(--q${i})"></i>${n}</span>`).join('')}<span>${esc(L('越靠右越稀有','Rarer to the right'))}</span></div><div class="legend"><span>${esc(L('结局品级：','Ending grade: '))}</span><span><i style="background:#8ee6b3"></i>${esc(L('上品','Upper'))}</span><span><i style="background:#b9d9ff"></i>${esc(L('中品','Middle'))}</span><span><i style="background:#e88b82"></i>${esc(L('下品','Lower'))}</span><span>${esc(L('只代表结局平均奖励高低，具体看掉落','Average reward quality only; see drops for details'))}</span></div></div><div class="notice"><b>${esc(L('境界提示：','Realm note: '))}</b>${esc(L('奇遇绑定所在地点，配置里没有“境界高就关闭低阶奇遇”的硬限制；突破后低境界奇遇仍需回到对应地点才会遇到。当前境界的奇遇建议先清。','Events are tied to their location; high realm does not hard-disable low-realm events. After breakthrough you must revisit the location. Clear current-realm events first.'))}</div><div class="notice"><b>${esc(L('分支归并：','Branch merging: '))}</b>${esc(L('同一母奇遇下的子奇遇折叠在母奇遇里；任一分支被选择或达成，整条奇遇即视为完成，其余未选分支不再计入未达成。无法确定父子关系的奇遇仍单独展示。','Branches fold under their parent event; choosing or completing any branch completes the whole event. Unknown parent-child events are listed separately.'))}</div></details>`+
+  `<div class="tip"><span>${esc(L('选择记录里的“累计选 N 次”是存档里的点击次数，不是奖励倍数。','"Chosen N times" in the choice log counts cumulative clicks in the save, not reward multipliers.'))}</span>`+
+  `<span>${esc(L('「NPC 求购」表示该物品可被 NPC 收购或用于 NPC 需求任务；「炼丹药材 / 炼器材料」表示可作对应配方材料。','"NPC demand" means bought by NPCs or required by quests; alchemy/forging material tags show recipe uses.'))}</span>`+
+  `<span>${esc(L(' 当前角色属性：',' Current attributes: '))}</span>${attrSummary}<span>${esc(L('；灵石 ','; Spirit stones ')+money+L('。','.'))}</span>`+
+  `<span>${esc(L(' 结局的「达成路径」来自配置里的设计备注，共 '+(metaStats.endings_with_path||0)+'/'+(stats.endings||0)+' 条；静态能连到结局的分支共 '+(metaStats.tree_endings||0)+' 条，其余由游戏结算判定。',' Ending completion paths come from design notes ('+(metaStats.endings_with_path||0)+'/'+(stats.endings||0)+'); '+(metaStats.tree_endings||0)+' branches statically reach endings, the rest are settled by the game.'))}</span>`+
+  `<span>${esc(L(' 奇遇按地点境界分组；配置里没有“角色境界高于某值就关闭奇遇”的硬条件，能否再遇到主要取决于还能不能回到该地点。 历史达成来自旧存档，按角色保存在本地，不写入游戏存档，也不计入当前完成数。',' Events are grouped by location realm; higher realm does not hard-disable them. Historical completions are stored locally per character from old saves and never modify game saves.'))}</span>`+
+  (stats.prereq_events?`<span>${esc(L(' 前置解析：'+stats.prereq_events+' 个奇遇有前置任务'+(stats.prereq_unresolved?'，其中 '+stats.prereq_unresolved+' 条获取方式待确认':'')+'。',' Prereqs parsed: '+stats.prereq_events+' events have prerequisites'+(stats.prereq_unresolved?', '+stats.prereq_unresolved+' acquisition methods unconfirmed':'')+'.'))}</span>`:'')+`</div>`;
  $('evq').value=state.q;
  $('evq').oninput=e=>{state.q=e.target.value;state.focus=0;store.set(EVENT_FILTER_KEY,state);renderAll()};
  $('evmode').onclick=e=>{const b=e.target.closest('[data-mode]');if(!b)return;state.mode=b.dataset.mode;state.focus=0;store.set(EVENT_FILTER_KEY,state);renderAll()};

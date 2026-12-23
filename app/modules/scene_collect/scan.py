@@ -99,9 +99,36 @@ def _collect_drop(drop_id, layer_id, drops, fixed, randoms, depth=0, stack=()):
         for iid, lo, hi, _w in items:
             if iid and hi > 0 and (iid, lo, hi) not in randoms:
                 randoms.append((iid, lo, hi))
-    elif vtype == 4:
+    elif vtype in (4, 5):
+        # PlayerModel.ParseRewardDrop（ISIL）：
+        # type=4 逐个 rewardDropList 子项独立掷 min(dropWeight,10000)/10000 概率；
+        # type=5 GetWeightedRandomChildReward 按 dropWeight 权重只抽 1 个子项；
+        # 两者随后都经 AppendChildRewardDrops 按 rollCountMin~rollCountMax 随机次数展开子池。
+        # 均为概率/随机产出，子池物品并入 randoms（界面标「随机」），不写成必得；其它 type 游戏不产出。
         for sub in (v.get("subs") or []):
-            _collect_drop(sub[0], layer_id, drops, fixed, randoms, depth + 1, stack + (did,))
+            _child_random_preview(sub, layer_id, drops, randoms, depth + 1, stack + (did,))
+
+
+def _child_random_preview(sub, layer_id, drops, randoms, depth, stack):
+    if not isinstance(sub, (list, tuple)) or len(sub) < 4:
+        return
+    sub_id = _int(sub[0])
+    rmin, rmax = max(0, _int(sub[1])), max(0, _int(sub[2]))
+    rmin, rmax = rmin, max(rmin, rmax)
+    weight = _int(sub[3])
+    # IsValidChildRewardDrop：rewardDropId > 0、dropWeight > 0、max(rollCountMin, rollCountMax) > 0
+    if sub_id <= 0 or weight <= 0 or rmax <= 0:
+        return
+    cfixed, crandoms = {}, []
+    _collect_drop(sub_id, layer_id, drops, cfixed, crandoms, depth, stack)
+    for iid, (lo, hi) in cfixed.items():
+        item = (iid, lo * rmin, hi * rmax)
+        if item not in randoms:
+            randoms.append(item)
+    for iid, lo, hi in crandoms:
+        item = (iid, lo * rmin, hi * rmax)
+        if item not in randoms:
+            randoms.append(item)
 
 
 def _reward_bag(drop_ids, layer_id, meta_obj):
@@ -186,6 +213,67 @@ def _merge_space_states(obj):
     return result
 
 
+def _free_gather_talent_active(obj, meta_obj):
+    """SocialAmount(NpcTalentUtilityKind=70)>0：由道友已生效的 FreeGatherAfterRefresh 天赋决定。
+
+    ISIL 链路：BaseSpaceHandler.HasFreeHarvest -> SocialAmount(70) -> Sum(Current(), 70)，
+    Current() = NpcTalentEffectScope.ForCurrentPlayer 取玩家道友（NpcRelationManager.GetDaoAllies）的生效天赋效果；
+    Expressions.FreeGatherAfterRefresh 产 NpcTalentUtilityEffect(kind=70, amount=1)。
+    存档对应：playerModel.npc_dao_ally.npc_ids、npcs[*].talent.slots（unlocked、slot_id、talent_id）、
+    npcs[*].worldStatus（get_IsWorldActive 要求 worldStatus==0）与 cultivation_state.cultivate_layer_id。
+    旧快照缺 free_harvest_talents 时返回 False，保守退回原口径（不计入免费窗口可收）。
+    """
+    talent_ids = {_int(x) for x in (meta_obj.get("free_harvest_talents") or []) if _int(x) > 0}
+    pm = obj.get("playerModel") if isinstance(obj.get("playerModel"), dict) else {}
+    dao_raw = (pm.get("npc_dao_ally") or {}).get("npc_ids") if isinstance(pm.get("npc_dao_ally"), dict) else []
+    dao_ids = {_int(x) for x in (dao_raw if isinstance(dao_raw, (list, tuple)) else []) if _int(x) > 0}
+    npcs = obj.get("npcs")
+    if not talent_ids or not dao_ids or not isinstance(npcs, dict):
+        return False, 0
+
+    active_npcs = 0
+    seen_cfg = set()
+    for n in npcs.values():
+        if not isinstance(n, dict):
+            continue
+        cfg_id = _int(n.get("npcCfgId"))
+        if cfg_id not in dao_ids or cfg_id in seen_cfg:
+            continue
+        # GetDaoAllies 排除 worldStatus==2，IsWorldActive 要求 worldStatus==0；跨实例重复时只看首个活跃记录
+        ws = _int(n.get("worldStatus"), 0)
+        if ws != 0:
+            continue
+        seen_cfg.add(cfg_id)
+        cult = n.get("cultivation_state") if isinstance(n.get("cultivation_state"), dict) else {}
+        has_cult = _int(cult.get("cultivate_layer_id")) > 0
+        talent = n.get("talent") if isinstance(n.get("talent"), dict) else {}
+        slots = talent.get("slots")
+        # EvaluateCore：槽数 >5 或 slot_id/talent_id 越界重复时记 Error，QueryEffectSources 跳过 Error 项
+        if not isinstance(slots, list) or len(slots) > 5:
+            continue
+        scnt, tcnt = {}, {}
+        for s in slots:
+            if isinstance(s, dict):
+                sid, tid = _int(s.get("slot_id")), _int(s.get("talent_id"))
+                scnt[sid] = scnt.get(sid, 0) + 1
+                tcnt[tid] = tcnt.get(tid, 0) + 1
+        ok = False
+        for s in slots:
+            if not isinstance(s, dict):
+                continue
+            sid, tid = _int(s.get("slot_id")), _int(s.get("talent_id"))
+            if not (1 <= sid <= 5 and tid > 0) or scnt.get(sid) != 1 or tcnt.get(tid) != 1:
+                continue
+            if not has_cult and sid != 1:
+                continue
+            if s.get("unlocked") is True and tid in talent_ids:
+                ok = True
+                break
+        if ok:
+            active_npcs += 1
+    return active_npcs > 0, active_npcs
+
+
 def scan(obj, meta_obj, state=None):
     obj = obj or {}
     meta_obj = meta_obj or {}
@@ -213,11 +301,17 @@ def scan(obj, meta_obj, state=None):
     cur_rec = (obj.get("spaces") or {}).get(cur_uuid) if isinstance(obj.get("spaces"), dict) else None
     cur_space = _int((cur_rec or {}).get("spaceId"))
     cur_name = space_names.get(str(cur_space)) or "未识别地点"
+    cur_name_raw = bool(cur_space and space_names.get(str(cur_space)))
     unit_idx = _int(gt.get("unit"), 1) - 1
-    unit_text = (unit_names[unit_idx] if 0 <= unit_idx < len(unit_names) and unit_names[unit_idx]
-                 else str(unit_idx + 1))
+    unit_cfg = unit_names[unit_idx] if 0 <= unit_idx < len(unit_names) else ""
+    unit_text = unit_cfg or str(unit_idx + 1)
     date_text = "%d年%d月%d日 %s时" % (
         _int(gt.get("year")), _int(gt.get("month")), _int(gt.get("day")), unit_text) if gt else ""
+    date_parts = {
+        "year": _int(gt.get("year")), "month": _int(gt.get("month")),
+        "day": _int(gt.get("day")), "unit": unit_text,
+        "unit_raw": bool(unit_cfg), "unit_has_hour": str(unit_text).endswith("时"),
+    } if gt else {}
 
     if not has_save:
         warnings.insert(0, "暂未读取到有效存档，以下仅按配置列出点位，不代表当前已收/冷却状态")
@@ -272,7 +366,10 @@ def scan(obj, meta_obj, state=None):
     explore_rooms.sort(key=lambda r: (not r["current"], r["remaining"] == 0, -r["remaining"], r["path_text"]))
 
     # 2) 灵材采集点：TryRefreshHarvestState 后无有效冷却键或 nextRecoverUnits <= now 确定可采。
-    #    免费窗口（HasFreeHarvest）还需 SocialAmount(70)>0，无法仅凭存档确证，故不计入确定可收。
+    #    HasFreeHarvest = HasAdditionalHarvest（在 additional_harvests 且 harvest_units 值 >=0 且 > now）
+    #    且 SocialAmount(70) > 0；生效时该槽当前可免精力再采一次（IsHarvestAvailable / TryConsumeFreeHarvest）。
+    free_talent_active, free_talent_npcs = (
+        _free_gather_talent_active(obj, meta_obj) if has_save else (False, 0))
     harvest_rooms = []
     all_stamina, all_refresh = set(), set()
     har_meta = meta_obj.get("harvest_rooms") or {}
@@ -285,7 +382,7 @@ def scan(obj, meta_obj, state=None):
         extra = st.get("additional") or set()
         slots_out, cooling_times = [], []
         bag_fixed, bag_randoms = {}, []
-        total = avail = free_cnt = 0
+        total = avail = free_cnt = free_included = 0
         ready_stamina, room_stamina = [], set()
         for slot in sorted(info.get("slots") or [], key=lambda s: _int(s.get("sub"))):
             total += 1
@@ -304,13 +401,25 @@ def scan(obj, meta_obj, state=None):
             free_win = bool(cooling and sub_id in extra)
             if free_win:
                 free_cnt += 1
+            free_ready = bool(free_win and free_talent_active and time_ok)
             ready = no_cd or (time_ok and not cooling)
             if ready:
                 avail += 1
                 ready_stamina.append(stamina)
                 _merge_bag(bag_fixed, bag_randoms, fixed, randoms)
                 slots_out.append({"text": reward_text or "可采集", "tip": reward_text or "可采集", "ready": True})
+            elif free_ready:
+                cooling_times.append(recover_val)
+                avail += 1
+                free_included += 1
+                _merge_bag(bag_fixed, bag_randoms, fixed, randoms)
+                slots_out.append({
+                    "text": "%s · 免费窗口可再采" % (reward_text or "可采集"),
+                    "tip": "免费窗口内可额外采集 1 次（不耗精力，已计入可收）",
+                    "ready": True, "free": True,
+                })
             elif cd_unknown:
+                cooling_times.append(recover_val)
                 rec_date = _from_total_units(recover_val, month_days, unit_names)
                 slots_out.append({
                     "text": "%s · 冷却待核" % (reward_text or "材料待识别"),
@@ -329,9 +438,12 @@ def scan(obj, meta_obj, state=None):
         cd_times = cooling_times or ([hu.get(s.get("sub")) for s in (info.get("slots") or [])] if not time_ok else [])
         cd_times = sorted({_int(v) for v in cd_times if v is not None and _int(v) >= 0})
         if cooling_times and time_ok:
+            next_rem = max(0, min(cooling_times) - now_units)
+            full_rem = max(0, max(cooling_times) - now_units)
             next_text = "最早 %s后" % _remain_text(min(cooling_times) - now_units)
             full_text = "全部恢复 %s" % _remain_text(max(cooling_times) - now_units)
         else:
+            next_rem = full_rem = None
             next_text = ""
             full_text = ""
         if cd_times:
@@ -351,10 +463,11 @@ def scan(obj, meta_obj, state=None):
             "group_raw": bool(sm.get("group") or sm.get("region") or sm.get("name")),
             "group_key": sm.get("group_id") or sm.get("region") or "",
             "path_text": sm.get("path_text") or sm.get("name") or "",
-            "total": total, "avail": avail, "free_cnt": free_cnt,
+            "total": total, "avail": avail, "free_cnt": free_cnt, "free_included": free_included,
             "stamina_text": stamina_text, "stamina_min": stamina_min,
             "current": sid == cur_space and has_save,
             "gain_text": gain_text, "next_text": next_text, "full_text": full_text, "cd_tip": cd_tip,
+            "next_rem": next_rem, "full_rem": full_rem,
             "slots": slots_out,
             "search_all": " ".join([sm.get("name") or "", sm.get("region") or "", sm.get("path_text") or "",
                                      gain_text] + gain_names),
@@ -374,9 +487,12 @@ def scan(obj, meta_obj, state=None):
         "harvest_total_slots": sum(r["total"] for r in harvest_rooms),
         "harvest_rooms_ready": sum(1 for r in harvest_rooms if r["avail"] > 0),
         "harvest_rooms_total": len(harvest_rooms),
+        "harvest_free_included": sum(r["free_included"] for r in harvest_rooms),
     }
     return {
         "has_save": has_save, "time_ok": time_ok, "date_text": date_text, "current_text": cur_name,
+        "current_raw": cur_name_raw, "date_parts": date_parts,
+        "free_harvest_talent": free_talent_active, "free_harvest_talent_npcs": free_talent_npcs,
         "cur_group_key": cur_group_key,
         "stamina_cur": stamina_cur, "explore_rooms": explore_rooms,
         "harvest_rooms": harvest_rooms, "totals": totals,

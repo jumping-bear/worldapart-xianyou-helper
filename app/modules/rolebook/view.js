@@ -23,7 +23,23 @@
   }
   function rawSpan(s) { return s ? '<span data-loc="raw">' + esc(s) + '</span>' : ''; }
   function isFallbackText(s) {
-    return !s || s === '未识别角色' || s === '无门无派' || s === '未知门派' || s === '未知';
+    return !s || s === '未识别角色' || s === '未识别天赋' || s === '无门无派' || s === '未知门派' || s === '未知';
+  }
+  function personNameHtml(s) {
+    return (s === '你') ? esc(t('你', 'You')) : rawName(s);
+  }
+  function sexText(s) {
+    var map = { '男': 'Male', '女': 'Female', '其他': 'Other', '未知': 'Unknown' };
+    return map[s] ? t(s, map[s]) : t('未知', 'Unknown');
+  }
+  function killMode(c) {
+    if (c.can_kill !== undefined && c.can_kill !== null && c.can_kill !== '') return Number(c.can_kill);
+    return c.killable ? 1 : 3; // 旧快照无 can_kill 字段时兼容回退
+  }
+  function canAttackCfg(c) {
+    if (c.attackable !== undefined && c.attackable !== null) return !!c.attackable;
+    var m = killMode(c);
+    return m === 1 || m === 2;
   }
   function rawCfg(s) { return isFallbackText(s) ? esc(s || '') : rawSpan(s); }
   function rawName(s) {
@@ -44,13 +60,14 @@
     var ref = (map || {})[String(c.id)] || '';
     var uri = ref.indexOf('data:') === 0 ? ref : ((pics || {})[ref] || '');
     var ch = (c.name || '?').slice(0, 1);
+    var chHtml = c.name ? '<span data-loc="raw">' + esc(ch) + '</span>' : esc('?');
     if (uri) {
       return '<span class="rolebook-avatar has-img ' + (cls || '') + '">' +
-        '<span class="rolebook-avatar-initial">' + esc(ch) + '</span>' +
+        '<span class="rolebook-avatar-initial">' + chHtml + '</span>' +
         '<img src="' + esc(uri) + '" alt="' + esc(c.name || '') + '" loading="lazy" ' +
         'onerror="this.style.display=\'none\'"></span>';
     }
-    return '<span class="rolebook-avatar ' + (cls || '') + '"><span>' + esc(ch) + '</span></span>';
+    return '<span class="rolebook-avatar ' + (cls || '') + '"><span>' + chHtml + '</span></span>';
   }
 
   // 卡片只保留玩家做决策会用到的能力标记
@@ -64,13 +81,16 @@
   function roleLabel(r) { return ROLE_EN[r] ? t(r, ROLE_EN[r]) : r; }
   function abilityIcons(c) {
     var alive = isAlive(c), out = [];
-    if (c.met) out.push('<span class="rolebook-ico rolebook-ico-met" title="有交情">识</span>');
-    if (c.housed) out.push('<span class="rolebook-ico rolebook-ico-house" title="已入住仙居">宅</span>');
-    if (c.dao) out.push('<span class="rolebook-ico rolebook-ico-dao" title="道侣">道</span>');
-    if (alive && c.spar) out.push('<span class="rolebook-ico rolebook-ico-spar" title="可切磋">切</span>');
-    if (alive && c.steal) out.push('<span class="rolebook-ico rolebook-ico-steal" title="可偷窃">窃</span>');
-    if (alive && c.merchant) out.push('<span class="rolebook-ico rolebook-ico-mer" title="商人">商</span>');
-    if (c.memoria) out.push('<span class="rolebook-ico rolebook-ico-mem" title="留有影像">影</span>');
+    function ico(cls, zh, en, tipZh, tipEn) {
+      out.push('<span class="rolebook-ico ' + cls + '" title="' + esc(t(tipZh, tipEn)) + '">' + esc(t(zh, en)) + '</span>');
+    }
+    if (c.met) ico('rolebook-ico-met', '相识', 'Met', '有交情', 'Acquainted');
+    if (c.housed) ico('rolebook-ico-house', '入住', 'Housed', '已入住仙居', 'Housed in your home');
+    if (c.dao) ico('rolebook-ico-dao', '道侣', 'Dao', '道侣', 'Dao companion');
+    if (alive && c.spar) ico('rolebook-ico-spar', '切磋', 'Spar', '可切磋', 'Spar');
+    if (alive && c.steal) ico('rolebook-ico-steal', '偷窃', 'Steal', '可偷窃', 'Steal');
+    if (alive && c.merchant) ico('rolebook-ico-mer', '商人', 'Trader', '商人', 'Merchant');
+    if (c.memoria) ico('rolebook-ico-mem', '留影', 'Memoria', '留有影像', 'Has memoria');
     return out.join('');
   }
 
@@ -124,9 +144,10 @@
       groups[region] = groups[region] || {};
       groups[region][c.loc_name] = 1;
     });
-    var html = '<option value="">全部地点</option>';
+    var html = '<option value="">' + esc(t('全部地点', 'All locations')) + '</option>';
     Object.keys(groups).sort().forEach(function (region) {
-      html += '<optgroup label="' + esc(region) + '">' +
+      var rlabel = region === '其他' ? t('其他', 'Other') : region;
+      html += '<optgroup label="' + esc(rlabel) + '">' +
         Object.keys(groups[region]).sort().map(function (name) {
           return '<option value="' + esc(name) + '" data-loc="raw"' +
             (selected === name ? ' selected' : '') + '>' + esc(name) + '</option>';
@@ -180,6 +201,8 @@
         var relHay = [];
         var nr = c.npc_rels || {};
         Object.keys(nr).forEach(function (k) { relHay.push(k); (nr[k] || []).forEach(function (n) { relHay.push(n); }); });
+        var lr = c.live_rels || {};
+        Object.keys(lr).forEach(function (k) { relHay.push(k); (lr[k] || []).forEach(function (n) { relHay.push(n); }); });
         c._hay = (c.name + ' ' + c.title + ' ' + c.sect + ' ' + c.personality + ' ' + c.realm +
           ' ' + c.realm_short + ' ' + c.loc + ' ' + c.region + ' ' +
           (c.roles || []).join(' ') + ' ' + relHay.join(' ')).toLowerCase();
@@ -214,7 +237,7 @@
     if (filters.spar && !(c.spar && isAlive(c))) return false;
     if (filters.steal && !(c.steal && isAlive(c))) return false;
     if (filters.merchant && !(c.merchant && isAlive(c))) return false;
-    if (filters.attackable && !(c.killable && isAlive(c))) return false;
+    if (filters.attackable && !(canAttackCfg(c) && isAlive(c))) return false;
     if (filters.memoria && !c.memoria) return false;
     if (filters.talent && !(c.talents || []).length) return false;
     if (filters.mortal && !c.mortal) return false;
@@ -320,7 +343,8 @@
       var info = tmeta[id] || {};
       var name = typeof t === 'string' ? t : (t.name || info.name || '未识别天赋');
       var locked = (t && typeof t === 'object') ? t.unlocked === false : false;
-      return '<span data-loc="raw" class="rolebook-talent-chip' + (locked ? ' is-locked' : '') +
+      var rawAttr = isFallbackText(name) ? '' : ' data-loc="raw"';
+      return '<span' + rawAttr + ' class="rolebook-talent-chip' + (locked ? ' is-locked' : '') +
         '" style="--qcolor:' + qualityColor(info.quality) + '"' +
         (info.desc ? ' title="' + esc(info.desc) + '"' : '') + '>' + esc(name) + '</span>';
     }).join('');
@@ -329,7 +353,7 @@
 
   function talentListHtml(c, meta) {
     var list = (c.talents || []).filter(Boolean);
-    if (!list.length) return '<p class="rolebook-note">这个角色没有配置天赋。</p>';
+    if (!list.length) return '<p class="rolebook-note">' + esc(t('这个角色没有配置天赋。', 'This character has no configured talents.')) + '</p>';
     var tmeta = (meta && meta.talents) || {};
     return '<div class="rolebook-talents">' + list.map(function (t) {
       var id = (t && typeof t === 'object') ? String(t.id) : '';
@@ -337,9 +361,10 @@
       var name = (t && typeof t === 'object') ? (t.name || info.name || '未识别天赋') : t;
       var desc = info.desc || '';
       var locked = (t && typeof t === 'object') ? t.unlocked === false : false;
+      var rawAttr = isFallbackText(name) ? '' : ' data-loc="raw"';
       return '<div class="rolebook-talent' + (locked ? ' is-locked' : '') +
         '" style="--qcolor:' + qualityColor(info.quality) + '">' +
-        '<div class="rolebook-talent-head"><b data-loc="raw">' + esc(name) + '</b>' +
+        '<div class="rolebook-talent-head"><b' + rawAttr + '>' + esc(name) + '</b>' +
         (locked ? '<span class="rolebook-talent-lock">' + esc(t('未解锁', 'Locked')) + '</span>' : '') + '</div>' +
         (desc ? '<p data-loc="raw">' + esc(desc) + '</p>' : '') +
         '</div>';
@@ -473,29 +498,32 @@
       (extra ? '<small>' + esc(extra) + '</small>' : '') + '</h4>' + body + '</section>';
   }
 
-  function relationHtml(c) {
-    var roleHtml = (c.roles && c.roles.length)
-      ? '<div class="rolebook-inline"><span>' + esc(t('与你的关系', 'Relation to you')) + '</span>' + roleTags(c) + '</div>'
-      : '';
-    var detail = c.npc_rels || {};
+  function relGroupHtml(detail, titleText) {
+    detail = detail || {};
     var keys = Object.keys(detail).filter(function (k) { return (detail[k] || []).length; });
+    if (!keys.length) return '';
     var nodes = keys.map(function (label) {
       var people = (detail[label] || []).map(function (n) {
-        return '<span class="rolebook-relperson">' + rawName(n) + '</span>';
+        return '<span class="rolebook-relperson">' + personNameHtml(n) + '</span>';
       }).join('');
       return '<div class="rolebook-relnode">' +
         '<span class="rolebook-rellabel" data-loc="raw">' + esc(label) + '</span>' +
         '<div class="rolebook-relpeople">' + people + '</div></div>';
     }).join('');
-    var npcHtml = nodes
-      ? '<div class="rolebook-npcrels"><div class="rolebook-rel-label">' +
-        esc(t('人际与亲缘（配置关系）', 'Character relations (config)')) + '</div>' +
-        '<div class="rolebook-relgrid">' + nodes + '</div></div>'
+    return '<div class="rolebook-npcrels"><div class="rolebook-rel-label">' +
+      esc(titleText) + '</div><div class="rolebook-relgrid">' + nodes + '</div></div>';
+  }
+
+  function relationHtml(c) {
+    var roleHtml = (c.roles && c.roles.length)
+      ? '<div class="rolebook-inline"><span>' + esc(t('与你的关系', 'Relation to you')) + '</span>' + roleTags(c) + '</div>'
       : '';
-    if (!roleHtml && !npcHtml) {
+    var liveHtml = relGroupHtml(c.live_rels, t('人际与亲缘（实时关系·存档）', 'Live relations (from save)'));
+    var cfgHtml = relGroupHtml(c.npc_rels, t('人际与亲缘（配置关系）', 'Character relations (config)'));
+    if (!roleHtml && !liveHtml && !cfgHtml) {
       return '<p class="rolebook-note">' + esc(t('存档与配置里没有记录与此人相关的关系。', 'No relationship records for this character.')) + '</p>';
     }
-    return roleHtml + npcHtml;
+    return roleHtml + liveHtml + cfgHtml;
   }
 
   function locationHtml(c) {
@@ -532,10 +560,20 @@
           : c.gone_reason === 'retired' ? t('已退隐，当前世界无法攻击。', 'Retired; cannot be attacked in this world.')
             : t('尚未登场，无法攻击。', 'Not yet appeared; cannot be attacked.')) + '</p>';
     }
-    if (!c.killable) {
-      return '<p class="rolebook-note">' + esc(t('当前配置标记为不可击杀（剧情或寿元保护角色）。', 'Marked unkillable in current config (story or lifespan protection).')) +
-        (c.dao ? esc(t('对方与你有道侣关系，动手会破坏关系。', ' This character is your Dao companion; attacking harms the relationship.')) : '') + '</p>';
+    var mode = killMode(c);
+    var daoNote = c.dao ? esc(t('对方与你有道侣关系，动手会破坏关系。', ' This character is your Dao companion; attacking harms the relationship.')) : '';
+    if (mode === 0 || mode === 3) {
+      return '<p class="rolebook-note">' + esc(t('当前配置标记为不可攻击。', 'Marked non-attackable in current config.')) + daoNote + '</p>';
     }
+    if (mode !== 1 && mode !== 2) {
+      return '<p class="rolebook-note">' + esc(t('缺少或未识别攻击开放配置，保守按不可攻击处理。', 'Attack flag missing or unrecognized; conservatively treated as non-attackable.')) + daoNote + '</p>';
+    }
+    var mode2Note = mode === 2
+      ? '<p class="rolebook-note rolebook-kill-warn">' +
+        esc(t('配置可攻击，但常规胜利结算走重伤处理、不致死（特殊强制击杀除外）；此时下方击杀死亡奖惩不生效。',
+          'Attackable in config, but normal victory applies severe injury rather than death (except special forced kills); the lethal kill deltas below do not apply to that normal branch.')) + '</p>'
+      : '<p class="rolebook-kill-tip">' +
+        esc(t('攻击前提：目标在世界内激活且非重伤状态；寿元保护只防寿终，不阻止攻击。', 'Attack requires target active in world and not severely wounded; lifespan protection only prevents lifespan death.')) + '</p>';
     var rule = killRuleOf(c, meta);
     if (!rule) {
       return '<p class="rolebook-note">' + esc(t('未查到此人的击杀结算奖惩配置，不臆测善恶与声望变化。', 'No matching kill settlement rule found; consequences not guessed.')) + '</p>';
@@ -559,11 +597,11 @@
         '<p class="rolebook-kill-tip">' + esc(t('声望按上方数值结算：城镇声望在对方所属城镇扣除/增加；宗门声望仅在对方有门派时结算。',
           'Reputation deltas apply as listed: town reputation where the NPC belongs; sect reputation only if they have a sect.')) + '</p>';
     } else {
-      entries = [['善值', rule.good_delta], ['恶值', rule.evil_delta],
-                 ['城镇声望', rule.city_delta], ['宗门声望', rule.sect_delta]];
+      entries = [[t('善值', 'Good karma'), rule.good_delta], [t('恶值', 'Evil karma'), rule.evil_delta],
+                 [t('城镇声望', 'Town rep'), rule.city_delta], [t('宗门声望', 'Sect rep'), rule.sect_delta]];
       line = entries.map(function (e) {
         var v = e[1], cls = v > 0 ? 'up' : (v < 0 ? 'down' : 'flat');
-        return '<span class="rolebook-kill-delta rolebook-kill-' + cls + '">' + esc(t(e[0], e[0]) + ' ' + signed(v)) + '</span>';
+        return '<span class="rolebook-kill-delta rolebook-kill-' + cls + '">' + esc(e[0] + ' ' + signed(v)) + '</span>';
       }).join('<span class="rolebook-kill-sep">·</span>');
       tip = '<p class="rolebook-kill-tip rolebook-kill-warn">' +
         esc(t('当前为旧快照兼容数据，重建快照后将按当前版本规则重新计算。', 'Legacy snapshot data; rebuild snapshot to apply current rules.')) + '</p>';
@@ -577,7 +615,7 @@
       var cond = i === 0 ? ('≤ ' + row.threshold) : ('(' + chaseRows[i - 1].threshold + ', ' + row.threshold + ']');
       return '<li>' + esc(cond) + ' → <b>' + esc(row.prob) + '%</b></li>';
     }).join('');
-    return '<div class="rolebook-kill">' +
+    return '<div class="rolebook-kill">' + mode2Note +
       '<div class="rolebook-kill-line">' + line + '</div>' +
       (rule.desc ? '<p class="rolebook-note rolebook-kill-raw" data-loc="raw">' + esc(rule.desc) + '</p>' : '') +
       tip + where +
@@ -599,7 +637,7 @@
         '<span class="rolebook-stage-need">≥' + esc(t.min) + '</span></div>';
     }).join('');
     if (!c.met) {
-      return '<p class="rolebook-note">尚未结识，暂无好感记录。</p>';
+      return '<p class="rolebook-note">' + esc(t('尚未结识，暂无好感记录。', 'Not yet acquainted; no favor records.')) + '</p>';
     }
     return '<p class="rolebook-lede">' + esc(t('好感 ', 'Favor ')) + '<b>' + esc(c.favor) + '</b>' +
       (c.intimacy_name ? ' ' + rawSpan(c.intimacy_name) : '') +
@@ -608,9 +646,9 @@
   }
 
   function housingHtml(c) {
-    var text = c.housed ? '已入住你的仙居'
-      : (c.housing_open ? '未入住 · 仙居已开，可邀请' : '未入住');
-    return '<div class="rolebook-inline"><span>住处</span>' +
+    var text = c.housed ? t('已入住你的仙居', 'Housed in your home')
+      : (c.housing_open ? t('未入住 · 仙居已开，可邀请', 'Not housed · home open, can invite') : t('未入住', 'Not housed'));
+    return '<div class="rolebook-inline"><span>' + esc(t('住处', 'Housing')) + '</span>' +
       '<span class="rolebook-tag' + (c.housed ? ' rolebook-tag-gold' : '') + '">' + esc(text) + '</span></div>';
   }
 
@@ -641,7 +679,8 @@
     ];
     var note = !alive
       ? '<p class="rolebook-note">' + esc(placeLines(c).main + t('，无法切磋、偷窃、交易或攻击。', ': cannot spar, steal, trade or attack.')) + '</p>'
-      : (!c.killable ? '<p class="rolebook-note">' + esc(t('当前配置标记为不可攻击。', 'Marked non-attackable in current config.')) + '</p>' : '');
+      : (!canAttackCfg(c) ? '<p class="rolebook-note">' + esc(t('当前配置标记为不可攻击。', 'Marked non-attackable in current config.')) + '</p>'
+        : (killMode(c) === 2 ? '<p class="rolebook-note">' + esc(t('可攻击但常规不致死（击败转重伤）。', 'Attackable, non-lethal by default (defeat applies severe injury).')) + '</p>' : ''));
     return '<div class="rolebook-acts">' + items.map(function (p) {
       return '<span class="rolebook-act' + (p[1] ? ' on' : ' off') + '">' +
         esc(p[0]) + ' ' + (p[1] ? '✓' : '×') + '</span>';
@@ -674,7 +713,7 @@
       kv(t('境界', 'Realm'), c.realm, true) +
       kv(t('年龄', 'Age'), (c.age || 0) + t(' 岁', ' yrs')) +
       (c.mortal ? kv(t('寿元', 'Lifespan'), lifespanText(c)) : '') +
-      kv(t('性别', 'Gender'), c.sex) + kv(t('种族', 'Race'), c.race, true) +
+      kv(t('性别', 'Gender'), sexText(c.sex)) + kv(t('种族', 'Race'), c.race, true) +
       kv(t('性格', 'Personality'), c.personality || t('未知', 'Unknown'), true) +
       kv(t('五行', 'Elements'), (c.element || []).join('、') || '—', true) +
       '</div>' +
@@ -722,7 +761,7 @@
     var keys = ['evil', 'realm', 'region', 'loc', 'sect', 'personality'];
     var n = keys.filter(function (k) { return !!filters[k]; }).length;
     var cnt = $('rolebook-advcount'), box = $('rolebook-adv');
-    if (cnt) cnt.textContent = n ? '（' + n + '）' : '';
+    if (cnt) cnt.textContent = n ? '(' + n + ')' : '';
     if (n && box && !box.open) box.open = true;
   }
   function bindEvents(m) {
@@ -896,7 +935,7 @@
       '<div id="rolebook-count" class="rolebook-count"></div>' +
       '<div id="rolebook-grid" class="rolebook-grid"></div>' +
       '<div id="rolebook-more-wrap" class="rolebook-more-wrap" style="display:none">' +
-        '<button type="button" id="rolebook-more" class="rolebook-more">加载更多</button></div>';
+        '<button type="button" id="rolebook-more" class="rolebook-more">' + esc(t('加载更多', 'Load more')) + '</button></div>';
 
     if (!drawer) {
       mask = document.createElement('div'); mask.className = 'rolebook-mask'; document.body.appendChild(mask);

@@ -5,6 +5,7 @@
 - 当前位置：存档 spaces[currentSpaceUuid].spaceId → 构建期 meta.spaces（"父地点 / 子地点"）；
 - 好感：npcs[].intimacy（与 quest 一致）；
 - 关系网：playerModel.npc_relation（师承/道侣/朋友/敌人/冰封/已故/弟子）；
+- 实时关系边：根节点 npc_relation_graph.edges（state==0 生效边）→ live_rels，在 enrich 并入卡片；
 - 道侣：npc_dao_ally.npc_ids + npc_relation.dao_companion_npc_ids；
 - 住处：npc_housing.residents / unlocked（已入住/可邀请）；
 - 履历：npc_cultivation_history / demonic_cultivator / player_prop_evil / visited_spaces；
@@ -52,6 +53,75 @@ def _id_set(value):
         if nid:
             out.add(nid)
     return out
+
+
+def _mirror_rel_type(rtype):
+    """NpcRelationManager.GetMirrorType / NpcRelationTransitions.ViewerType：仅 2↔3 互镜像。"""
+    if rtype == 2:
+        return 3
+    if rtype == 3:
+        return 2
+    return rtype
+
+
+def _live_npc_rels(obj, rel_type_names, name_of):
+    """npc_relation_graph.edges → {npcId_str: {称谓: [关联人名...]}}（仅当前生效边）。
+
+    口径来自 ISIL（GameWorldModel 图边，字段 a/b/type/origin/state）：
+    - NpcRelationEdge.get_IsActive 为 state==0；state!=0（已解除/结束）不计入当前关系；
+    - NpcRelationTransitions.ResolveBaseTitle：viewer==NodeA 用 type 原名，viewer!=NodeA
+      先镜像（2↔3）再取 NpcRelationTextResolver.GetName；称谓由 meta.rel_type_names 提供；
+    - origin==2 对应 OfAcquaintance 合成的相识边（ResolveTitle 对其返回空），跳过；
+    - 未识别的 type 或缺称谓配置时不编造标签，直接跳过。
+    """
+    graph = (obj or {}).get("npc_relation_graph") or {}
+    raw_edges = (graph.get("edges") or []) if isinstance(graph, dict) else []
+    if isinstance(raw_edges, dict):
+        raw_edges = list(raw_edges.values())
+    if not isinstance(raw_edges, (list, tuple)) or not isinstance(rel_type_names, dict):
+        return {}
+    buckets = {}
+    for edge in raw_edges:
+        if not isinstance(edge, dict):
+            continue
+        if _int(edge.get("state"), -1) != 0 or _int(edge.get("origin"), 0) == 2:
+            continue
+        a = _int(edge.get("a"), None)
+        b = _int(edge.get("b"), None)
+        if a is None or b is None or a == b:
+            continue
+        rtype = _int(edge.get("type"), 0)
+        pairs = []
+        if a == 0 and b != 0:
+            # a=玩家(NodeA)，viewer=NPC(b)!=NodeA → 镜像称谓；peer 为玩家(0)
+            pairs.append((b, 0, _mirror_rel_type(rtype)))
+        elif b == 0 and a != 0:
+            # viewer=NPC(a)==NodeA → 原称谓；peer 为玩家(0)
+            pairs.append((a, 0, rtype))
+        elif a != 0 and b != 0:
+            pairs.append((a, b, rtype))
+            pairs.append((b, a, _mirror_rel_type(rtype)))
+        for nid, peer, label_type in pairs:
+            label = rel_type_names.get(str(label_type)) or ""
+            if label:
+                buckets.setdefault(nid, {}).setdefault(label, set()).add(peer)
+
+    live_rels = {}
+    for nid, by_label in buckets.items():
+        labels_out = {}
+        for label, pids in by_label.items():
+            names = []
+            for pid in sorted(pids):
+                pname = "你" if pid == 0 else (name_of.get(pid) or "未识别角色")
+                if pname not in names:
+                    names.append(pname)
+                if len(names) >= 30:
+                    break
+            if names:
+                labels_out[label] = names
+        if labels_out:
+            live_rels[str(nid)] = labels_out
+    return live_rels
 
 
 def _evil_tier_index(tiers, value):
@@ -339,8 +409,9 @@ def scan(obj, meta_obj, state=None):
         "present": len(set(locs) & set(name_of)),
         "absent": len(set(name_of) - set(locs)),
     }
+    live_rels = _live_npc_rels(obj, built_meta.get("rel_type_names") or {}, name_of)
     return {"states": states, "locs": locs, "realtime": realtime,
-            "stats": stats, "player": player_state}
+            "live_rels": live_rels, "stats": stats, "player": player_state}
 
 
 def post(rows, state, original, path):
@@ -359,6 +430,7 @@ def enrich(module, meta_obj, state=None):
     states = scanned.get("states") or {}
     locs = scanned.get("locs") or {}
     realtime = scanned.get("realtime") or {}
+    live_rels_map = scanned.get("live_rels") or {}
     layers = meta.get("layers") or {}
     talent_meta = meta.get("talents") or {}
     live_stats = scanned.get("stats") or {}
@@ -431,6 +503,8 @@ def enrich(module, meta_obj, state=None):
         npc["dao"] = bool(live.get("dao"))
         npc["roles"] = live.get("roles") or []
         npc["rel_detail"] = live.get("rel_detail") or {}
+        live_rel_entry = live_rels_map.get(str(npc_id)) or live_rels_map.get(npc_id)
+        npc["live_rels"] = live_rel_entry if isinstance(live_rel_entry, dict) else {}
         npc["housed"] = bool(live.get("housed"))
         npc["housing_open"] = bool(live.get("housing_open"))
         # present = 存档中有已激活（非 NotActivated）的实例记录；alive 再排除 Retired(gone)

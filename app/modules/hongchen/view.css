@@ -366,3 +366,14 @@ color:var(--text);font-size:13px}
 /* 展开的任务详情：独立卡片 + 顶部小标签，和下一个任务明显分开 */
 .hongchen-inspect-inline{border:1px solid var(--info-border);background:var(--surface-soft);border-radius:12px;padding:12px 14px;box-shadow:0 6px 18px rgba(0,0,0,.28)}
 .hongchen-inspect-inline .hongchen-inspect{background:transparent;border:0;padding:0}
+
+/* 汇合引用条目：第二次出现只给跳转入口，不重复铺子树与奖励 */
+.hongchen-merge-ref-wrap{margin:0 0 8px}
+.hongchen-merge-ref{display:flex;align-items:center;flex-wrap:wrap;gap:3px;width:100%;text-align:left;
+  padding:7px 10px;border:1px dashed var(--border-subtle);border-radius:10px;background:transparent;
+  color:var(--text-faint);font-size:12px;cursor:pointer}
+.hongchen-merge-ref:hover{border-color:var(--hongchen-accent,var(--hc-accent));color:var(--text)}
+.hongchen-merge-ref-nm{font-weight:600;color:var(--text)}
+.hongchen-merge-ref.dim{opacity:.35}
+.hongchen-node.hongchen-flash{animation:hongchenFlash 1.8s ease}
+@keyframes hongchenFlash{0%,45%{box-shadow:0 0 0 3px var(--hongchen-accent,var(--hc-accent))}100%{box-shadow:none}}

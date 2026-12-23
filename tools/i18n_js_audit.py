@@ -50,8 +50,14 @@ def source_texts():
     return "\n".join(texts)
 
 
+# L('中文', 'English') / T('中文', 'English') 在英文模式下渲染第二参；静态审计只应检查第二参。
+_BI_CALL = re.compile(
+    r"\b[LT]\(\s*(?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")\s*,\s*"
+    r"('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")\s*\)", re.S)
+
+
 def visible_fragments():
-    src = source_texts()
+    src = _BI_CALL.sub(r"\1", source_texts())
     raw = LITERAL.findall(src)
     # 模板字符串里嵌套的 '中文' 也要单独看
     nested = []
@@ -66,8 +72,12 @@ def visible_fragments():
         body = TAG.sub("\n", body)
         for piece in body.split("\n"):
             piece = re.sub(r"\$\{[^}]*\}", "1", piece).strip()
-            if piece and CJK.search(piece) and len(piece) <= 120:
-                out.append(piece)
+            if not piece or len(piece) > 120 or not CJK.search(piece):
+                continue
+            # 排除源码三元表达式/属性赋值残片，它们不是独立 DOM 文本节点。
+            if any(tok in piece for tok in ("data-loc", "esc(", "class=", "placeholder=", "':", "'}", ":'")):
+                continue
+            out.append(piece)
     return list(dict.fromkeys(out))
 
 

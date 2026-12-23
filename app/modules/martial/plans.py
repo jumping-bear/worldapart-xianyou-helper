@@ -502,11 +502,26 @@ def build_schools(rows, meta):
             notes.append("同门同系同境界功法不足 2 本")
         elif len(picked) < 4:
             notes.append("本门同档功法共 %d 本，已全部列出" % len(picked))
-        need = max([_int(item.get("need")) for item in core.get("tiers") or []] or [0])
+        # ISIL MindMethodSubPassive.IsUnlockedForPlayer：GetEffectiveSpiritRootPoint(element_id) >= element_count。
+        # element_count 单位是该档位 element_id 的灵根点，与 text_skillBuff_stack 的战斗层数单位无关。
+        tiers = core.get("tiers") or []
+        need = max([_int(item.get("need")) for item in tiers] or [0])
+        top_elements = sorted({
+            _int(item.get("element")) or element
+            for item in tiers
+            if need and _int(item.get("need")) == need
+        } - {0}) if need else []
         caveat = ""
         if need:
-            caveat = "真意最高档需求 %d %s，是否达标请在游戏内确认（阈值机制待复核）" % (
-                need, core.get("unit") or "层")
+            if len(top_elements) == 1:
+                req_text = "%s灵根达到 %d 点" % (_element_name(meta, top_elements[0]), need)
+            elif top_elements:
+                req_text = "%s灵根分别达到 %d 点" % (
+                    "、".join(_element_name(meta, el) for el in top_elements), need)
+            else:
+                req_text = "对应元素灵根达到 %d 点" % need
+            caveat = ("真意最高档解锁需%s（单位：灵根点，非战斗层数；"
+                      "游戏按含宗门与属性加成的有效灵根判定）") % req_text
         out.append({
             "id": sect_id,
             "name": sect.get("name") or "",
@@ -533,6 +548,8 @@ def build_schools(rows, meta):
                            if row.get("state") in ("已运转", "已学会未运转")),
             "note": "；".join(notes),
             "caveat": caveat,
+            "top_need": need,
+            "top_elements": top_elements,
         })
     out.sort(key=lambda item: (0 if item["current"] else 1, _int(item["tier"]), item["id"]))
     return out

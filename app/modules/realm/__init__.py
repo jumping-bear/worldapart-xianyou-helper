@@ -7,11 +7,12 @@ from .scan import enrich, meta, post, prepare, scan, summary
 
 KEY, LABEL = "realm", "境界修为"
 KEY, LABEL_EN = "realm", "Cultivation"
-ORDER, SELECT, SCHEMA = 12, "latest", 16  # 模块自有缓存版本，改数据结构时只递增这里
+ORDER, SELECT, SCHEMA = 12, "latest", 17  # 模块自有缓存版本，改数据结构时只递增这里
 SNAPSHOT = "realm_meta.json"
 TABLES = frozenset({
     "tbconstants",
     "tbcultivaterealm", "tbcultivatephase", "tbcultivatelayer",
+    "tbexploreleveloutgameeffect",
     "tbitem", "tbitemtype", "tbattribute",
     "tbsourceroute", "tbmappoi", "tbpillrecipe",
     "tbrewarddrop",

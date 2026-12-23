@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
 """留影石离线单测：不读游戏目录与玩家存档，全部使用合成数据。"""
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
 from app.modules.memoria.build import _shooting_entries, _shooting_unlock, _quest_cg_meta
 from app.modules.memoria.scan import scan_memoria
 
@@ -147,3 +154,48 @@ def test_build_shooting_type_filter_and_ordered_nodes():
     meta = _quest_cg_meta(qc_tables)
     assert [n["id"] for n in meta["chains"][0]["nodes"]] == [10, 11]
     assert meta["chains"][0]["sub_group"] == 3  # 新分组原样保留，视图层动态派生
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node unavailable")
+def test_memoria_view_english_no_cjk_outside_raw():
+    harness = r"""
+const fs=require('fs'),vm=require('vm');
+const src=fs.readFileSync(process.argv[1],'utf8').replace(
+  "window.PROGRESS_VIEWS['memoria']=initMemoria;",
+  "window.__t={unlockChips,nextUnlockLine,activeLine,renderShooting,setData:d=>{data=d;},setUi:u=>{Object.assign(ui,u);}};window.PROGRESS_VIEWS['memoria']=initMemoria;"
+);
+const els={memresult:{},memlist:{}};
+const ctx={window:{XY_LANG:'en'},console,
+  store:{get:(k,d)=>d,set:()=>{}},DATA:{modules:{}},
+  esc:s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;'),
+  hi:s=>String(s), $:id=>els[id]||null,sourceHtml:()=>'',
+  document:{querySelectorAll:()=>[]}};
+vm.createContext(ctx);vm.runInContext(src,ctx);
+const t=ctx.window.__t;
+const inp=JSON.parse(fs.readFileSync(0,'utf8'));
+t.setData({shooting:[{name:'NPC',title:'T',got:11,total:27,viewed:0,blocked:0,reachable:20,active_title:'Part Two',active_ready:true,segs:[]}]});
+t.setUi({view:'shooting',q:'',state:'',sort:'gap',realm:'',sub:''});
+t.renderShooting('');
+const stripRaw=h=>String(h).replace(/<span data-loc="raw">[\s\S]*?<\/span>/g,'');
+const secHead=(els.memlist.innerHTML.match(/<div class="mem-section-head">[\s\S]*?<\/div>/)||[''])[0];
+const out={
+  chips:t.unlockChips({got:false,unlock:{entry:true,tag:inp.tag,after:'Part Two',stamina:10,reachable:true}}),
+  next:t.nextUnlockLine({segs:[{got:false,title:'Part Three',hint:'',unlock:{after:'Part Two',stamina:10}}]}),
+  active:t.activeLine({active_title:'Part Two',active_ready:false,active_note:inp.note}),
+  secHead,
+};
+console.log(JSON.stringify({out,cjk:Object.values(out).map(s=>/[\u4e00-\u9fff]/.test(stripRaw(s)))}));
+"""
+    proc = subprocess.run(
+        ["node", "-e", harness, str(Path(__file__).parent / "view.js")],
+        input=json.dumps({"tag": "灵影", "note": "好感未达 30"}, ensure_ascii=False),
+        text=True, capture_output=True, encoding="utf-8", timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads(proc.stdout)
+    assert data["cjk"] == [False, False, False, False], data["out"]
+    assert 'data-loc="raw">灵影</span>' in data["out"]["chips"]
+    assert "Stamina 10" in data["out"]["chips"] and "Prereq: " in data["out"]["chips"]
+    assert "Stamina 10" in data["out"]["next"] and "Prereq: " in data["out"]["next"]
+    assert "Current entry: Memoria " in data["out"]["active"] and "Intimacy below 30" in data["out"]["active"]
+    assert "11/27 collected" in data["out"]["secHead"]

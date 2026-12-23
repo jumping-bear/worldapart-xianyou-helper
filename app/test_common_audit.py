@@ -116,3 +116,20 @@ def test_rule5_fallbacks_and_tablekit_safe_missing():
         "tbitem": [{"A": 999}],
     })
     assert merged == {"A": 1, "B": 9, "ATTR_CHECK_BASE_RATE": 66}
+
+
+def test_eval_attr_max_only_when_enabled():
+    # SignatureArtifactFunctions.EvaluationLevel：开启全属性取最大值时按最高探索属性等级算
+    call = _indexed_call("玩家", "检定探索属性等级", [1001, 5])
+    attrs = {"1001": {"name": "灵机", "level": 2}, "1004": {"name": "辩道", "level": 6}}
+    cfg = {"base": 70, "bonus": 10, "penalty": 25, "min": 5, "max": 95}
+    tree = acquire.collect(call, {})
+
+    base_status, base_checks = acquire.evaluate(
+        tree, {"attrs": attrs, "attr_check": cfg, "eval_attr_max": False})
+    assert base_status == "unknown" and base_checks[0]["cur"] == 2
+
+    max_status, max_checks = acquire.evaluate(
+        tree, {"attrs": attrs, "attr_check": cfg, "eval_attr_max": True})
+    # 取最高等级 6（diff=+1 → 70+10=80%），而不是 1001 的 2 级
+    assert max_status == "unknown" and max_checks[0]["cur"] == 6 and max_checks[0]["rate"] == 80

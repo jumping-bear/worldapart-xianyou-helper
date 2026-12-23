@@ -30,7 +30,8 @@ function typeLabel(k){
   reward:L('奖励','Reward'),portal:L('传送口','Portal'),other:L('其他','Other')};
  return map[k]||L('其他','Other');
 }
-function elemLabel(v){return PILL_ELEMENT[+v]||L('未识别属性','Unknown attribute');}
+function elemLabel(v){return PILL_ELEMENT[+v]||'';}
+function elemHtml(v){return elemLabel(v)?rawSpan(elemLabel(v)):esc(L('未识别属性','Unknown attribute'));}
 function poiFill(p){return p[1]===2?(PILL_ELEMENT_COLOR[p[2]]||PILL_COLOR[2]):(PILL_COLOR[p[1]]||'#9aa3b0');}
 function pillNameRaw(p,mp){const t=p[1];
  if(t===2){const id=(mp.pool||[])[p[5]]||'';const r=(mp.recipes||{})[id];return (r&&r.n)||''}
@@ -46,10 +47,10 @@ function pillName(p,mp){const raw=pillNameRaw(p,mp);if(raw)return raw;const t=p[
  if(t===3)return L('减毒','Toxin cleanse');
  return typeLabel('other')}
 function pillDesc(p,mp){
- if(p[1]===1){const e=(mp.effects||{})[String(p[4])];return e?`${e[3]}　拾取经验 ${e[4]}`:''}
- if(p[1]===4){const r=(mp.rewards||{})[String(p[8])];return r?`${r[3]}　价值 ${r[4]}~${r[5]}`:''}
- if(p[1]>=5){const pt=(mp.portals||{})[String(p[10])];return pt?pt[3]:''}
- if(p[1]===3)return L('拾取后削减丹毒','Reduces pill toxin when collected');
+ if(p[1]===1){const e=(mp.effects||{})[String(p[4])];return e?`<span data-loc="raw">${esc(e[3]||'')}</span> · <span>${esc(L('拾取经验','Pickup exp'))} ${esc(e[4])}</span>`:''}
+ if(p[1]===4){const r=(mp.rewards||{})[String(p[8])];return r?`<span data-loc="raw">${esc(r[3]||'')}</span> · <span>${esc(L('价值','Value'))} ${esc(r[4])}~${esc(r[5])}</span>`:''}
+ if(p[1]>=5){const pt=(mp.portals||{})[String(p[10])];return pt?rawSpan(pt[3]):''}
+ if(p[1]===3)return esc(L('拾取后削减丹毒','Reduces pill toxin when collected'));
  return ''}
 function pillText(p,mp){
  if(p[1]===2){const r=(mp.recipes||{})[String((mp.pool||[])[p[5]]||'')];return r?r.d||'':''}
@@ -110,7 +111,7 @@ function legendHtml(){
    [['recipe',2],['effect',1],['cleanse',3],['reward',4],['portal',5]].map(([k,t])=>`<span><i style="background:${PILL_COLOR[t]}"></i>${typeLabel(k)}</span>`).join('')+
   `</div>`+
   `<div class="lg"><span class="lg-t">${L('五行丹方','Elements')}</span>`+
-   [1,2,3,4,5].map(t=>`<span><i style="background:${PILL_ELEMENT_COLOR[t]}"></i>${PILL_ELEMENT[t]}</span>`).join('')+
+   [1,2,3,4,5].map(t=>`<span><i style="background:${PILL_ELEMENT_COLOR[t]}"></i>${rawSpan(PILL_ELEMENT[t])}</span>`).join('')+
   `</div>`+
   `<div class="lg"><span class="lg-t">${L('地形 / 遁点','Terrain / Escape')}</span>`+
    `<span><i style="background:#5a4a36"></i>${L('山','Mountain')}</span><span><i style="background:#26414a"></i>${L('沼泽','Swamp')}</span>`+
@@ -149,7 +150,7 @@ function initPill(){
  host.innerHTML=sourceHtml(m)+statLine+
   `<div class="pill-searchwrap"><input id="pillq" class="pill-search" placeholder="${L('搜丹方名或功效：回复 / 攻击 / 防御 / 生命…','Search recipe or effect…')}"><div class="effchips"><span class="chip-label">${L('按功效','By effect')}</span><span id="pilleffchips" class="efflist"></span></div><div id="pillhits" class="phits"></div></div>`+
   (maps.length>1?`<div class="chips" id="pillmaps"><span class="chip-label">${L('盘面','Map')}</span>`+
-   maps.map((x,i)=>`<button class="chip${x===mp?' on':''}" data-map="${i}">${esc(x.name)}<i>${(x.pois||[]).length}</i></button>`).join('')+`</div>`:'')+
+    maps.map((x,i)=>`<button class="chip${x===mp?' on':''}" data-map="${i}">${rawOr(x.name,L('盘面','Map'))}<i>${(x.pois||[]).length}</i></button>`).join('')+`</div>`:'')+
   `<div class="pill-grid"><div class="mapwrap"><div class="sec-title">${L('炼丹地图','Alchemy Map')}<small>${L('点地图上的对象看位置与路线，Alt+点击独选对象','Click an object for route; Alt+click to isolate')}</small></div><div class="mapbox${spiritOnInit()?' showspirit':''}"><canvas id="pillmap"></canvas><svg id="pillsvg" viewBox="0 0 ${cols} ${rowsN}" xmlns="http://www.w3.org/2000/svg"></svg><div class="map-tip" id="pillherbtip"></div><div class="map-tip" id="pillpoitip"></div></div>${legendHtml()}</div>`+
   `<div class="pill-side">`+
   `<div class="sec-title">${L('对象详情','Details')}<small>${L('成丹门槛、可炼次数与传送路线','Thresholds, uses and portal routes')}</small></div>`+
@@ -243,10 +244,10 @@ function initPill(){
  const herbLayer=document.createElementNS(NS,'g');herbLayer.setAttribute('id','pillherb');
  svg.appendChild(herbLayer);
  const herbTip=$('pillherbtip'),poiTip=$('pillpoitip');
- function poiTipText(p){return `${pillName(p,mp)} · ${portalCost(mp,p[10])}`}
+ function poiTipHtml(p){const raw=pillNameRaw(p,mp);const isPortal=p[1]===5||p[1]===6;return (raw?rawSpan(raw):esc(pillName(p,mp)))+(isPortal?` · ${portalCostHtml(mp,p[10])}`:'')}
  (mp.trajectories||[]).forEach(([hid,,,segs])=>{
   if(!segs||!segs.length)return;const pts=segs.map(s=>`${s[1]/ts},${s[2]/ts}`).join(' ');
-  const name=herbs[String(hid)]||L('未识别物品','Unknown item');
+  const herbRaw=herbs[String(hid)]||'',nameHtml=herbRaw?rawSpan(herbRaw):esc(L('未识别物品','Unknown item'));
   const group=document.createElementNS(NS,'g');group.setAttribute('class','herb-track');
   const line=document.createElementNS(NS,'polyline');line.setAttribute('points',pts);
   line.setAttribute('fill','none');line.setAttribute('stroke','#8f7bd8');line.setAttribute('stroke-opacity','.28');
@@ -254,7 +255,7 @@ function initPill(){
   const hit=document.createElementNS(NS,'polyline');hit.setAttribute('points',pts);
   hit.setAttribute('fill','none');hit.setAttribute('stroke','#fff');hit.setAttribute('stroke-opacity','0');
   hit.setAttribute('stroke-width','4');hit.setAttribute('pointer-events','stroke');group.appendChild(hit);
-  hit.addEventListener('mouseenter',()=>{herbTip.textContent=name;herbTip.classList.add('on')});
+  hit.addEventListener('mouseenter',()=>{herbTip.innerHTML=nameHtml;herbTip.classList.add('on')});
   hit.addEventListener('mousemove',e=>{
    if(!herbTip||!mapbox)return;const r=mapbox.getBoundingClientRect();
    herbTip.style.left=(e.clientX-r.left)+'px';herbTip.style.top=(e.clientY-r.top)+'px';
@@ -274,7 +275,8 @@ function initPill(){
   c.classList.add('poi-dot');
   if(isPortal)c.classList.add('poi-portal');
   const tip=document.createElementNS(NS,'title');
-  tip.textContent=isPortal?poiTipText(p):pillName(p,mp);c.appendChild(tip);
+  if(pillNameRaw(p,mp)){tip.setAttribute('data-loc','raw');tip.textContent=pillNameRaw(p,mp)}else tip.textContent=pillName(p,mp);
+  c.appendChild(tip);
   if(consumed.has(p[0]))c.classList.add('dim');
   if(strokes.length&&!exploredAt(p[6],p[7]))c.classList.add('unseen');
   if(isPortal){
@@ -283,7 +285,7 @@ function initPill(){
    hit.setAttribute('r','8');hit.setAttribute('fill','transparent');hit.setAttribute('stroke','none');
    hit.setAttribute('pointer-events','all');hit.classList.add('poi-hit');
    hit.addEventListener('click',()=>showPoi(p,true));
-   hit.addEventListener('mouseenter',()=>{if(!poiTip)return;poiTip.textContent=poiTipText(p);poiTip.classList.add('on')});
+   hit.addEventListener('mouseenter',()=>{if(!poiTip)return;poiTip.innerHTML=poiTipHtml(p);poiTip.classList.add('on')});
    hit.addEventListener('mousemove',e=>{
     if(!poiTip||!mapbox)return;const r=mapbox.getBoundingClientRect();
     poiTip.style.left=(e.clientX-r.left)+'px';poiTip.style.top=(e.clientY-r.top)+'px';
@@ -316,7 +318,7 @@ function initPill(){
   d.setAttribute('fill','#f0d77b');d.setAttribute('stroke','#12100e');d.setAttribute('stroke-width','.6');
   d.setAttribute('class','sp-mark');d.style.cursor='pointer';
   const t=document.createElementNS(NS,'title');
-  t.textContent=(sp.name||L('未识别地点','Unknown location'))+' · '+L('灵遁落点','Escape landing');
+   if(sp.name){t.setAttribute('data-loc','raw');t.textContent=sp.name}else t.textContent=L('灵遁落点','Escape landing');
   d.appendChild(t);
   d.addEventListener('click',e=>{if(e&&e.stopPropagation)e.stopPropagation();showSp(idx,true)});
   spLayer.appendChild(d);
@@ -373,14 +375,14 @@ function initPill(){
   const isRecipe=p[1]===2;
   const rid=isRecipe?String((mp.pool||[])[p[5]]||''):'';
   const rec=isRecipe?(mp.recipes||{})[rid]:null;
-  const tags=[typeLabel(typeKey(p[1]))];
-  if(isRecipe&&rec){if(PILL_ELEMENT[rec.e])tags.push(`${PILL_ELEMENT[rec.e]}系`);tags.push(`${rec.t||0} 阶`)}
-  else if(p[1]<=3&&p[2])tags.push(`${PILL_ELEMENT[p[2]]||elemLabel(p[2])}${p[3]?` · ${p[3]}阶`:''}`);
-  if(isRecipe&&rec)tags.push(learned.has(rid)?L('已学会','Learned'):L('未学会','Unlearned'));
-  if(consumed.has(p[0]))tags.push(L('已拾取','Collected'));
-  if(p[1]===4){const r=(mp.rewards||{})[String(p[8])];if(r&&typeof qName==='function'){const q=qName(r[2]);if(q)tags.push(q)}}
+  const tags=[esc(typeLabel(typeKey(p[1])))];
+  if(isRecipe&&rec){if(PILL_ELEMENT[rec.e])tags.push(rawSpan(PILL_ELEMENT[rec.e]));tags.push(`<span>${esc(rec.t||0)} ${esc(L('阶','tier'))}</span>`)}
+  else if(p[1]<=3&&p[2]){if(elemLabel(p[2]))tags.push(rawSpan(elemLabel(p[2])));if(p[3])tags.push(`<span>${esc(p[3])} ${esc(L('阶','tier'))}</span>`)}
+  if(isRecipe&&rec)tags.push(esc(learned.has(rid)?L('已学会','Learned'):L('未学会','Unlearned')));
+  if(consumed.has(p[0]))tags.push(esc(L('已拾取','Collected')));
+  if(p[1]===4){const r=(mp.rewards||{})[String(p[8])];if(r&&typeof qName==='function'){const q=qName(r[2]);if(q)tags.push(esc(q))}}
   let html=`<div class="detail-head"><i class="dh-dot" style="background:${poiFill(p)}"></i>`+
-   `<div class="dh-title"><b>${rawOr(pillNameRaw(p,mp),pillName(p,mp))}</b><span class="muted">${esc(tags.filter(Boolean).join(' · '))}</span></div></div>`+
+   `<div class="dh-title"><b>${rawOr(pillNameRaw(p,mp),pillName(p,mp))}</b><span class="muted">${tags.filter(Boolean).map(t=>`<span>${t}</span>`).join(' · ')}</span></div></div>`+
    `<div class="dh-meta">${L('坐标','Coord')} ${Math.round(p[6])}, ${Math.round(p[7])}</div>`;
   if(rec){
    html+=recipeInfoHtml(rec)+nearestSpiritHtml(p);
@@ -393,7 +395,7 @@ function initPill(){
    const r=(mp.rewards||{})[String(p[8])];
    if(r){if(r[3])html+=`<div class="muted rec-desc" data-loc="raw">${esc(r[3])}</div>`;
     html+=`<div class="dh-meta">${L('价值范围','Value')} ${esc(r[4])}~${esc(r[5])}</div>`}
-   else if(pillDesc(p,mp))html+=`<div class="muted rec-desc">${esc(pillDesc(p,mp))}</div>`;
+    else if(pillDesc(p,mp))html+=`<div class="muted rec-desc">${pillDesc(p,mp)}</div>`;
   }
   const comp=compById.has(p[0])?compById.get(p[0]):-1;
   const steps=routeMap[String(comp)]||[];
@@ -466,12 +468,12 @@ function initPill(){
  }
  function showRecCard(rid,rec,user){
   if(!rec)return;
-  const tags=[L('丹方','Recipe')];
-  if(PILL_ELEMENT[rec.e])tags.push(`${PILL_ELEMENT[rec.e]}系`);
-  if(rec.t)tags.push(`${rec.t} 阶`);
-  tags.push(learned.has(String(rid))?L('已学会','Learned'):L('未学会','Unlearned'));
+  const tags=[esc(L('丹方','Recipe'))];
+  if(PILL_ELEMENT[rec.e])tags.push(rawSpan(PILL_ELEMENT[rec.e]));
+  if(rec.t)tags.push(`<span>${esc(rec.t)} ${esc(L('阶','tier'))}</span>`);
+  tags.push(esc(learned.has(String(rid))?L('已学会','Learned'):L('未学会','Unlearned')));
   let html=`<div class="detail-head"><i class="dh-dot" style="background:${PILL_ELEMENT_COLOR[rec.e]||PILL_COLOR[2]}"></i>`+
-   `<div class="dh-title"><b>${rawOr(rec.n,L('未识别丹方','Unknown recipe'))}</b><span class="muted">${esc(tags.join(' · '))}</span></div></div>`+
+   `<div class="dh-title"><b>${rawOr(rec.n,L('未识别丹方','Unknown recipe'))}</b><span class="muted">${tags.map(t=>`<span>${t}</span>`).join(' · ')}</span></div></div>`+
    recipeInfoHtml(rec)+`<div class="route"><span>${L('位置','Location')}</span>${L('当前盘面没有这张丹方的固定拾取点','No fixed POI for this recipe on this map')}</div>`;
   $('pillinfo').innerHTML=html;
   drawRoute([]);ring.style.display='none';markSelected(null);
@@ -579,7 +581,7 @@ function initPill(){
    if(ia>=0||ib>=0)return (ia<0?999:ia)-(ib<0?999:ib);
    return b.count-a.count});
   box.innerHTML=matched.slice(0,10).map(o=>
-   `<button type="button" class="chip${pillFilter.q.trim()===o.term?' on':''}" data-eff="${esc(o.term)}">${esc(o.term)}<i>${o.count}</i></button>`).join('')||
+   `<button type="button" class="chip${pillFilter.q.trim()===o.term?' on':''}" data-eff="${esc(o.term)}">${rawSpan(o.term)}<i>${o.count}</i></button>`).join('')||
    `<span class="fhint">${L('暂无功效词','No effect terms')}</span>`;
  }
  function renderTypes(){
@@ -593,7 +595,7 @@ function initPill(){
   const counts=countsByElement();
   elems.innerHTML=allElems.map(v=>{
    const n=counts[v]||0;
-   return `<button class="chip${pillFilter.elements.includes(v)?' on':''}${n?'':' zero'}" data-elem="${v}">${esc(elemLabel(v))}<i>${n}</i></button>`;
+   return `<button class="chip${pillFilter.elements.includes(v)?' on':''}${n?'':' zero'}" data-elem="${v}">${elemHtml(v)}<i>${n}</i></button>`;
   }).join('');
  }
  function renderTiers(){
@@ -610,7 +612,7 @@ function initPill(){
   const shown=PILL_UI.keyExpanded?positive.concat(pinned):[...new Set([...positive.slice(0,8),...pinned])];
   const total=new Set(positive.concat(pinned)).size;
   keys.innerHTML=shown.map(k=>
-   `<button class="chip${pillFilter.keywords.includes(k)?' on':''}" data-key="${k}">${esc(k)}<i>${counts[k]||0}</i></button>`).join('')+
+   `<button class="chip${pillFilter.keywords.includes(k)?' on':''}" data-key="${k}">${rawSpan(k)}<i>${counts[k]||0}</i></button>`).join('')+
    (total>8?`<button class="chip more" data-op="more" data-row="keywords">${PILL_UI.keyExpanded?L('收起','Less'):L('更多','More')+' '+total}</button>`:'');
  }
  function renderView(){
@@ -625,35 +627,35 @@ function initPill(){
  function renderActive(){
   const tags=[];
   if(pillFilter.types.length!==allTypes().length)
-   pillFilter.types.forEach(k=>tags.push(['types',k,typeLabel(k)]));
+   pillFilter.types.forEach(k=>tags.push(['types',k,esc(typeLabel(k))]));
   if(pillFilter.elements.length!==allElems.length)
-   pillFilter.elements.forEach(v=>tags.push(['elements',v,PILL_ELEMENT[+v]?PILL_ELEMENT[+v]+L('行',''):L('未识别属性','Unknown attribute')]));
+   pillFilter.elements.forEach(v=>tags.push(['elements',v,elemHtml(v)]));
   if(pillFilter.tiers.length!==tierValues.length)
-   pillFilter.tiers.forEach(t=>tags.push(['tiers',t,t+' '+L('阶','tier')]));
-  pillFilter.keywords.forEach(k=>tags.push(['keywords',k,k]));
-  if(pillFilter.q.trim())tags.push(['q','hidden',L('搜索 ','Search ')+pillFilter.q.trim()]);
-  if(pillFilter.hideDone)tags.push(['done','hidden',L('隐藏已拾取','Hide collected')]);
-  if(herbOn)tags.push(['herb','hidden',L('药材路线','Herb tracks')]);
-  if(fogOn)tags.push(['fog','hidden',L('迷雾','Fog')]);
+   pillFilter.tiers.forEach(t=>tags.push(['tiers',t,`${t} ${esc(L('阶','tier'))}`]));
+  pillFilter.keywords.forEach(k=>tags.push(['keywords',k,rawSpan(k)]));
+  if(pillFilter.q.trim())tags.push(['q','hidden',`${esc(L('搜索：','Search: '))}<span data-loc="raw">${esc(pillFilter.q.trim())}</span>`]);
+  if(pillFilter.hideDone)tags.push(['done','hidden',esc(L('隐藏已拾取','Hide collected'))]);
+  if(herbOn)tags.push(['herb','hidden',esc(L('药材路线','Herb tracks'))]);
+  if(fogOn)tags.push(['fog','hidden',esc(L('迷雾','Fog'))]);
   $('pillactive').innerHTML=tags.length?
-   '<span class="ptag-label">'+L('已选','Active')+'</span>'+tags.map(([row,v,label])=>
-    `<button class="ptag" data-tagrow="${row}" data-tagval="${esc(v)}">${esc(label)}<b>×</b></button>`).join('')+
-    `<button class="ptag clear" data-tagrow="all">${L('清空','Clear')}</button>`
-   :`<span class="ptag-label">${L('未设筛选，显示全部拾取点','Showing all POIs')}</span>`;
+   '<span class="ptag-label">'+esc(L('已选','Active'))+'</span>'+tags.map(([row,v,label])=>
+    `<button class="ptag" data-tagrow="${row}" data-tagval="${esc(v)}">${label}<b>×</b></button>`).join('')+
+    `<button class="ptag clear" data-tagrow="all">${esc(L('清空','Clear'))}</button>`
+   :`<span class="ptag-label">${esc(L('未设筛选，显示全部拾取点','Showing all POIs'))}</span>`;
  }
  function itemHtml(p){
   const isRecipe=p[1]===2,rid=isRecipe?String((mp.pool||[])[p[5]]||''):'';
-  let sub;
-  if(isRecipe){sub=`${PILL_ELEMENT[p[2]]||''}·${p[3]||0}${L('阶',' tier')}`;if(learned.has(rid))sub+=' · '+L('已学会','learned')}
-  else if(p[1]===1){const e=(mp.effects||{})[String(p[4])];sub=(e&&e[7])||typeLabel('effect');if(p[3])sub+=' · '+p[3]+L('阶',' tier')}
-  else if(p[1]===4){const r=(mp.rewards||{})[String(p[8])];sub=typeLabel('reward')+(r&&typeof qName==='function'?' · '+qName(r[2]):'')}
-  else if(p[1]===5||p[1]===6)sub=typeLabel('portal')+' · '+portalCost(mp,p[10]);
-  else sub=typeLabel(typeKey(p[1]));
+  const parts=[];
+  if(isRecipe){if(elemLabel(p[2]))parts.push(rawSpan(elemLabel(p[2])));parts.push(`<span>${p[3]||0} ${esc(L('阶','tier'))}</span>`);if(learned.has(rid))parts.push(`<span>${esc(L('已学会','learned'))}</span>`)}
+  else if(p[1]===1){const e=(mp.effects||{})[String(p[4])];parts.push(e&&e[7]?rawSpan(e[7]):esc(typeLabel('effect')));if(p[3])parts.push(`<span>${p[3]} ${esc(L('阶','tier'))}</span>`)}
+  else if(p[1]===4){const r=(mp.rewards||{})[String(p[8])];parts.push(esc(typeLabel('reward')));if(r&&typeof qName==='function'&&qName(r[2]))parts.push(`<span>${esc(qName(r[2]))}</span>`)}
+  else if(p[1]===5||p[1]===6)parts.push(`${esc(typeLabel('portal'))} ${portalCostHtml(mp,p[10])}`);
+  else parts.push(esc(typeLabel(typeKey(p[1]))));
   const comp=compById.has(p[0])?compById.get(p[0]):-1;
-  if(p[1]!==5&&p[1]!==6&&mp.main!==undefined&&comp>=0&&comp!==mp.main&&!(routeMap[String(comp)]||[]).length)sub+=' · '+L('不可直达','No route');
+  if(p[1]!==5&&p[1]!==6&&mp.main!==undefined&&comp>=0&&comp!==mp.main&&!(routeMap[String(comp)]||[]).length)parts.push(`<span>${esc(L('不可直达','No route'))}</span>`);
   return `<div class="pill-item${isDone(p)?' done':''}" data-id="${p[0]}">`+
    `<i class="dotmark" style="background:${poiFill(p)}"></i>`+
-   `<span class="nm"${pillNameRaw(p,mp)?' data-loc="raw"':''}>${esc(pillName(p,mp))}</span><span class="tp">${esc(sub)}</span></div>`;
+   `<span class="nm"${pillNameRaw(p,mp)?' data-loc="raw"':''}>${esc(pillName(p,mp))}</span><span class="tp">${parts.join(' · ')}</span></div>`;
  }
  function renderList(matched){
   const picked=matched.filter(p=>consumed.has(p[0])).length;
@@ -834,11 +836,11 @@ function initPill(){
     const rid=p[1]===2?String((mp.pool||[])[p[5]]||''):'';
     const flags=[consumed.has(p[0])?L('已拾取','Collected'):(p[1]===2&&learned.has(rid)?L('已学会','Learned'):'')].filter(Boolean).join(' · ');
     return `<button type="button" class="phit" data-hit="${i}"><i class="phit-dot" style="background:${poiFill(p)}"></i>`+
-     `<b>${esc(pillName(p,mp))}</b><span>${Math.round(p[6])}, ${Math.round(p[7])}</span>`+
+     `<b>${rawOr(pillNameRaw(p,mp),pillName(p,mp))}</b><span>${Math.round(p[6])}, ${Math.round(p[7])}</span>`+
      `${go?`<em>${esc(go)}</em>`:''}${flags?`<em class="phit-flag">${esc(flags)}</em>`:''}</button>`;
    }
    return `<button type="button" class="phit" data-hit="${i}"><i class="phit-dot" style="background:${PILL_COLOR[2]}"></i>`+
-    `<b>${esc(it.rec.n||L('未识别丹方','Unknown recipe'))}</b><em>${L('盘面无固定点','No fixed map POI')}</em></button>`;
+    `<b>${rawOr(it.rec.n,L('未识别丹方','Unknown recipe'))}</b><em>${L('盘面无固定点','No fixed map POI')}</em></button>`;
   }).join('')+(items.length>hitItems.length?`<div class="phit-more">${L('其余命中见下方分类列表','More matches in list below')}</div>`:'');
   box.classList.add('on');
  }
@@ -898,9 +900,9 @@ function initPill(){
   const rinfo=(mp.recipes||{})[String(r.id)];
   const elemTxt=PILL_ELEMENT[r.element]||'';
   return `<div class="manual-item" data-recipe="${esc(String(r.id))}">`+
-   `<span class="nm"${r.name&&r.name!=='未识别丹方'?' data-loc="raw"':''}>${esc(r.name)}</span>`+
-   `<span class="tag">${esc(elemTxt)}${r.tier?`·${r.tier}${L('阶',' tier')}`:''}</span>`+
-   `<span class="tag">${r.grade} ${L('品','grade')}</span><span class="tag">${L('丹毒','Toxin')} ${r.toxin}</span>`+
+   `<span class="nm">${r.name&&r.name!=='未识别丹方'?rawSpan(r.name):esc(L('未识别丹方','Unknown recipe'))}</span>`+
+   `<span class="tag">${elemTxt?rawSpan(elemTxt):''}${r.tier?`<span> · ${r.tier} ${esc(L('阶','tier'))}</span>`:''}</span>`+
+   `<span class="tag">${r.grade} ${esc(L('品','grade'))}</span><span class="tag">${esc(L('丹毒','Toxin'))} ${r.toxin}</span>`+
    `<span class="tag">${L('药效','Effects')} ${(r.effects||[]).length}</span></div>`;
  }).join(''):`<div class="empty" style="margin:0;border:0">${L('暂无丹方手记记录','No recipe manual entries yet')}</div>`;
  $('pillmanual').onclick=e=>{

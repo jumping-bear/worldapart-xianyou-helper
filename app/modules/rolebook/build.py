@@ -219,6 +219,34 @@ def _kill_rule_index(rules, group, evil):
     return -1
 
 
+def _rel_type_names(tables):
+    """NpcRelationType → 称谓：与 NpcRelationTextResolver.GetName 同源。
+
+    优先取 tbstrconfig.RELATIONSHIP_NAME_LIST（索引映射见 GetNameListIndex：
+    道侣 type1→idx3、师父 type2→idx1、徒弟 type3→idx2、朋友 type4→idx0、仇敌 type5→idx4），
+    列表为空或该项为空时回退 GetFallbackName 的 NPC_RELATION_FALLBACK_* 常量文本。
+    """
+    row = next((r for r in _rows(tables.get("tbstrconfig")) if isinstance(r, dict)), {})
+    name_list = row.get("RELATIONSHIP_NAME_LIST")
+    specs = (
+        ("1", 3, "NPC_RELATION_FALLBACK_DAO_COMPANION"),
+        ("2", 1, "NPC_RELATION_FALLBACK_MASTER"),
+        ("3", 2, "NPC_RELATION_FALLBACK_DISCIPLE"),
+        ("4", 0, "NPC_RELATION_FALLBACK_FRIEND"),
+        ("5", 4, "NPC_RELATION_FALLBACK_ENEMY"),
+    )
+    out = {}
+    for rtype, idx, fb_key in specs:
+        label = ""
+        if isinstance(name_list, (list, tuple)) and 0 <= idx < len(name_list):
+            label = _text(name_list[idx])
+        if not label:
+            label = _text(row.get(fb_key))
+        if label:
+            out[rtype] = label
+    return out
+
+
 def _npc_relations(tables, npc_rows):
     """NPC 间设定关系（亲属/师徒/道侣等）：tbnpcrelationnet + 双向称谓 label_1/label_2。
 
@@ -363,6 +391,7 @@ def build(tables):
         # 层号 → 境界全称：扫描期用存档里的实时境界覆盖模板值
         "layers": layer_map,
         "spaces": space_index,
+        "rel_type_names": _rel_type_names(tables),
     }
 
     # tier_pack 用 enumerate 编号，匹配时也需按 enumerate 找 id
@@ -419,8 +448,14 @@ def build(tables):
 
         dao = bool(row.get("can_be_dao_companion"))
         spar = bool(row.get("can_spar"))
-        # can_kill: 1=可击杀、3=不可击杀；寿元/剧情保护角色一律不可杀
-        killable = _int(row.get("can_kill")) == 1 and not bool(row.get("is_lifespan_protected"))
+        # NpcKillabilityResolver ISIL：
+        # - CanAttack: IsWorldActive && !IsSeverelyWounded && can_kill in (1, 2)
+        # - CanCommitKill (ExprContext.CanKill): 同上前置 && can_kill == 1
+        # - CommitKillNpc 非 forceKill 时 Resolve==2（can_kill=2）走 NpcSevereWoundService.TryApply 重伤分支不致死
+        # - is_lifespan_protected 只被 NpcLifespanService / LifespanQueries 寿元判定读取，不参与攻击开关
+        can_kill = _int(row.get("can_kill"), -1)  # -1 表示缺失/未识别，保守按不可攻击
+        attackable = can_kill in (1, 2)
+        killable = can_kill == 1
         steal = bool(row.get("can_steal"))
         merchant = bool(row.get("is_merchant"))
         behavior_group = _int(row.get("behavior_rule_group_id"))
@@ -471,6 +506,7 @@ def build(tables):
             "wisdom": wisdom, "wisdom_tier": tier_id(wisdom_tiers, wisdom, "min_wisdom"),
             "dao_capable": int(dao), "spar": int(spar),
             "steal": int(steal), "merchant": int(merchant), "killable": int(killable),
+            "can_kill": can_kill, "attackable": int(attackable),
             "safe_target": int(safe_target),
             "slots": len(row.get("talent_slots") or []), "talents": fixed_talents,
             "memoria": len(mem_titles), "memoria_titles": mem_titles[:6],

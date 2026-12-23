@@ -13,6 +13,7 @@ from app.modules.martial.build import build
 from app.modules.martial.plans import (
     art_matches_core,
     build_plans,
+    build_schools,
     series_compatible,
     tier_compatible,
 )
@@ -312,3 +313,101 @@ console.log(JSON.stringify(out));
         assert 'data-loc="raw"' in html
         assert "#123" not in html
     assert "砚州·杂货铺" in out["artHtml"]
+
+
+def test_true_intent_threshold_uses_element_spirit_root_point_unit(meta):
+    # build 把 MindMethodSubPassive.element_id 落到每档 element（缺省时回退心法 element）。
+    assert all("element" in t for row in meta["core_passives"] for t in row["tiers"])
+    core101 = next(r for r in meta["core_passives"] if r["id"] == 101)
+    assert core101["tiers"][0]["element"] == core101["element"]
+
+    m = {"sects": [{"id": 1, "name": "测试宗", "open": True}],
+         "elements": {"1": "金", "2": "木", "3": "水", "4": "火", "5": "土"},
+         "tier_phase": {"2": 1}, "phases": {"1": "炼气初期"}, "exclusive_series": []}
+    # 模拟 劫雷金煞经：core.unit 为战斗资源单位，档位 element_count 分属不同元素灵根点。
+    core_row = {
+        "id": 999, "name": "多系心法", "sect": 1, "tier": 2, "element": 1,
+        "slots": 4, "unit": "层", "stack": "剑意", "state": "尚未获得",
+        "tiers": [{"need": 100, "element": 5}, {"need": 120, "element": 2},
+                  {"need": 140, "element": 3}, {"need": 160, "element": 4}],
+    }
+    rows = {"character": {"sect_id": 1, "layer": 1001},
+            "core_passives": [core_row], "arts": []}
+    school = build_schools(rows, m)[0]
+    assert school["top_need"] == 160 and school["top_elements"] == [4]
+    assert "火灵根达到 160 点" in school["caveat"] and "灵根点" in school["caveat"]
+    assert "待复核" not in school["caveat"] and "160 层" not in school["caveat"]
+    assert "战斗层数" in school["caveat"]  # 明确说明非战斗层数
+
+    # core.unit 为 % 时阈值单位仍为灵根点（对应 焚血破罡 已损生命% 场景）。
+    pct_core = dict(core_row, unit="%", tiers=[{"need": 80, "element": 1}])
+    s_pct = build_schools({"character": {}, "core_passives": [pct_core], "arts": []}, m)[0]
+    assert "80 点" in s_pct["caveat"] and "%" not in s_pct["caveat"].replace("%s", "")
+    assert "80 层" not in s_pct["caveat"] and "待复核" not in s_pct["caveat"]
+
+    # 通用全元素心法（如 万法随心 core.element=0）最高档多元素并列。
+    multi = dict(core_row, element=0, unit="层",
+                 tiers=[{"need": 20, "element": e} for e in (1, 2, 3, 4, 5)])
+    s_multi = build_schools({"character": {}, "core_passives": [multi], "arts": []}, m)[0]
+    assert s_multi["top_elements"] == [1, 2, 3, 4, 5]
+    assert "分别达到 20 点" in s_multi["caveat"] and "待复核" not in s_multi["caveat"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node unavailable")
+def test_view_english_fragments_have_no_cjk_outside_raw():
+    harness = r"""
+const fs=require('fs'),vm=require('vm');
+const src=fs.readFileSync(process.argv[1],'utf8').replace(
+  "window.PROGRESS_VIEWS['martial']=init;",
+  "window.__t={heroText,diagHtml,caveatHtml,coreCard};window.PROGRESS_VIEWS['martial']=init;"
+);
+const ctx={window:{XY_LANG:'en'},console,
+  store:{get:(k,d)=>d,set:()=>{}},
+  DATA:{modules:{}},esc:s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;'),
+  $:()=>null,sourceHtml:()=>'',requestAnimationFrame:()=>{},setTimeout:()=>{}};
+vm.createContext(ctx);vm.runInContext(src,ctx);
+const t=ctx.window.__t;
+const input=JSON.parse(fs.readFileSync(0,'utf8'));
+const m=input.m,diags=input.diags;
+const stripRaw=h=>String(h).replace(/<span data-loc="raw">[\s\S]*?<\/span>/g,'');
+const coreHtml=t.coreCard(m,{id:1,name:'C',element:1,unit:'%',state:'已运转',tiers:[{need:40,element:4,name:'T',desc:'D'}]});
+const needCell=(coreHtml.match(/<td class="martial-need">[\s\S]*?<\/td>/)||[''])[0];
+const out={
+  hero: t.heroText({diagnosis:[{level:'mid'}]},[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]),
+  r02: t.diagHtml(m,diags[1]), r03: t.diagHtml(m,diags[2]),
+  diags: diags.map(d=>t.diagHtml(m,d)),
+  caveat: t.caveatHtml(m,{top_need:160,top_elements:[4],core:{element:1}}),
+  needCell,
+};
+console.log(JSON.stringify({out,outSideCjk:Object.values(out).map(v=>{
+  const s=Array.isArray(v)?v.join(''):v;return /[\u4e00-\u9fff]/.test(stripRaw(s));
+})}));
+"""
+    payload = json.dumps({"m": {"elements": {"1": "金", "4": "火"}, "arts": [], "core_passives": []}, "diags": [
+        {"id": "R01", "text": "还有 2 个心法槽空着"},
+        {"id": "R02", "text": "「Vast Sea True Scripture」、「Cinder Soul Art」等 7 本已学但没装槽（槽位已满，需要替换）"},
+        {"id": "R03", "text": "「Dust Wrought to Edge」第 3、4 格功法空着"},
+        {"id": "R04", "text": "「A」功法已学但没运转"},
+        {"id": "R05", "text": "「A」是金系，装在水系心法「B」上"},
+        {"id": "R06", "text": "「A」是筑基功法，高于心法「B」的炼气，游戏装配判定境界过高"},
+        {"id": "R07", "text": "同元素心法冲突：金系 2 本、火系 2 本，游戏装配判定同系冲突"},
+        {"id": "R08", "text": "有筑基版「A」可换（已学）"},
+        {"id": "R09", "text": "有 3 本卷册没参悟（卷册甲 4/20）"},
+        {"id": "R10", "text": "共鸣技能 4/4，已学「R」未装（共鸣槽已满）"},
+        {"id": "R11", "text": "「A」功法来源未开放；2 个共鸣技能当前版本未开放获取"},
+        {"id": "R12", "text": "有 1 条配置未识别或缺失，已保留条目：某配置警告"},
+        {"id": "R13", "text": "「A」、「B」等 5 个共鸣已满足双修好感与层差条件，可找对应角色双修解锁"},
+    ]}, ensure_ascii=False)
+    proc = subprocess.run(
+        ["node", "-e", harness, str(Path(__file__).parent / "view.js")],
+        input=payload, text=True, capture_output=True, encoding="utf-8", timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads(proc.stdout)
+    assert data["outSideCjk"] == [False] * len(data["out"]), data
+    assert data["out"]["r02"].find('data-loc="raw">Vast Sea True Scripture</span>') >= 0
+    assert "learned but not equipped" in data["out"]["r02"]
+    assert "and 5 more" in data["out"]["r02"]
+    assert "technique slot(s) 3, 4 empty" in data["out"]["r03"]
+    assert "灵根" not in data["out"]["caveat"] and "160" in data["out"]["caveat"]
+    assert "40" in data["out"]["needCell"] and "spirit root" in data["out"]["needCell"]

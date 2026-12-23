@@ -12,8 +12,8 @@ function save(){store.set(KEY,state)}
 
 function bedAvatar(name,src){
   const initial=esc(String(name||'?').slice(0,1));
-  if(!src)return `<span class="bed-avatar">${initial}</span>`;
-  return `<span class="bed-avatar has-img">${initial}<img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()"></span>`;
+  if(!src)return `<span class="bed-avatar" data-loc="raw">${initial}</span>`;
+  return `<span class="bed-avatar has-img" data-loc="raw">${initial}<img src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()"></span>`;
 }
 
 function rowTarget(r,seg){

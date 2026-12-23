@@ -158,6 +158,44 @@ def _with_state(mats, state):
     return out
 
 
+_TALENT_NODE_SOURCE_TYPE = 4  # ExploreLevelOutGameEffectSourceType.TALENT_PATH_NODE
+
+
+def _demonic_phase_material_free(player, rules):
+    """与 DemonicCultivatorManager.CanBreakthroughPhaseWithoutMaterials 一致：
+
+    - 解锁来源为已学习的天赋节点（TalentPathModel.HasLearned → talent_path_learned_nodes，
+      sourceType=4 且 unlockValue==1）；EnsureDemonicCultivatorReady 在组件缺失时补 0 魔气。
+    - BuildSnapshot 对多个已生效的免材料效果取最小正阈值 MaterialFreePhaseBreakthroughQi。
+    - 当前魔气 player.demonic_cultivator.current_demonic_qi >= 阈值时，
+      GetPhaseBreakthroughMaterials 直接返回空列表（仅阶段突破免材料，境界突破不免）。
+    """
+    player = player if isinstance(player, dict) else {}
+    demonic = player.get("demonic_cultivator")
+    qi = max(0, _int(demonic.get("current_demonic_qi"), 0)) if isinstance(demonic, dict) else 0
+    talent = player.get("talent_path")
+    raw_learned = talent.get("talent_path_learned_nodes") if isinstance(talent, dict) else None
+    if isinstance(raw_learned, dict):
+        learned = {_int(key) for key in raw_learned}
+    else:
+        learned = {_int(item) for item in (raw_learned or [])
+                   if isinstance(item, (int, float, str))}
+    thresholds = []
+    for rule in rules or []:
+        if not isinstance(rule, dict) or _int(rule.get("source_type")) != _TALENT_NODE_SOURCE_TYPE:
+            continue
+        threshold = _int(rule.get("qi"))
+        if threshold <= 0 or _int(rule.get("unlock")) != 1:
+            continue
+        if _int(rule.get("source_id")) not in learned:
+            continue
+        thresholds.append(threshold)
+    if not thresholds:
+        return False, 0
+    need_qi = min(thresholds)
+    return qi >= need_qi, need_qi
+
+
 def _rate_info(realm):
     base = _int(realm.get("rate"))
     limit = _int(realm.get("optional_limit"))
@@ -254,6 +292,11 @@ def scan(obj, meta_obj, state=None):
     phase_days = _int(phase.get("days"))
     phase_note = "修为满 + 阶段材料即可突破，无失败风险" + \
         ("；突破耗时 %d 天" % phase_days if phase_days > 0 else "")
+    phase_free, phase_free_qi = _demonic_phase_material_free(
+        player, meta_obj.get("demonic_phase_free"))
+
+    def phase_mats():
+        return [] if phase_free else _with_state(phase.get("mats"), mat_state)
 
     def realm_target_info():
         nxt = realms.get(_int(realm.get("next"))) or {}
@@ -280,7 +323,7 @@ def scan(obj, meta_obj, state=None):
             next_info = {
                 "kind": "phase", "label": "%s（阶段突破）" % (next_phase_row.get("name") or "下一阶段"),
                 "exp_need": need, "exp_have": exp,
-                "materials": _with_state(phase.get("mats"), mat_state),
+                "materials": phase_mats(), "material_free": phase_free,
                 "days": phase_days, "note": phase_note,
             }
         else:
@@ -301,7 +344,7 @@ def scan(obj, meta_obj, state=None):
         next_info = {
             "kind": "phase", "label": "%s（阶段突破）" % "下一阶段",
             "exp_need": need, "exp_have": exp,
-            "materials": _with_state(phase.get("mats"), mat_state),
+            "materials": phase_mats(), "material_free": phase_free,
             "days": phase_days, "note": phase_note,
         }
 
@@ -326,8 +369,8 @@ def scan(obj, meta_obj, state=None):
     if next_phase and phase.get("mats") and not next_version_locked:
         phase_preview = {
             "label": "%s → %s" % (phase.get("name"), next_phase.get("name")),
-            "materials": _with_state(phase.get("mats"), mat_state),
-            "note": phase_note,
+            "materials": phase_mats(), "material_free": phase_free,
+            "days": phase_days, "note": phase_note,
         }
 
     # 目标材料 + 当前境界助道灵物的妖兽刷新情况
@@ -501,6 +544,8 @@ def scan(obj, meta_obj, state=None):
         "spirit": spirit,
         "last": last,
         "materials": mat_state,
+        "phase_material_free": phase_free,
+        "phase_free_qi": phase_free_qi,
         "quest_state": quest_state,
         "missing": missing,
     }
@@ -529,8 +574,9 @@ def enrich(module, meta_obj, state=None):
     for block in (module.get("next"), module.get("preview")):
         for entry in (block or {}).get("materials") or []:
             focus[_int(entry.get("id"))] = max(1, _int(entry.get("need"), 1))
-    for entry in (module.get("phase") or {}).get("mats") or []:
-        focus.setdefault(_int(entry.get("id")), max(1, _int(entry.get("qty"), 1)))
+    if not module.get("phase_material_free"):
+        for entry in (module.get("phase") or {}).get("mats") or []:
+            focus.setdefault(_int(entry.get("id")), max(1, _int(entry.get("qty"), 1)))
     optional_ids = {_int(opt.get("id")) for opt in (module.get("realm") or {}).get("optional") or []}
 
     def decorate(entry):

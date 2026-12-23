@@ -1,5 +1,15 @@
 # -*- coding: utf-8 -*-
 """items 模块离线单测：纯内存构造配置与存档，不读游戏目录或玩家存档。"""
+import json
+import os
+import re
+import shutil
+import subprocess
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+
 from app.modules.items import SCHEMA, TABLES
 from app.modules.items.build import (
     _constant_values,
@@ -8,10 +18,13 @@ from app.modules.items.build import (
     build_items,
 )
 from app.modules.items.scan import (
+    _active_steal_overrides,
     _bag_records,
     _calc_demand_cost_raw,
     _demand_unit_cost,
+    _eval_quest_cond,
     _gift_bucket,
+    _player_luck_pct,
     bag_items,
     enrich,
     scan_items,
@@ -35,7 +48,8 @@ def minimal_tables():
             {"id": 5, "typeName": _l10n("禁用类型"), "hideInBag": False},
         ],
         "tbsteal": [
-            {"id": 11, "rate_base": 0.456, "steal_count": 2, "trigger_kill": True,
+            {"id": 11, "rate_base": 0.456, "steal_bonus_rate": 0.15,
+             "steal_count": 2, "trigger_kill": True,
              "intimacy_delta_self": -5, "alignment_delta_success": -10},
         ],
         "tbitem": [
@@ -87,6 +101,7 @@ def minimal_tables():
              "STEAL_REALM_LAYER_RATE": 0.01,
              "STEAL_REALM_LAYER_RATE_GAP5": 0.02,
              "STEAL_REALM_LAYER_RATE_GAP10": 0.03,
+             "STEAL_LUCK_ATTRIBUTE_ID": 5, "STEAL_LUCK_RATE": 0.25, "STEAL_LUCK_MAX": 25,
              "SPIRIT_STONE_ITEM_ID": 50000,
              "INITIAL_MAX_INTIMACY": 500,
              "NPC_DIALOGUE_ITEM_DEMAND_INTERACT_ACTION_ID": 17,
@@ -109,7 +124,7 @@ def minimal_tables():
             {"id": 15, "useLimit": 1, "resetCycleType": 2, "resetCycleValue": 1},
             {"id": 17, "useLimit": 2, "resetCycleType": 2, "resetCycleValue": 1},
         ],
-        "tbtalentpathnode": [{"id": 405}, {"id": 406}],
+        "tbtalentpathnode": [{"id": 405}, {"id": 406}, {"id": 408}],
         "tbexploreleveloutgameeffect": [
             {"effectDomain": 17, "sourceType": 4, "sourceId": 405,
              "effectExprs": [{"func": ["call", {"arguments": [
@@ -120,15 +135,50 @@ def minimal_tables():
              "effectExprs": [{"func": ["call", {"arguments": [
                  ["string", {"value": "索要好感消耗降低"}], ["int", {"value": 40}]
              ]}]}]},
+            {"effectDomain": 17, "sourceType": 4, "sourceId": 408,
+             "effectExprs": [{"func": ["call", {"target": ["index", {
+                 "target": ["variable", {"name": "NPC交互"}],
+                 "index": ["string", {"value": "偷窃成功率加成"}]}],
+                 "arguments": [["int", {"value": 25}]]}]}]},
+            # NPC天赋域(domain 26)同名键不属于玩家 domain 17 天赋加成，不应计入
+            {"effectDomain": 26, "sourceType": 7, "sourceId": 0,
+             "effectExprs": [{"func": ["call", {"target": ["index", {
+                 "target": ["variable", {"name": "NPC交互"}],
+                 "index": ["string", {"value": "偷窃成功率加成"}]}],
+                 "arguments": [["int", {"value": 35}]]}]}]},
+            {"id": 5005001, "effectDomain": 17, "sourceType": 5, "sourceId": 5001,
+             "unlockValue": 1, "priority": 100,
+             "effectExprs": [{"func": ["call", {"target": ["index", {
+                 "target": ["variable", {"name": "NPC交互"}],
+                 "index": ["string", {"value": "偷窃成功率覆盖"}]}],
+                 "arguments": [["int", {"value": 9}],
+                                ["list", {"elements": [["int", {"value": 101}]]}],
+                                ["int", {"value": 40}], ["int", {"value": 40}],
+                                ["int", {"value": 0}]]}]}]},
+        ],
+        "tbconditionexpr": [
+            {"id": 5001, "condition": {
+                "func": ["variable", {"name": "或"}],
+                "args": [
+                    ["call", {"target": ["index", {
+                        "target": ["variable", {"name": "条件"}],
+                        "index": ["string", {"value": "任务持有"}]}],
+                        "arguments": [["int", {"value": 11121}]]}],
+                    ["call", {"target": ["index", {
+                        "target": ["variable", {"name": "条件"}],
+                        "index": ["string", {"value": "任务持有"}]}],
+                        "arguments": [["int", {"value": 11119}]]}],
+                ],
+            }},
         ],
     }
 
 
 def test_schema_and_tables_registered():
-    assert SCHEMA >= 31
+    assert SCHEMA >= 32
     for name in ("tbconstants", "tbrewarddrop", "tbnpcinteractaffinitycostrule",
                  "tbinteractaction", "tbcultivatelayer", "tbcultivatephase",
-                 "tbgametimemonth", "tbexploreleveloutgameeffect"):
+                 "tbgametimemonth", "tbexploreleveloutgameeffect", "tbconditionexpr"):
         assert name in TABLES
     # 常量分片只声明主表，共享层保留 tbconstants.* 原名后由模块内部合并
     assert not any(k.startswith("tbconstants.") for k in TABLES)
@@ -170,6 +220,13 @@ def test_rule_meta_from_config():
     # type=2 规则不计入索要；step=5 向上取整
     assert meta["demand_rules"] == {"1": {"mult": 100, "step": 1}, "2": {"mult": 70, "step": 5}}
     assert meta["demand_discounts"] == {"405": 25}
+    assert meta["steal_luck"] == {"attr_id": 5, "rate": 0.25, "max": 25}
+    assert meta["steal_talent_bonuses"] == {"408": 25}
+    assert len(meta["steal_overrides"]) == 1
+    ov = meta["steal_overrides"][0]
+    assert (ov["npc_id"], ov["item_ids"], ov["base_rate"], ov["qte_bonus"]) == (9, [101], 40, 40)
+    assert ov["condition"] == {"op": "or", "items": [
+        {"op": "quest", "id": 11121}, {"op": "quest", "id": 11119}]}
     assert meta["demand_action"] == {"id": 17, "limit": 2, "cycle_type": 2, "cycle_value": 1}
     assert meta["steal_action"] == {"id": 15, "limit": 1, "cycle_type": 2, "cycle_value": 1}
     assert meta["month_days"] == MONTH_DAYS
@@ -179,7 +236,8 @@ def test_build_items_fallbacks_and_steal_fields():
     built = build_items(minimal_tables())
     item = built["items"]["101"]
     assert item["desc"] == "回复气血" and "<" not in item["desc"]
-    assert item["steal"] == {"rate": 46, "count": 2, "kill": True, "intimacy": -5, "alignment": -10}
+    assert item["steal"] == {"rate": 46, "rate_raw": 0.456, "bonus_rate": 15,
+                             "count": 2, "kill": True, "intimacy": -5, "alignment": -10}
     assert item["req_layer"] == 1 and item["realm_id"] == 1 and item["hide_in_bag"] is False
     assert built["items"]["102"]["name"] == "未识别物品"
     assert built["items"]["103"]["hide_in_bag"] is True
@@ -217,7 +275,8 @@ def test_steal_verdict_rates_and_fatal():
     stock = {"1": 2}
     # 同层/高打低无层差惩罚，保留致命信息在 item.steal.kill
     ok = steal_verdict(1, item, player_layer=20, npc_layer=18, steal_stock=stock, rules=steal_rules())
-    assert ok == {"ok": True, "label": "可偷", "rate": 50, "base_rate": 50}
+    assert ok == {"ok": True, "label": "可偷", "rate": 50, "base_rate": 50,
+                  "qte_bonus": 0, "override": False}
     assert item["steal"]["kill"] is True
     # 同一大境界内：低 3 层 50%-3%=47%，低 6 层走 GAP5 得 38%，低 13 层走 GAP10 得 50%-39%=11%
     same_realm = {str(i): {"realm": 1} for i in range(1, 50)}
@@ -408,3 +467,281 @@ def test_enrich_unknown_item_and_no_internal_id():
     # 规则 5：面向玩家的行文本字段不拼 #编号
     for r in module["rows"]:
         assert "#" not in r["who"] and "#" not in r["location"]
+
+
+def test_steal_verdict_luck_talent_layer_and_qte():
+    rules = {**steal_rules(), "layers": {str(i): {"realm": 1} for i in range(1, 60)}}
+    stock = {"1": 2}
+    item = {"id": 1, "type_id": 1, "realm_id": 1,
+            "steal": {"rate": 50, "rate_raw": 0.5, "bonus_rate": 20}}
+    # 基础 50% + 层差 -3% + 幸运 +4% = 51%（0.51 截断 0~1）再 + 天赋 15% = 66%
+    v = steal_verdict(1, item, player_layer=20, npc_layer=23, steal_stock=stock, rules=rules,
+                      luck_pct=4, talent_pct=15)
+    assert v["ok"] and v["rate"] == 66 and v["qte_bonus"] == 20 and v["override"] is False
+    # QTE 黄条加成 20% 不直接加进行内计算命中率（仍是 66%）
+    assert v["rate"] != 86
+
+    # ISIL 顺序边界：base+层差+幸运 先截断到 0，再加天赋 25% -> 25%（不是直接对总和截断）
+    low_item = {"id": 1, "type_id": 1, "realm_id": 1,
+                "steal": {"rate": 5, "rate_raw": 0.05, "bonus_rate": 15}}
+    low_rules = {**rules, "steal_sub_level_limit": 100}
+    low = steal_verdict(1, low_item, player_layer=1, npc_layer=14, steal_stock={"1": 1},
+                        rules=low_rules, luck_pct=0, talent_pct=25)
+    assert low["ok"] and low["rate"] == 25
+
+    # 上限截断 100%
+    hi = steal_verdict(1, {"id": 1, "type_id": 1, "realm_id": 1,
+                           "steal": {"rate": 90, "rate_raw": 0.9}},
+                       player_layer=20, npc_layer=20, steal_stock=stock, rules=rules,
+                       luck_pct=20, talent_pct=30)
+    assert hi["rate"] == 100
+
+    # 缺幸运数据（None）不编造加成，退化为不计幸运；缺字段也不崩
+    miss = steal_verdict(1, item, player_layer=20, npc_layer=23, steal_stock=stock,
+                         rules=rules, luck_pct=None, talent_pct=0)
+    assert miss["rate"] == 47
+    bare = steal_verdict(1, {"steal": None}, luck_pct="bad", talent_pct="bad")
+    assert bare["ok"] is False and isinstance(bare["rate"], int)
+
+
+def test_steal_verdict_overrides_replace_all_bonuses():
+    rules = steal_rules()
+    item = {"id": 1, "type_id": 1, "realm_id": 1,
+            "steal": {"rate": 80, "rate_raw": 0.8, "bonus_rate": 10}}
+    ovs = [{"npc_id": 9, "item_ids": [1], "base_rate": 40, "qte_bonus": 40}]
+    v = steal_verdict(1, item, player_layer=1, npc_layer=30, steal_stock={"1": 1},
+                      rules={**rules, "steal_sub_level_limit": 100}, luck_pct=20,
+                      talent_pct=25, overrides=ovs, npc_id=9)
+    assert v["override"] is True and v["rate"] == 40 and v["base_rate"] == 40
+    assert v["qte_bonus"] == 40
+    # 物品不在覆盖列表或非目标 NPC 时不命中覆盖
+    other_item = steal_verdict(2, {"steal": {"rate": 50, "rate_raw": 0.5}}, player_layer=20,
+                               npc_layer=20, overrides=ovs, npc_id=9)
+    assert other_item["override"] is False and other_item["rate"] == 50
+    other_npc = steal_verdict(1, item, player_layer=20, npc_layer=20, overrides=ovs, npc_id=10)
+    assert other_npc["override"] is False
+
+
+def test_player_luck_pct_sources_rounding_and_missing():
+    meta = {"steal_luck": {"attr_id": 5, "rate": 0.25, "max": 25}}
+    player = {"combat": {"base_attrs": {"5": 4.0}, "growth_attrs": {5: 2.0},
+                         "permanent_attrs": {"5": [[5, "s", "g", 5, 2.0, 1, "x"]]}}}
+    assert _player_luck_pct(player, meta) == 2
+    # 0.25*10 = 2.5 四舍五入到 3；封顶 STEAL_LUCK_MAX=25
+    assert _player_luck_pct({"combat": {"base_attrs": {5: 10}}}, meta) == 3
+    assert _player_luck_pct({"combat": {"base_attrs": {"5": 500}}}, meta) == 25
+    # 存档有幸运属性但数值为 0 / 负 -> 幸运加成 0（已计，字段齐全）
+    assert _player_luck_pct({"combat": {"base_attrs": {"5": 0.0}}}, meta) == 0
+    assert _player_luck_pct({"combat": {"base_attrs": {"5": -5}}}, meta) == 0
+    # 完全缺幸运字段或配置常量 -> None（不计，并在公式说明中写明）
+    assert _player_luck_pct({"combat": {"base_attrs": {"1": 100}}}, meta) is None
+    assert _player_luck_pct({"combat": {}}, meta) is None
+    assert _player_luck_pct({}, meta) is None
+    assert _player_luck_pct(player, {}) is None
+    assert _player_luck_pct(player, {"steal_luck": {"attr_id": 5, "rate": 0, "max": 25}}) is None
+
+
+def test_quest_held_condition_and_active_overrides():
+    cond = {"op": "or", "items": [{"op": "quest", "id": 11119}, {"op": "quest", "id": 11120}]}
+    assert _eval_quest_cond(cond, {11120: 1}) is True
+    assert _eval_quest_cond(cond, {11119: 2}) is True
+    assert _eval_quest_cond(cond, {11120: 6}) is True
+    # state=3 为已完成，非 QuestHeld（1/2/6）
+    assert _eval_quest_cond(cond, {11119: 3, 11120: 3}) is False
+    assert _eval_quest_cond(cond, {}) is False
+    # 任务存档缺失返回 None，不当作“未持有”误触发反向条件
+    assert _eval_quest_cond(cond, None) is None
+    not_cond = {"op": "not", "item": {"op": "quest", "id": 11119}}
+    assert _eval_quest_cond(not_cond, None) is None
+    and_cond = {"op": "and", "items": [{"op": "quest", "id": 11119},
+                                        {"op": "quest", "id": 11120}]}
+    assert _eval_quest_cond(and_cond, {11119: 1}) is False
+
+    meta = _base_scan_meta()
+    assert _active_steal_overrides(meta, 9, {11119: 1}) != []
+    assert _active_steal_overrides(meta, 999, {11119: 1}) == []
+    assert _active_steal_overrides(meta, 9, {11119: 3}) == []
+    assert _active_steal_overrides(meta, 9, None) == []
+
+
+def test_scan_rows_carry_static_steal_modifiers():
+    meta = _base_scan_meta()
+    bag = [{"item_id": 101, "count": 2, "purpose": 3}]
+    obj = {
+        "playerModel": {
+            "combat": {"cultivate_layer_id": 20, "base_attrs": {"5": 8}},
+            "talent_path": {"talent_path_learned_nodes": [408, 405, 999]},
+            "questComponent": {"quests": {"11119": {"questId": 11119, "state": 6}}},
+        },
+        "npcs": {"a": _npc_rec(bag)},
+    }
+    row = scan_items(obj, meta)[0]
+    # 幸运 8 * 0.25 = 2%，天赋节点 408 +25%（405 是索要折扣不计入偷窃）
+    assert row["steal_luck_pct"] == 2 and row["steal_talent_pct"] == 25
+    assert len(row["steal_overrides"]) == 1 and row["steal_overrides"][0]["base_rate"] == 40
+
+    # 缺任务存档 / 任务已完成 / 缺幸运字段时的容错
+    obj["playerModel"].pop("questComponent")
+    obj["playerModel"]["combat"].pop("base_attrs")
+    row2 = scan_items(obj, meta)[0]
+    assert row2["steal_overrides"] == [] and row2["steal_luck_pct"] is None
+    assert scan_items({}, {}) == []
+
+
+class _NonRawCjkChecker(HTMLParser):
+    """模拟 localize 的跳过口径：data-loc=raw 元素自身及子树的文本和属性不检查。"""
+    VOID = {"input", "br", "meta", "link", "img", "hr", "col", "wbr"}
+    CJK = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.hits = []
+
+    def handle_starttag(self, tag, attrs):
+        d = dict(attrs)
+        parent_raw = self.stack[-1][1] if self.stack else False
+        raw = parent_raw or d.get("data-loc") == "raw"
+        if not raw:
+            for name in ("title", "placeholder", "aria-label"):
+                val = d.get(name)
+                if val and self.CJK.search(val):
+                    self.hits.append(("attr", tag, name, val[:120]))
+        if tag not in self.VOID:
+            self.stack.append((tag, raw))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in self.VOID:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                return
+
+    def handle_data(self, data):
+        if data and self.stack and not self.stack[-1][1] and self.CJK.search(data):
+            self.hits.append(("text", data.strip()[:120]))
+
+
+def test_view_en_localize_clean_and_js_rate_matches_python():
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("node 不可用")
+
+    meta = _base_scan_meta()
+    meta["items"]["101"]["tags"] = ["战斗内/外可用", "仅限战斗", "稀有", "可炼 回春丹", "灵气 12"]
+    bag = [{"item_id": 101, "count": 2, "purpose": 3}]
+    players = {
+        "u_override": {
+            "combat": {"cultivate_layer_id": 20, "base_attrs": {"5": 10}},
+            "talent_path": {"talent_path_learned_nodes": [408]},
+            "questComponent": {"quests": {"11119": {"questId": 11119, "state": 1}}},
+        },
+        "u_static": {
+            "combat": {"cultivate_layer_id": 20, "base_attrs": {"5": 10}},
+            "talent_path": {"talent_path_learned_nodes": [408]},
+            "questComponent": {"quests": {"11119": {"questId": 11119, "state": 3}}},
+        },
+        "u_missing": {"combat": {"cultivate_layer_id": 20}},
+    }
+    npcs = {uid: _npc_rec(bag, npc_interaction_runtime={}) for uid in players}
+    obj = {"playerModel": players["u_static"], "npcs": npcs}
+    rows = scan_items(obj, meta)
+    by_uid = {r["uid"]: r for r in rows}
+    for uid, pm in players.items():
+        obj_one = {"playerModel": pm, "npcs": {uid: _npc_rec(bag)}}
+        r = scan_items(obj_one, meta)[0]
+        by_uid[uid].update({k: r[k] for k in ("steal_luck_pct", "steal_talent_pct", "steal_overrides")})
+    module = enrich({"rows": rows, "catalog": []}, meta)
+    module["catalog"] = sorted(
+        [dict(v, id=int(k)) for k, v in meta["items"].items()], key=lambda x: x["id"])
+
+    view_path = Path(__file__).with_name("view.js")
+    js = r"""
+const fs=require('fs');
+const vm=require('vm');
+const code=fs.readFileSync(process.argv[1],'utf8');
+const m=JSON.parse(process.env.ITEMS_TEST_DATA);
+const els={},docListeners={};
+function mkEl(id){
+ if(els[id])return els[id];
+ const e={id,innerHTML:'',textContent:'',value:'',style:{},dataset:{},open:false,
+  tagName:(id==='iq'||id==='inpc')?'INPUT':'SELECT',_listeners:{},
+  classList:{toggle:()=>{},add:()=>{},remove:()=>{},contains:()=>false},
+  addEventListener:(ev,fn)=>{e._listeners[ev]=fn},querySelector:()=>null,closest:()=>null};
+ els[id]=e;return e;
+}
+const ctx={
+ console,window:null,XY_LANG:'en',LANG:'en',
+ store:{get:(k,d)=>d,set:()=>{}},
+ DATA:{modules:{items:m},character:{},enabled:['items']},
+ document:{addEventListener:(t,f)=>{docListeners[t]=f},querySelectorAll:()=>[]},
+ qClass:()=> '',qName:q=>(['凡品','高品','珍品','绝品','仙品','圣品'][q]||String(q)),
+ esc:s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'),
+ hi:(s)=>String(s??''),uniq:a=>[...new Set(a)],sourceHtml:()=>'',
+ registerSearch:()=>{},entities:{button:(k,n,t)=>'<button type="button">'+ctx.esc(t)+'</button>'},
+ progressUI:{reveal:()=>{}},$:mkEl,
+};
+ctx.window=ctx;
+vm.createContext(ctx);
+vm.runInContext(code,ctx);
+ctx.window.PROGRESS_VIEWS.items();
+const htmls=[els.items.innerHTML,els.ieffect.innerHTML,els.ilist.innerHTML];
+function fakeNode(cls,data,inner){
+ return {open:true,classList:{contains:c=>cls.split(' ').indexOf(c)>=0},dataset:data,
+  closest:s=>s==='#items'?{}:null,querySelector:s=>inner[s]||null};
+}
+const firstItem=String((m.catalog[0]||{}).id||'101');
+const ownersBox={dataset:{},innerHTML:''};
+docListeners.toggle({target:fakeNode('item-group',{item:firstItem},{'.owners':ownersBox})});
+// 再为每个 u_* NPC 单独验证 itemVerdict 行内结果（NPC 卡内嵌展开视图）
+const perNpcHtml={};
+els['iview-npc']._listeners.click();
+htmls.push(els.ilist.innerHTML);
+for(const row of m.rows){
+ const npcBox={dataset:{},innerHTML:''};
+ docListeners.toggle({target:fakeNode('item-group npc-card',{uid:row.uid},{'.slots':npcBox})});
+ htmls.push(npcBox.innerHTML);
+ const oneBox={dataset:{},innerHTML:''};
+ docListeners.toggle({target:fakeNode('npc owner',{uid:row.uid,item:'101'},{'.slots':oneBox})});
+ htmls.push(oneBox.innerHTML);
+ const mRate=/<div class="npc-items"[^>]*>[\s\S]*?class="ni-c steal ok"[^>]*>(\d+)%/.exec(oneBox.innerHTML);
+ perNpcHtml[row.uid]=mRate?Number(mRate[1]):null;
+}
+process.stdout.write(JSON.stringify({htmls:htmls,perNpcRate:perNpcHtml,ownersHtml:ownersBox.innerHTML}));
+"""
+    proc = subprocess.run([node_bin, "-e", js, str(view_path)],
+                          env=dict(os.environ,
+                                   ITEMS_TEST_DATA=json.dumps(module, ensure_ascii=False)),
+                          capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+
+    all_hits = []
+    for html in out["htmls"] + [out["ownersHtml"]]:
+        c = _NonRawCjkChecker()
+        c.feed(html)
+        c.close()
+        all_hits.extend(c.hits)
+    assert all_hits == [], all_hits[:10]
+    joined = "\n".join(out["htmls"] + [out["ownersHtml"]])
+    for expected in ("Alive status", "All (including no longer alive)", "No longer alive only",
+                     "Relationship", "All relationships", "Rare", "Usable in/out of combat",
+                     "Combat only", "Calculated hit rate"):
+        assert expected in joined, expected
+
+    # JS itemVerdict 计算结果与 Python ISIL 口径一致
+    item101 = next(c for c in module["catalog"] if str(c["id"]) == "101")
+    for uid in players:
+        row = next(r for r in module["rows"] if r["uid"] == uid)
+        py_v = steal_verdict(101, item101, player_layer=row["player_layer"],
+                             npc_layer=row["npc_layer"], steal_stock=row["steal_stock"],
+                             rules=module["rules"], steal_rem=row["steal_rem"],
+                             luck_pct=row["steal_luck_pct"],
+                             talent_pct=row["steal_talent_pct"],
+                             overrides=row["steal_overrides"], npc_id=row["cfg"])
+        assert py_v["ok"] is True
+        assert out["perNpcRate"][uid] == py_v["rate"]

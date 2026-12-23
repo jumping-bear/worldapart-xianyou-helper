@@ -192,6 +192,14 @@ def scan_event(obj, meta):
     # 快照里的 id 键会被 JSON 写成字符串；acquire 按 int 查名字，这里转回 int。
     quest_name_map = {_event_int(key): value
                       for key, value in (meta.get("quest_names") or {}).items()}
+    # 存档键实测为 signature_refine_unlocked，兼容个别版本 signature_refine_ids。
+    sig_raw = player.get("signature_artifact") if isinstance(player.get("signature_artifact"), dict) else {}
+    sig_aid = sig_raw.get("signature_artifact_id")
+    sig_refine_ids = sorted({_event_int(v) for v in (
+        sig_raw.get("signature_refine_ids") or sig_raw.get("signature_refine_unlocked") or []
+    ) if _event_int(v) > 0})
+    universal_ids = {_event_int(v) for v in (meta.get("universal_insight_ids") or []) if _event_int(v) > 0}
+    option_eval_max = bool(universal_ids and universal_ids.intersection(sig_refine_ids))
     open_ctx = {
         "realm": realm_id, "layer": character["layer"], "money": money,
         "quests": quest_states, "quest_names": quest_name_map or event_names,
@@ -202,6 +210,12 @@ def scan_event(obj, meta):
         "sects": meta.get("sect_names") or {},
         "attrs": attrs, "attr_check": meta.get("attr_check") or {},
         "attr_checks": player.get("attr_checks") if isinstance(player.get("attr_checks"), dict) else {},
+        # 开启前门槛尚未进入奇遇对话，IsRandomEventDialogue=False 用普通等级。
+        "eval_attr_max": False,
+        "signature_artifact": {
+            "artifact_id": _event_int(sig_aid) if sig_aid is not None else None,
+            "refine_ids": sig_refine_ids,
+        },
     }
     # 存档结算可能挂在合成/重复键下（例如石中剑的结局记在 5045999），
     # 必须按 ending → 所属奇遇 归属，不能只查 settlements[event.id]。
@@ -462,6 +476,7 @@ def scan_event(obj, meta):
             "current_realm_name": realms.get(str(realm_id)) or "",
             "attrs": attrs, "money": money, "character": character,
             "attr_check": meta.get("attr_check") or {},
+            "eval_attr_max": option_eval_max,
             "attr_checks": player.get("attr_checks") if isinstance(player.get("attr_checks"), dict) else {},
             "cond_quests": {str(qid): quest_states.get(qid, -1) for qid in cond_qids},
             "cond_items": {str(iid): owned.get(str(iid), 0) for iid in cond_iids},

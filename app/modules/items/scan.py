@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """NPC 物品扫描。"""
+import math
+
 from app.game_data.calendar import day_index
 from app.game_data.inventory import bag_slots, item_id
 
@@ -9,6 +11,29 @@ def _as_int(value, default=0):
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _as_float(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _map_get(d, key):
+    if not isinstance(d, dict):
+        return None
+    if str(key) in d:
+        return d[str(key)]
+    return d.get(key)
+
+
+def _clamp01(x):
+    return 0.0 if x < 0 else (1.0 if x > 1 else x)
+
+
+def _pct_from_fraction(frac):
+    return max(0, min(100, int(math.floor(_clamp01(frac) * 100.0 + 0.5))))
 
 
 def _bag_records(bag):
@@ -122,27 +147,158 @@ def _layer_realm(layers, layer):
     return realm if realm > 0 else None
 
 
-def steal_verdict(iid, item, *, player_layer=None, npc_layer=None, npc_can_steal=True,
-                  gone=False, steal_stock=None, rules=None, steal_rem=None):
-    """按 StealManager.TryValidateStart / TryBuildInventoryEntries / TryBuildQteContext 判定偷窃。
+def _player_luck_pct(player, meta):
+    """按 ResolvePlayerLuckRate 计算静态幸运加成百分比；缺属性数据返回 None 不编造。
 
-    rate 为「基础率 + 层差修正」的百分比（未计幸运、天赋与 QTE 黄条加成，见界面提示），
-    base_rate 为 tbsteal.rate_base 基础百分比。
+    ISIL：luck <= 0 返回 0；否则 min(STEAL_LUCK_MAX, Round(STEAL_LUCK_RATE * luck)) / 100。
+    存档可静态确证的幸运为 base_attrs + growth_attrs + artifact_attrs + permanent_attrs，
+    装备/技能/Buff 等运行时修饰器修正未计入。
+    """
+    cfg = meta.get("steal_luck") if isinstance(meta, dict) else None
+    if not isinstance(cfg, dict):
+        return None
+    attr_id, rate, max_luck = _as_int(cfg.get("attr_id")), _as_float(cfg.get("rate")), _as_int(cfg.get("max"))
+    if attr_id <= 0 or rate <= 0 or max_luck <= 0:
+        return None
+    combat = player.get("combat") if isinstance(player, dict) else None
+    if not isinstance(combat, dict):
+        return None
+    found, val = False, 0.0
+    for name in ("base_attrs", "growth_attrs", "artifact_attrs"):
+        raw = _map_get(combat.get(name), attr_id)
+        if raw is not None:
+            found = True
+            val += _as_float(raw, 0.0)
+    perm = combat.get("permanent_attrs")
+    if isinstance(perm, dict):
+        entries = _map_get(perm, attr_id)
+        if isinstance(entries, list):
+            found = True
+            for e in entries:
+                if isinstance(e, (list, tuple)) and len(e) > 4:
+                    val += _as_float(e[4], 0.0)
+                elif isinstance(e, dict):
+                    val += _as_float(e.get("value"), 0.0)
+    elif isinstance(perm, list):
+        for e in perm:
+            if isinstance(e, (list, tuple)) and len(e) > 4 and _as_int(e[3]) == attr_id:
+                found = True
+                val += _as_float(e[4], 0.0)
+            elif isinstance(e, dict) and _as_int(e.get("attr"), _as_int(e.get("attr_id"), -1)) == attr_id:
+                found = True
+                val += _as_float(e.get("value"), 0.0)
+    if not found or val <= 0:
+        return 0 if found else None
+    rounded = int(math.floor(rate * val + 0.5))
+    return max(0, min(max_luck, rounded))
+
+
+def _quest_states(player):
+    """存档 questComponent.quests 的 {questId: state}；无 quests 字典返回 None。"""
+    if not isinstance(player, dict):
+        return None
+    qc = player.get("questComponent")
+    quests = qc.get("quests") if isinstance(qc, dict) else None
+    if not isinstance(quests, dict):
+        return None
+    states = {}
+    for key, entry in quests.items():
+        qid = _as_int(entry.get("questId"), 0) if isinstance(entry, dict) else 0
+        if not qid:
+            qid = _as_int(key, 0)
+        if qid:
+            states[qid] = _as_int(entry.get("state"), 0) if isinstance(entry, dict) else 0
+    return states
+
+
+def _eval_quest_cond(node, qstates):
+    """计算简化任务持有条件；数据源缺失返回 None，QuestHeld 口径为 state∈{1,2,6}。"""
+    if not isinstance(node, dict) or not isinstance(qstates, dict):
+        return None
+    op = node.get("op")
+    if op == "quest":
+        return qstates.get(_as_int(node.get("id"), 0), 0) in (1, 2, 6)
+    if op in ("or", "and"):
+        vals = [_eval_quest_cond(x, qstates) for x in (node.get("items") or [])]
+        if not vals:
+            return None
+        if op == "or":
+            if any(v is True for v in vals):
+                return True
+            return None if any(v is None for v in vals) else False
+        if any(v is False for v in vals):
+            return False
+        return None if any(v is None for v in vals) else True
+    if op == "not":
+        inner = _eval_quest_cond(node.get("item"), qstates)
+        return None if inner is None else not inner
+    return None
+
+
+def _active_steal_overrides(meta, npc_cfg_id, qstates):
+    """当前存档条件下对指定 npcCfgId 生效的偷窃覆盖率覆盖（按配置顺序）。"""
+    out = []
+    for ov in meta.get("steal_overrides") or []:
+        if not isinstance(ov, dict) or _as_int(ov.get("npc_id")) != _as_int(npc_cfg_id):
+            continue
+        cond = _eval_quest_cond(ov.get("condition"), qstates)
+        if cond is None:
+            continue
+        if (1 if cond else 0) < _as_int(ov.get("unlock"), 1):
+            continue
+        out.append({
+            "npc_id": _as_int(ov.get("npc_id")),
+            "item_ids": list(ov.get("item_ids") or []),
+            "base_rate": _as_int(ov.get("base_rate")),
+            "qte_bonus": _as_int(ov.get("qte_bonus")),
+        })
+    return out
+
+
+def steal_verdict(iid, item, *, player_layer=None, npc_layer=None, npc_can_steal=True,
+                  gone=False, steal_stock=None, rules=None, steal_rem=None,
+                  luck_pct=None, talent_pct=0, overrides=None, npc_id=None):
+    """按 StealManager.TryValidateStart / TryBuildQteContext / CalculateFinalRate 判定偷窃。
+
+    未命中覆盖时：pre = clamp01(rate_base + 层差修正 + 幸运加成)，
+    再取 BaseRate = clamp01(pre + 天赋加成百分比/100)；计算命中率取 BaseRate 四舍五入百分比。
+    命中偷窃覆盖率覆盖（Override）时以覆盖 base_rate 替换基础/层差/幸运/天赋加成。
+    QTE 黄条命中加成（BonusRate）属临场操作，不计入行内计算命中率，仅单独返回 qte_bonus。
     """
     rules = rules or {}
     item = item if isinstance(item, dict) else {}
     steal = item.get("steal") or {}
-    base_rate = _as_int(steal.get("rate"), 0)
-    rate = base_rate
-    rates = rules.get("steal_layer_rates") or {}
-    if player_layer is not None and npc_layer is not None and rates:
-        diff = player_layer - npc_layer
-        if diff < 0:
-            factor = rates.get("gap10") if -diff >= 10 else (rates.get("gap5") if -diff >= 5 else rates.get("normal"))
-            try:
-                rate = max(0, min(100, int(round((base_rate / 100.0 + diff * float(factor or 0)) * 100))))
-            except (TypeError, ValueError):
-                rate = base_rate
+    item_base_rate = _as_int(steal.get("rate"), 0)
+    base_rate = item_base_rate
+    rate = item_base_rate
+    override = False
+    qte_bonus = max(0, min(100, _as_int(steal.get("bonus_rate"), 0)))
+    for ov in overrides or []:
+        if not isinstance(ov, dict):
+            continue
+        if ov.get("npc_id") is not None and npc_id is not None and _as_int(ov.get("npc_id")) != _as_int(npc_id):
+            continue
+        item_ids = {_as_int(x, -1) for x in (ov.get("item_ids") or [])}
+        if _as_int(iid, -1) not in item_ids:
+            continue
+        base_rate = _pct_from_fraction(_as_float(ov.get("base_rate")) / 100.0)
+        rate = base_rate
+        qte_bonus = max(0, min(100, _as_int(ov.get("qte_bonus"), 0)))
+        override = True
+        break
+    if not override:
+        base_raw = _as_float(steal.get("rate_raw"), item_base_rate / 100.0) if "rate_raw" in steal else item_base_rate / 100.0
+        layer_adj = 0.0
+        rates = rules.get("steal_layer_rates") or {}
+        if player_layer is not None and npc_layer is not None and rates:
+            diff = player_layer - npc_layer
+            if diff < 0:
+                factor = rates.get("gap10") if -diff >= 10 else (rates.get("gap5") if -diff >= 5 else rates.get("normal"))
+                layer_adj = diff * _as_float(factor, 0.0)
+        luck_part = (_as_int(luck_pct, 0) / 100.0) if luck_pct is not None else 0.0
+        pre = _clamp01(base_raw + layer_adj + luck_part)
+        talent_part = max(0, min(100, _as_int(talent_pct, 0))) / 100.0
+        rate = _pct_from_fraction(pre + talent_part)
     label = ""
     excluded = {_as_int(x, -1) for x in (rules.get("steal_excluded_types") or [])}
     if gone:
@@ -168,7 +324,8 @@ def steal_verdict(iid, item, *, player_layer=None, npc_layer=None, npc_can_steal
         if not label and player_realm and item_realm > player_realm:
             # TryBuildQteContext：item.cultivateRealm > 玩家 realm 时报「此物品境界远超于你，无法偷取」。
             label = "此物品境界远超于你，无法偷取"
-    return {"ok": not label, "label": label or "可偷", "rate": rate, "base_rate": base_rate}
+    return {"ok": not label, "label": label or "可偷", "rate": rate, "base_rate": base_rate,
+            "qte_bonus": qte_bonus, "override": override}
 
 
 # 玩家与 NPC 的关系标签。存档里按 npcCfgId 记录，人物图鉴用的是同一份数据，
@@ -261,6 +418,11 @@ def scan_items(obj, meta):
 
     talent_state = player.get("talent_path") if isinstance(player.get("talent_path"), dict) else {}
     learned = {_as_int(x) for x in (talent_state.get("talent_path_learned_nodes") or []) if _as_int(x) > 0}
+    steal_luck_pct = _player_luck_pct(player, meta)
+    steal_bonus_map = meta.get("steal_talent_bonuses") or {}
+    steal_talent_pct = max(0, min(100, sum(
+        _as_int(steal_bonus_map.get(str(nid)), 0) for nid in learned)))
+    qstates = _quest_states(player)
     cost_cache = {}
     rules = {k: meta[k] for k in ("steal_excluded_types", "steal_sub_level_limit",
                                   "steal_layer_rates", "layers") if k in meta}
@@ -367,6 +529,9 @@ def scan_items(obj, meta):
             "player_layer": player_layer,
             "npc_layer": npc_layer,
             "steal_stock": steal_stock,
+            "steal_luck_pct": steal_luck_pct,
+            "steal_talent_pct": steal_talent_pct,
+            "steal_overrides": _active_steal_overrides(meta, cfg, qstates),
             "steal_rem": steal_rem,
             "steal_limit": _as_int(steal_action.get("limit")) if steal_action else None,
             "demand": demand_ids,

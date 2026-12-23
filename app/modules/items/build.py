@@ -100,8 +100,148 @@ def _gift_pool_meta(tables):
 DEMAND_COST_RULE_TYPE = 1
 DEMAND_EXCLUDED_TYPE = 5
 _DEMAND_EFFECT_DOMAIN = 17
+_NPC_INTERACT_EFFECT_DOMAIN = 17
 _TALENT_NODE_SOURCE = 4
+_CONDITION_EXPR_SOURCE = 5
 _TALENT_DISCOUNT_CAP = 50
+_STEAL_BONUS_KEY = "偷窃成功率加成"
+_STEAL_OVERRIDE_KEY = "偷窃成功率覆盖"
+_QUEST_HELD_KEY = "任务持有"
+
+
+def _expr_head(node):
+    """归一 Luban.Expr AST 节点为 (kind, value/name, args)；兼容 list-tag 与 dict 包装。"""
+    if isinstance(node, list) and len(node) == 2 and isinstance(node[1], dict):
+        tag, body = node
+        if tag in ("int", "string"):
+            return tag, body.get("value"), []
+        if tag == "variable":
+            return "op", body.get("name"), []
+        if tag == "index":
+            _k, val, _a = _expr_head(body.get("index"))
+            return "index", val, []
+        if tag == "call":
+            return _expr_head(body)
+        if tag == "list":
+            return "list", None, body.get("elements") or []
+    if isinstance(node, dict):
+        if "func" in node:
+            kind, name, fargs = _expr_head(node["func"])
+            args = node.get("args") or node.get("arguments") or fargs or []
+            return kind, name, args
+        if "name" in node and "target" not in node:
+            return "op", node.get("name"), node.get("arguments") or node.get("args") or []
+        if "target" in node:
+            kind, name, fargs = _expr_head(node.get("target"))
+            args = node.get("arguments") or node.get("args") or fargs or []
+            return kind, name, args
+    return None, None, []
+
+
+def _expr_scalar_args(args):
+    """把参数 AST 转成 int 或 int 列表（列表参数仅收 int 元素）。"""
+    out = []
+    for arg in args or []:
+        kind, val, children = _expr_head(arg)
+        if kind == "int":
+            out.append(_int(val))
+        elif kind == "list":
+            out.append([_int(_expr_head(x)[1]) for x in children
+                        if _expr_head(x)[0] == "int"])
+        else:
+            out.append(None)
+    return out
+
+
+def _find_dsl_args(exprs, key_name):
+    """找出 effectExprs 中所有 `NPC交互[key_name](...)` 调用的参数列表。"""
+    found = []
+
+    def walk(node):
+        kind, name, args = _expr_head(node)
+        if kind == "index" and name == key_name and args:
+            found.append(_expr_scalar_args(args))
+            return
+        if isinstance(node, list):
+            for child in node:
+                walk(child)
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                if key != "location":
+                    walk(value)
+
+    for item in exprs or []:
+        if isinstance(item, dict):
+            walk(item)
+    return found
+
+
+def _quest_condition_tree(node):
+    """把 sourceType=5 的 tbconditionexpr.condition 简化为任务持有布尔树（仅静态可判定项）。"""
+    kind, name, args = _expr_head(node)
+    if kind == "index" and name == _QUEST_HELD_KEY:
+        vals = _expr_scalar_args(args)
+        qid = vals[0] if vals and isinstance(vals[0], int) else 0
+        return {"op": "quest", "id": qid} if qid > 0 else None
+    op_map = {"或": "or", "且": "and", "非": "not"}
+    if kind in ("op", "index") and name in op_map and args:
+        children = [_quest_condition_tree(a) for a in args]
+        if any(c is None for c in children):
+            return None
+        op = op_map[name]
+        if op == "not":
+            return {"op": "not", "item": children[0]} if len(children) == 1 else None
+        return {"op": op, "items": children}
+    return None
+
+
+def _steal_talent_bonuses(tables, node_ids):
+    """domain=17、天赋来源(sourceType=4) 的「偷窃成功率加成」按节点累加百分比。"""
+    bonuses = {}
+    for er in _rows(tables.get("tbexploreleveloutgameeffect") or []):
+        if not isinstance(er, dict):
+            continue
+        nid = _int(er.get("sourceId"))
+        if (_int(er.get("effectDomain")) != _NPC_INTERACT_EFFECT_DOMAIN
+                or _int(er.get("sourceType")) != _TALENT_NODE_SOURCE
+                or (node_ids and nid not in node_ids)):
+            continue
+        for args in _find_dsl_args(er.get("effectExprs"), _STEAL_BONUS_KEY):
+            if args and isinstance(args[0], int):
+                bonuses[str(nid)] = bonuses.get(str(nid), 0) + args[0]
+    return bonuses
+
+
+def _steal_overrides(tables):
+    """domain=17、条件表达式来源(sourceType=5) 的「偷窃成功率覆盖」规则（保留配置顺序）。"""
+    cond_rows = { _int(r.get("id")): r.get("condition")
+                  for r in _rows(tables.get("tbconditionexpr") or [])
+                  if isinstance(r, dict) and r.get("id") is not None }
+    out = []
+    for er in _rows(tables.get("tbexploreleveloutgameeffect") or []):
+        if not isinstance(er, dict):
+            continue
+        if (_int(er.get("effectDomain")) != _NPC_INTERACT_EFFECT_DOMAIN
+                or _int(er.get("sourceType")) != _CONDITION_EXPR_SOURCE):
+            continue
+        for args in _find_dsl_args(er.get("effectExprs"), _STEAL_OVERRIDE_KEY):
+            if len(args) < 4 or not isinstance(args[0], int) or not isinstance(args[1], list):
+                continue
+            item_ids = sorted({x for x in args[1] if isinstance(x, int) and x > 0})
+            if args[0] <= 0 or not item_ids or not isinstance(args[2], int) or not isinstance(args[3], int):
+                continue
+            sid = _int(er.get("sourceId"))
+            out.append({
+                "id": _int(er.get("id")),
+                "source_id": sid,
+                "unlock": _int(er.get("unlockValue"), 1),
+                "npc_id": args[0],
+                "item_ids": item_ids,
+                "base_rate": args[2],
+                "qte_bonus": args[3],
+                "condition": _quest_condition_tree(cond_rows.get(sid)) if sid in cond_rows else None,
+            })
+    return out
 
 
 def _extract_demand_discount_pct(exprs):
@@ -197,6 +337,15 @@ def _rule_meta(tables, constants):
             "gap5": _float(constants.get("STEAL_REALM_LAYER_RATE_GAP5")),
             "gap10": _float(constants.get("STEAL_REALM_LAYER_RATE_GAP10")),
         },
+        # 偷窃成功率链路（StealManager.TryBuildQteContext / ResolvePlayerLuckRate）：
+        # ResolvePlayerLuckRate: min(STEAL_LUCK_MAX, Round(STEAL_LUCK_RATE * luckAttr)) / 100
+        "steal_luck": {
+            "attr_id": _int(constants.get("STEAL_LUCK_ATTRIBUTE_ID")),
+            "rate": _float(constants.get("STEAL_LUCK_RATE")),
+            "max": _int(constants.get("STEAL_LUCK_MAX")),
+        },
+        "steal_talent_bonuses": _steal_talent_bonuses(tables, node_ids),
+        "steal_overrides": _steal_overrides(tables),
         "layers": layers,
         "demand_rules": demand_rules,
         "demand_discounts": discounts,
@@ -347,8 +496,12 @@ def build_items(tables):
         rule = steals.get(str(row.get("steal_id"))) if row.get("steal_id") else None
         steal = None
         if rule:
+            rate_raw = _float(rule.get("rate_base"))
             steal = {
-                "rate": int(round(float(rule.get("rate_base") or 0) * 100)),
+                "rate": int(round(rate_raw * 100)),
+                "rate_raw": rate_raw,
+                # tbsteal.steal_bonus_rate 对应 StealQteContext.BonusRate（QTE 黄条命中加成）
+                "bonus_rate": int(round(_float(rule.get("steal_bonus_rate")) * 100)),
                 "count": rule.get("steal_count") or 1,
                 "kill": bool(rule.get("trigger_kill")),
                 "intimacy": rule.get("intimacy_delta_self") or 0,

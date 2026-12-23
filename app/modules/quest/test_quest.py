@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 """支线模块离线测试：条件文本与求值（ISIL 核实口径）、别名/非树、选项门槛、前置极性。"""
 import importlib
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -229,3 +234,124 @@ def test_prereq_skips_negated_and_never_misaligns_ok():
     row = S.scan(save, meta)["rows"][0]
     pre_names = [p["name"] for p in row["prereq"]]
     assert "乙" not in pre_names and "丙" not in pre_names and "甲" in pre_names, row["prereq"]
+
+
+_QUEST_VIEW_VM_JS = r"""
+const fs=require('fs'), vm=require('vm');
+const TR_JS=__TR_JS_JSON__;
+const VIEW_JS=__VIEW_JS_JSON__;
+const EN=__EN_JSON__;
+const els={};
+function el(id){return els[id]||(els[id]={id,value:'',innerHTML:'',textContent:'',dataset:{},
+  addEventListener(){},querySelector:()=>null,classList:{toggle(){}},parentNode:{insertBefore(){}}});}
+const state={q:'',status:'all',view:'story',open:{L1:true}};
+const sandbox={console,
+  DATA:{lang:'en',i18n:EN},
+  window:{}, NodeFilter:{SHOW_TEXT:4},
+  $:el,
+  store:{get:()=>state,set:()=>{}},
+  esc:v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
+  qClass:()=>'', HI_QUALITY_STRICT:4, QUALITY_NAMES:['凡','玄','地','天','仙'],
+  entities:{button:()=>''}, progressUI:{reveal:()=>true}, registerSearch:()=>{}, sourceHtml:()=>'',
+  document:{querySelectorAll:()=>[],getElementById:el,createElement:()=>({className:'',textContent:'',remove(){}})},
+  setTimeout:()=>0, requestAnimationFrame:()=>0,
+};
+sandbox.window=sandbox; sandbox.window.XY_LANG='en';
+vm.createContext(sandbox);
+vm.runInContext(TR_JS,sandbox);
+const m={rows:{rows:__ROWS_JSON__,stats:{done:0,total:6,storylines:1},storylines:__LINES_JSON__,
+  chapter_tones:{},chapter_order:{},quest_index:{},dup_names:{}}};
+sandbox.DATA.modules={quest:m};
+vm.runInContext(VIEW_JS,sandbox);
+sandbox.PROGRESS_VIEWS.quest();
+
+// 模拟页面 localize：跳过 data-loc="raw" 子树，对其余文本节点调用真实 trText
+function runLocalize(html){
+  const tagRe=/<\/?([a-zA-Z0-9]+)([^>]*)>/g;
+  const stack=[]; let last=0, out='', nonRaw=[], allNonRaw=[];
+  const trTextFn=vm.runInContext('trText',sandbox);
+const proc=(s,raw)=>{if(raw)return s;allNonRaw.push(s);const t=s.trim()?trTextFn(s):s;return t};
+  const isRaw=()=>stack.some(x=>x.raw);
+  let mt;
+  while((mt=tagRe.exec(html))){
+    const txt=html.slice(last,mt.index), rawBefore=isRaw();
+    const after=proc(txt,rawBefore);
+    if(!rawBefore)nonRaw.push(after);
+    out+=after+mt[0];
+    const closing=mt[0][1]==='/', tag=mt[1].toLowerCase(), attrs=mt[2]||'';
+    const selfClose=/\/\s*$/.test(attrs)||['br','img','input','hr','meta','link'].indexOf(tag)>=0;
+    if(closing){for(let i=stack.length-1;i>=0;i--){if(stack[i].tag===tag){stack.length=i;break}}}
+    else if(!selfClose)stack.push({tag,raw:/data-loc="raw"/.test(attrs)});
+    last=mt.index+mt[0].length;
+  }
+  const tail=html.slice(last); const rawEnd=isRaw();
+  out+=proc(tail,rawEnd); if(!rawEnd)nonRaw.push(proc(tail,false));
+  const plain=out.replace(/<[^>]*>/g,'').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&');
+  return {plain, nonRaw:nonRaw.filter(s=>s.trim())};
+}
+const res=runLocalize(els.qlist.innerHTML);
+console.log(JSON.stringify({plain:res.plain, nonRaw:res.nonRaw, html:els.qlist.innerHTML}));
+"""
+
+
+def test_quest_english_dom_no_mixed_non_raw(tmp_path):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not available")
+    root = Path(__file__).resolve().parents[2]
+    tr_src = (root / "page" / "translation.py").read_text(encoding="utf-8")
+    tr_js = re.search(r'TRANSLATION = r"""(.*?)"""', tr_src, re.S).group(1)
+    view_js = Path(__file__).with_name("view.js").read_text(encoding="utf-8")
+    en_map = importlib.import_module("app.i18n_extra").EXTRA
+
+    rows = [
+        {"id": 101, "name": "根一", "next": [], "status_key": "wait", "status_label": "未触发",
+         "trigger_line": "完成「一番劝言」后自动触发", "loc_hint": "", "rewards": [{"name": "玄铁剑", "item": True, "min": 1, "max": 1}],
+         "cond_eval": {"checks": [
+             {"text": "进入「黑槐林」后出现", "cur_text": "尚未进入", "ok": False},
+             {"text": "完成「甲」", "cur_text": "未完成", "ok": False}]}},
+        {"id": 102, "name": "根二", "next": [], "status_key": "ready", "status_label": "可接取",
+         "how": {"auto": False, "text": "条件满足时出现", "giver": "He Qitang",
+                 "giver_home": "Yan Prefecture / Inn", "place": "Black Locust Forest"}},
+        {"id": 109, "name": "一番劝言", "next": [], "status_key": "done", "status_label": "已完成"},
+        {"id": 110, "name": "甲", "next": [], "status_key": "done", "status_label": "已完成"},
+    ]
+    # 两个根各自独立（next 均为空）：g.roots = [101, 102]，每条 lane 都是单步（1 步 / 1 step）。
+    lines = [{"id": "L1", "name": "何七棠的委托", "chapter": "炼气", "region": "砚州",
+              "npc": ["何七棠"], "quests": [101, 102], "depths": {"101": 1, "102": 1},
+              "status_key": "ready", "status_label": "可接取", "done": 0, "total": 2, "doing": 1}]
+
+    script = (_QUEST_VIEW_VM_JS
+              .replace("__TR_JS_JSON__", json.dumps(tr_js, ensure_ascii=False))
+              .replace("__VIEW_JS_JSON__", json.dumps(view_js, ensure_ascii=False))
+              .replace("__EN_JSON__", json.dumps(en_map, ensure_ascii=False))
+              .replace("__ROWS_JSON__", json.dumps(rows, ensure_ascii=False))
+              .replace("__LINES_JSON__", json.dumps(lines, ensure_ascii=False)))
+    f = tmp_path / "quest_view_en.js"
+    f.write_text(script, encoding="utf-8")
+    proc = subprocess.run([node, str(f)], capture_output=True, text=True,
+                          encoding="utf-8", timeout=30)
+    assert proc.returncode == 0, proc.stderr
+    res = json.loads(proc.stdout.strip().splitlines()[-1])
+
+    non_raw_joined = " || ".join(res["nonRaw"])
+    plain = res["plain"]
+    # ① 2 个独立起点 / 每条路各自独立 → 完整英文，不再出现「2独立起点」或残留中文
+    assert "2 independent starting points" in plain, non_raw_joined[:1500]
+    assert "独立起点" not in non_raw_joined
+    assert "每条路" not in non_raw_joined
+    # ② 1 步 → 1 step（不是残留中文或半翻）
+    assert "1 step" in plain and "1 步" not in non_raw_joined
+    # ③ 委托人 / 常驻地 / 地点 标签走 L，人名地名走 data-loc="raw" 原文
+    assert "Client:" in plain and "Location:" in plain and "Home:" in plain, plain[:2000]
+    assert "He Qitang" in plain and "Yan Prefecture / Inn" in plain
+    assert "Black Locust Forest" in plain
+    assert "Permanent · 地" not in plain and "地 Yan" not in plain
+    assert "location Black Locust" not in plain and "常驻地" not in non_raw_joined
+    # ④ 尚未进入 → 完整英文
+    assert "Not entered yet" in plain and "尚未进入" not in non_raw_joined
+    # ⑤ linkify 跨节点断句：完成「...」不再拼成「完成“」
+    assert "完成“" not in plain and "完成「" not in non_raw_joined
+    assert "Auto-triggers after completing" in plain
+    # 配置原文节点不被 trText 改写
+    assert 'data-loc="raw"' in res["html"]

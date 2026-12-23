@@ -10,22 +10,43 @@ function pctText(value){return Math.round(Number(value)||0)+'%'}
 function fmtYears(days,years){
   var y=Number(years)||0,d=Number(days)||0;
   if(!d)return '—';
-  if(y>=1)return (y>=10?Math.round(y):y.toFixed(1))+' 年（'+d+' 天）';
-  return d+' 天';
+  if(y>=1){var ys=(y>=10?Math.round(y):y.toFixed(1));return L(ys+' 年（'+d+' 天）',ys+' years ('+d+' days)')}
+  return L(d+' 天',d+' days');
 }
-var KIND={official:'官方',quest:'任务',monster:'妖兽',auction:'拍卖',tournament:'赛事',worldboss:'镇劫',explore:'秘宝',shop:'商店',event:'奇遇',steal:'偷窃',unknown:'缺来源'};
+function kindText(kind){
+  return ({official:L('官方','Official'),quest:L('任务','Quest'),monster:L('妖兽','Monsters'),
+    auction:L('拍卖','Auction'),tournament:L('赛事','Tournament'),worldboss:L('镇劫','World Boss'),
+    explore:L('秘宝','Exploration'),shop:L('商店','Shop'),event:L('奇遇','Event'),
+    steal:L('偷窃','Steal'),unknown:L('缺来源','No source')}[kind]||L('来源','Source'));
+}
+function modLabel(mod){
+  return ({quest:L('任务页','Quests'),hongchen:L('红尘页','Hongchen'),event:L('奇遇页','Events')}[mod]||L('任务页','Quests'));
+}
+function questStateText(s){
+  if(s.state===null||s.state===undefined||s.state==='')return '';
+  return ({0:L('可接取','Available'),1:L('进行中','In progress'),2:L('已完成','Completed'),
+    3:L('已提交','Submitted'),4:L('已失败','Failed'),5:L('已放弃','Abandoned'),
+    6:L('待提交','Ready to submit')}[Number(s.state)]||L('未知状态','Unknown'));
+}
 var SPAWNED={};
-var CONFTIP={official:'游戏内标注的获取途径',derived:'由掉落表反推的获取途径',mechanic:'机制可行，但需要 NPC 恰好持有',none:'配置里没有正常获取途径'};
-var MOD_LABEL={quest:'任务页',hongchen:'红尘页',event:'奇遇页'};
-var MOD_PAGE={quest:'任务',hongchen:'红尘',event:'奇遇'};
+
+function confTip(conf){
+  return ({official:L('游戏内标注的获取途径','Route marked in game'),derived:L('由掉落表反推的获取途径','Derived from drop tables'),
+    mechanic:L('机制可行，但需要 NPC 恰好持有','Mechanically possible, but an NPC must happen to hold it'),
+    none:L('配置里没有正常获取途径','No normal source in config')}[conf]||'');
+}
 
 function srcChip(s){
-  var detail=s.detail?`<em>${esc(s.detail)}</em>`:'';
-  var state=s.state_name?`<span class="st st-${s.state}">${esc(s.state_name)}</span>`:'';
+  var detailText=s.detail==='稀有妖兽'?L('稀有妖兽','Rare monster'):(s.detail==='普通妖兽'?L('普通妖兽','Normal monster'):s.detail);
+  var detail=detailText?`<em${detailText===s.detail?rawLoc(s.detail,''):''}>${esc(detailText)}</em>`:'';
+  var stText=questStateText(s);
+  var state=stText?`<span class="st st-${s.state}">${esc(stText)}</span>`:'';
   var mod=s.link_module||'quest';
-  var jump=s.link&&s.quest_name?`<button type="button" class="rsrc-jump" data-quest="${esc(s.quest_name)}" data-module="${esc(mod)}" title="到${MOD_PAGE[mod]||'任务'}页查看「${esc(s.quest_name)}」">${MOD_LABEL[mod]||'任务页'}</button>`:'';
-  return `<span class="rsrc k-${s.kind} c-${s.conf||'derived'}" title="${esc(CONFTIP[s.conf]||'')}">`+
-    `<i>${KIND[s.kind]||'来源'}</i>${esc(s.label||'')}${detail}${state}${jump}</span>`;
+  var jump=s.link&&s.quest_name?`<button type="button" class="rsrc-jump" data-quest="${esc(s.quest_name)}" data-module="${esc(mod)}" title="${esc(L('前往查看：','View: '))}${esc(s.quest_name)}" data-loc="raw">${esc(modLabel(mod))}</button>`:'';
+  var labelRaw=(s.kind==='official'||s.kind==='monster');
+  var labelHtml=labelRaw?`<span data-loc="raw">${esc(s.label||'')}</span>`:esc(s.label||'');
+  return `<span class="rsrc k-${s.kind} c-${s.conf||'derived'}" title="${esc(confTip(s.conf))}">`+
+    `<i>${esc(kindText(s.kind))}</i>${labelHtml}${detail}${state}${jump}</span>`;
 }
 function groupSources(sources,skipSteal){
   var groups={},order=[];
@@ -38,7 +59,9 @@ function groupSources(sources,skipSteal){
   });
   return order.map(function(key){
     var g=groups[key];
-    var detail=g.details.length>2?g.details.slice(0,2).join('、')+' 等 '+(g.details.length)+' 项':g.details.join('、');
+    var detail=g.details.length>2
+      ?g.details.slice(0,2).join(L('、',', '))+L(' 等 '+g.details.length+' 项', ' etc. ('+g.details.length+' total)')
+      :g.details.join(L('、',', '));
     return srcChip({kind:g.kind,label:g.label,detail:detail,conf:g.conf,state:g.state,state_name:g.state_name,quest:g.quest,quest_name:g.quest_name,link:g.link,link_module:g.link_module});
   }).join('');
 }
@@ -53,7 +76,7 @@ function uniqLabels(sources,kinds){
 
 function matUse(row){
   var used=(row.used||[]).map(function(u){return u.label}).filter(Boolean);
-  return used.length?used:['突破配置未引用'];
+  return used.length?used:[L('突破配置未引用','Not referenced by breakthrough config')];
 }
 
 function expGap(t){return Math.max(0,(Number(t.exp_need)||0)-(Number(t.exp_have)||0))}
@@ -64,46 +87,48 @@ function matNeedRow(entry){
   var ok=entry.owned>=entry.need;
   var labels=uniqLabels(cat.sources,['official','auction','tournament','worldboss','explore','shop','event']);
   if(labels.length>3)labels=labels.slice(0,3);
+  var nameText=entry.name||cat.name;
   return `<div class="rneed ${ok?'ok':'miss'}">
     <span class="rn-dot ${qcls(cat.quality)}" title="${esc(qnameOf(cat.quality))}"></span>
-    <span class="rn-name"${rawLoc(entry.name||cat.name,'')}>${esc(entry.name||cat.name||L('未识别物品','Unknown item'))}</span>
+    ${nameText?`<span class="rn-name" data-loc="raw">${esc(nameText)}</span>`:`<span class="rn-name">${esc(L('未识别物品','Unknown item'))}</span>`}
     <span class="rn-count">${entry.owned}/${entry.need}</span>
-    ${labels.length?`<span class="rn-src">${esc(labels.join(' · '))}</span>`:''}
-    ${cat.has_source?'':'<span class="rn-warn">游戏未标注来源</span>'}
-    ${entry.auction&&entry.auction.length?`<span class="rn-tag">本期拍卖有</span>`:''}
-    ${entry.held&&entry.held.length?`<span class="rn-tag steal">${entry.held.length} 人持有</span>`:''}
+    ${labels.length?`<span class="rn-src" data-loc="raw">${esc(labels.join(' · '))}</span>`:''}
+    ${cat.has_source?'':'<span class="rn-warn">'+esc(L('游戏未标注来源','Source not marked in game'))+'</span>'}
+    ${entry.auction&&entry.auction.length?`<span class="rn-tag">${esc(L('本期拍卖有','In current auction'))}</span>`:''}
+    ${entry.held&&entry.held.length?`<span class="rn-tag steal">${esc(L(entry.held.length+' 人持有',entry.held.length+(entry.held.length===1?' NPC holding':' NPCs holding')))}</span>`:''}
   </div>`;
 }
 
 function battleText(b){
-  if(!b)return '无';
-  var bits=['坚持 '+(b.turns||'?')+' 回合'];
-  if(b.invincible)bits.push('敌人无敌');
-  if(!b.escape)bits.push('不可逃跑');
-  return bits.join('、');
+  if(!b)return L('无','None');
+  var bits=[L('坚持 '+(b.turns||'?')+' 回合','Survive '+(b.turns||'?')+' turns')];
+  if(b.invincible)bits.push(L('敌人无敌','Enemy invincible'));
+  if(!b.escape)bits.push(L('不可逃跑','No escape'));
+  return bits.join(L('、',' · '));
 }
 function battleMain(b){
-  if(!b)return '无';
-  return '坚持 '+(b.turns||'?')+' 回合';
+  if(!b)return L('无','None');
+  return L('坚持 '+(b.turns||'?')+' 回合','Survive '+(b.turns||'?')+' turns');
 }
 function battleSub(b){
   if(!b)return '';
   var bits=[];
-  if(b.invincible)bits.push('敌人无敌');
-  if(!b.escape)bits.push('不可逃跑');
+  if(b.invincible)bits.push(L('敌人无敌','Enemy invincible'));
+  if(!b.escape)bits.push(L('不可逃跑','No escape'));
   return bits.join(' · ');
 }
 
-function rewardText(r){
+function rewardHtml(r){
   if(!r)return '';
   var bits=[];
-  if(r.lifespan&&r.lifespan>r.lifespan_now)bits.push('寿元上限 '+r.lifespan_now+' → '+r.lifespan);
-  if(r.path)bits.push('道途点 +'+r.path);
-  if(r.spirit)bits.push('灵根点 +'+r.spirit);
+  if(r.lifespan&&r.lifespan>r.lifespan_now)bits.push(esc(L('寿元上限 ','Lifespan cap '))+r.lifespan_now+' → '+r.lifespan);
+  if(r.path)bits.push(esc(L('道途点 +','Path points +'))+r.path);
+  if(r.spirit)bits.push(esc(L('灵根点 +','Spirit root points +'))+r.spirit);
   var d=r.delta||{},names=(DATA.modules.realm||{}).attr_names||{};
   Object.keys(d).forEach(function(k){
     var v=Number(d[k])||0;if(!v||k==='999')return;
-    bits.push((names[k]||'未识别属性')+' +'+v);
+    if(names[k])bits.push('<span data-loc="raw">'+esc(names[k])+'</span> +'+v);
+    else bits.push(esc(L('未识别属性','Unknown attribute'))+' +'+v);
   });
   return bits.join(' · ');
 }
@@ -213,33 +238,44 @@ function monsterHtml(mo){
   </details>`;
 }
 
+function phaseNoteText(block){
+  if(block&&block.material_free){
+    var freeText=L('魔修天赋免材料已生效：当前魔气已达标，本次阶段突破无需消耗材料（境界突破仍需材料）。','Demonic material-free effect active: current demonic qi meets the threshold, so this phase breakthrough costs no materials (realm breakthroughs still require materials).');
+    return (Number(block.days)>0)?freeText+' '+L('突破耗时 '+Number(block.days)+' 天。','Breakthrough takes '+Number(block.days)+' days.'):freeText;
+  }
+  if(block&&block.kind==='layer')return L('修为满即可升层，不需要材料','Full exp is enough to advance a layer; no materials needed.');
+  if(block&&block.kind==='realm')return L('失败会倒退 1 层修为','Failure rolls back 1 layer of exp');
+  var days=Number(block&&block.days)||0;
+  return L('修为满 + 阶段材料即可突破，无失败风险'+(days>0?'；突破耗时 '+days+' 天':''),'Full exp + phase materials required; no failure risk'+(days>0?'; breakthrough takes '+days+' days':''));
+}
+
 function targetHtml(t){
   if(!t)return '';
-  var kind=t.version_locked?L('版本上限','Version cap'):({layer:'升层',phase:'阶段突破',realm:'境界突破',cap:'已到上限'}[t.kind]||'突破');
+  var kind=t.version_locked?L('版本上限','Version cap'):({layer:L('升层','Layer up'),phase:L('阶段突破','Phase breakthrough'),realm:L('境界突破','Realm breakthrough'),cap:L('已到上限','Cap reached')}[t.kind]||L('突破','Breakthrough'));
   var gap=expGap(t);
   var rows=(t.materials||[]).map(matNeedRow).join('');
   var extra='';
   if(t.kind==='realm'){
     var methods=(t.rate&&t.rate.methods||[]).map(function(m){
-      return `<span class="rmethod">${esc(m.name)}：${m.need} 件辅材 · ${pctText(m.rate)}</span>`;
+      return `<span class="rmethod"><span data-loc="raw">${esc(m.name)}</span> · ${m.need} ${esc(L('件辅材','optional mats'))} · ${pctText(m.rate)}</span>`;
     }).join('');
     extra=`<div class="rgrid">
-      <div><span>成功率</span><b>${pctText(t.rate.base)}${t.rate.limit?' → '+pctText(t.rate.max):''}</b><em>${t.rate.limit?'基础 → 满配（'+t.rate.limit+' 件辅材）':'无辅材'}</em></div>
-      <div><span>突破耗时</span><b>${fmtYears(t.days,t.years)}</b><em>期间不获得修为</em></div>
-      <div><span>验证战斗</span><b>${esc(battleMain(t.battle))}</b><em>${esc(battleSub(t.battle)||'突破验证副本')}</em></div>
-      <div><span>失败代价</span><b class="bad">修为倒退 1 层</b><em>连续失败会累计记录</em></div>
+      <div><span>${esc(L('成功率','Success rate'))}</span><b>${pctText(t.rate.base)}${t.rate.limit?' → '+pctText(t.rate.max):''}</b><em>${t.rate.limit?esc(L('基础 → 满配（'+t.rate.limit+' 件辅材）','Base → max ('+t.rate.limit+' optional mats)')):esc(L('无辅材','No optional mats'))}</em></div>
+      <div><span>${esc(L('突破耗时','Breakthrough time'))}</span><b>${esc(fmtYears(t.days,t.years))}</b><em>${esc(L('期间不获得修为','No exp gained during it'))}</em></div>
+      <div><span>${esc(L('验证战斗','Validation battle'))}</span><b>${esc(battleMain(t.battle))}</b><em>${esc(battleSub(t.battle)||L('突破验证副本','Breakthrough validation battle'))}</em></div>
+      <div><span>${esc(L('失败代价','Failure penalty'))}</span><b class="bad">${esc(L('修为倒退 1 层','Lose 1 layer of exp'))}</b><em>${esc(L('连续失败会累计记录','Consecutive failures are recorded'))}</em></div>
     </div>`;
-    if(methods)extra+=`<div class="rmethods"><span>突破方式</span>${methods}</div>`;
+    if(methods)extra+=`<div class="rmethods"><span>${esc(L('突破方式','Breakthrough method'))}</span>${methods}</div>`;
   }
-  var reward=rewardText(t.rewards);
-  if(reward)extra+=`<div class="rreward"><span>突破奖励</span>${esc(reward)}</div>`;
-  var gapLine=gap?('还差 <b>'+gap+'</b> 修为'):'修为已满';
-  var title=String(t.label||'').replace(/（境界突破）$/,'');
-  var titleHtml=t.version_locked?`<b><span data-loc="raw">${esc(title)}</span></b>`:`<b>${esc(title)}</b>`;
-  var noteText=t.version_locked?L('更高境界暂未开放，需游戏后续版本解锁；当前已达本版本进度上限。', 'Higher realms are locked until a future game version. You have reached this version\'s cultivation cap.'):(t.note||'');
+  var reward=rewardHtml(t.rewards);
+  if(reward)extra+=`<div class="rreward"><span>${esc(L('突破奖励','Breakthrough rewards'))}</span>${reward}</div>`;
+  var gapLine=gap?L('还差 '+gap+' 修为','Exp needed: '+gap):L('修为已满','Exp full');
+  var rawTitle=String(t.label||'').replace(/（境界突破）|（阶段突破）| · 已达开放上限$/,'');
+  var titleHtml=`<b><span data-loc="raw">${esc(rawTitle)}</span>${t.kind==='cap'&&!t.version_locked?esc(' · '+L('已达开放上限','Open cap reached')):''}</b>`;
+  var noteText=t.version_locked?L('更高境界暂未开放，需游戏后续版本解锁；当前已达本版本进度上限。','Higher realms are locked until a future game version. You have reached this version\'s cultivation cap.'):phaseNoteText(t);
   return `<div class="rtarget k-${t.kind}">
-    <div class="rt-head"><span class="rt-kind">${kind}</span>${titleHtml}
-      <span class="rt-exp">${gapLine}</span></div>
+    <div class="rt-head"><span class="rt-kind">${esc(kind)}</span>${titleHtml}
+      <span class="rt-exp">${esc(gapLine)}</span></div>
     ${rows?`<div class="rt-mats">${rows}</div>`:`<div class="rt-none">${esc(noteText)}</div>`}
     ${extra}
     ${(rows&&noteText&&t.kind!=='realm')?`<div class="rt-note">${esc(noteText)}</div>`:''}
@@ -285,12 +321,12 @@ function auxHtml(){
     var attrText=x.attrs.map(function(a){return a.text}).join('、');
     return `<label class="raux-i${on?' on':''}${full?' full':''}">
       <input type="checkbox" data-id="${x.id}"${on?' checked':''}${full?' disabled':''}>
-      <span class="raux-name">${esc(x.name)}</span>
+      <span class="raux-name" data-loc="raw">${esc(x.name)}</span>
       <span class="raux-bonus">+${x.bonus}%</span>
-      <span class="raux-owned${x.owned?'':' none'}">${x.owned?'持有 '+x.owned:'未持有'}</span>
-      ${attrText?`<span class="raux-attrs">${esc(attrText)}</span>`:''}
-      ${x.has?'':'<span class="raux-warn">无来源</span>'}
-      ${x.src?`<span class="raux-src">${esc(x.src)}</span>`:''}
+      <span class="raux-owned${x.owned?'':' none'}">${esc(x.owned?L('持有 '+x.owned,'Owned: '+x.owned):L('未持有','Not owned'))}</span>
+      ${attrText?`<span class="raux-attrs" data-loc="raw">${esc(attrText)}</span>`:''}
+      ${x.has?'':'<span class="raux-warn">'+esc(L('无来源','No source'))+'</span>'}
+      ${x.src?`<span class="raux-src" data-loc="raw">${esc(x.src)}</span>`:''}
     </label>`;
   }).join('');
   var agg={},order=[];
@@ -307,13 +343,13 @@ function auxHtml(){
   });
   return `<div class="raux" data-limit="${limit}">
     <div class="raux-head">
-      <b>助道灵物</b>
-      <span>最多选 ${limit||'?'} 件，成功率和属性只在本次突破生效</span>
-      <div class="raux-sum">已选 <b>${selected.length}</b>/${limit||'?'} · ${base}% + ${sum}% = <b class="ok">${Math.min(100,base+sum)}%</b><em>满配 ${max}%</em></div>
+      <b>${esc(L('助道灵物','Optional materials'))}</b>
+      <span>${esc(L('最多选 '+(limit||'?')+' 件，成功率和属性只在本次突破生效','Select up to '+(limit||'?')+' items; success rate and attribute bonuses apply only to this breakthrough'))}</span>
+      <div class="raux-sum">${esc(L('已选','Selected'))} <b>${selected.length}</b>/${limit||'?'} · ${base}% + ${sum}% = <b class="ok">${Math.min(100,base+sum)}%</b> <em>${esc(L('满配 '+max+'%','Max '+max+'%'))}</em></div>
     </div>
     <div class="raux-list">${rows}</div>
-    ${totals.length?`<div class="raux-total">属性合计：${esc(totals.join('、'))}</div>`:''}
-    <div class="raux-tip">优先带已持有、加成高的；缺的辅材可在下方材料图鉴筛「本境界辅材」查获取途径。</div>
+    ${totals.length?`<div class="raux-total">${esc(L('属性合计：','Total attributes: '))}<span data-loc="raw">${esc(totals.join(L('、',', ')))}</span></div>`:''}
+    <div class="raux-tip">${esc(L('优先带已持有、加成高的；缺的辅材可在下方材料图鉴筛「本境界辅材」查获取途径。','Prioritize optional materials you own with higher bonuses; filter the material catalog below by realm optional materials to find sources.'))}</div>
   </div>`;
 }
 function bindAux(){
@@ -348,73 +384,81 @@ function effectChips(row){
     if(u.kind==='realm'){text=L('境界突破必需 ×','Realm breakthrough required ×')+qty;cls='need'}
     else if(u.kind==='phase'){text=L('阶段突破必需 ×','Phase breakthrough required ×')+qty;cls='need'}
     else if(u.kind==='optional'){
-      var bonusText='成功率 +'+(u.bonus||0)+'%';
+      var bonusText=L('成功率 +','Success rate +')+(u.bonus||0)+'%';
       if(!seen[bonusText]){seen[bonusText]=1;list.push({text:bonusText,cls:'bonus'})}
       (u.attrs||[]).forEach(function(attr){
-        if(attr.text&&!seen[attr.text]){seen[attr.text]=1;list.push({text:attr.text,cls:'attr'})}
+        if(attr.text&&!seen[attr.text]){seen[attr.text]=1;list.push({text:attr.text,cls:'attr',raw:true})}
       });
       return;
     }
     if(text&&!seen[text]){seen[text]=1;list.push({text:text,cls:cls})}
   });
-  if(!list.length)list.push({text:'未在突破配置中使用',cls:'none'});
-  return list.map(function(x){return '<span class="reff '+x.cls+'">'+esc(x.text)+'</span>'}).join('');
+  if(!list.length)list.push({text:L('未在突破配置中使用','Not used in breakthrough config'),cls:'none'});
+  return list.map(function(x){return '<span class="reff '+x.cls+'"'+(x.raw?' data-loc="raw"':'')+'>'+esc(x.text)+'</span>'}).join('');
+}
+
+function stealText(steal){
+  var m=/(\d+(?:\.\d+)?)\s*%/.exec(steal.detail||'');
+  var rate=m?m[1]:'?';
+  return L('基础成功率 '+rate+'%（需 NPC 持有），被发现会降低好感与声望',
+    'Base success rate '+rate+'% (requires an NPC to hold the item); if discovered, affinity and reputation decrease');
 }
 
 function matCard(row){
   var q=qcls(row.quality);
   var used=matUse(row);
-  var sources=groupSources(row.sources,true)||'<span class="rmuted">暂无正常获取途径</span>';
+  var sources=groupSources(row.sources,true)||'<span class="rmuted">'+esc(L('暂无正常获取途径','No normal source available'))+'</span>';
   var avail=[];
-  avail.push('背包 <b>'+row.owned+'</b>');
-  if(row.held&&row.held.length)avail.push('NPC：'+row.held.map(function(h){return esc(h.name)+'×'+h.count}).join('、'));
-  else avail.push('NPC 持有：无');
-  if(row.auction&&row.auction.length)avail.push('本期拍卖：'+row.auction.map(function(a){return esc(a.venue)+'×'+a.qty}).join('、'));
-  else avail.push('本期拍卖：未刷出');
+  avail.push(esc(L('背包','Bag'))+' <b>'+row.owned+'</b>');
+  if(row.held&&row.held.length)avail.push('NPC: <span data-loc="raw">'+row.held.map(function(h){return esc(h.name)+'×'+h.count}).join(L('、',', '))+'</span>');
+  else avail.push(esc(L('NPC 持有：无','NPC holding: none')));
+  if(row.auction&&row.auction.length)avail.push(esc(L('本期拍卖','Current auction'))+': <span data-loc="raw">'+row.auction.map(function(a){return esc(a.venue)+'×'+a.qty}).join(L('、',', '))+'</span>');
+  else avail.push(esc(L('本期拍卖：未刷出','Current auction: not listed')));
   var srcKinds=[];
   (row.sources||[]).forEach(function(s){
-    var k=s.kind==='steal'?'':KIND[s.kind];
+    var k=s.kind==='steal'?'':kindText(s.kind);
     if(k&&srcKinds.indexOf(k)<0)srcKinds.push(k);
   });
   var badges='';
-  if(row.current)badges+=`<span class="rm-badge need">当前缺 ${Math.max(0,(row.need||1)-row.owned)}</span>`;
-  if(row.optional)badges+=`<span class="rm-badge optional">本境界辅材</span>`;
-  if(row.owned>0)badges+=`<span class="rm-badge have">持有 ${row.owned}</span>`;
+  if(row.current)badges+=`<span class="rm-badge need">${esc(L('当前缺 '+Math.max(0,(row.need||1)-row.owned),'Missing '+Math.max(0,(row.need||1)-row.owned)))}</span>`;
+  if(row.optional)badges+=`<span class="rm-badge optional">${esc(L('本境界辅材','Realm optional mat'))}</span>`;
+  if(row.owned>0)badges+=`<span class="rm-badge have">${esc(L('持有 '+row.owned,'Owned '+row.owned))}</span>`;
   var bonus=(row.used||[]).filter(function(u){return u.kind==='optional'})[0];
   if(bonus){
     var attrText=(bonus.attrs||[]).map(function(a){return a.text}).join('、');
-    badges+=`<span class="rm-badge bonus" title="${esc(attrText)}">+${bonus.bonus||0}%</span>`;
+    badges+=`<span class="rm-badge bonus" title="${esc(attrText)}" data-loc="raw">+${bonus.bonus||0}%</span>`;
   }
-  if(row.auction&&row.auction.length)badges+=`<span class="rm-badge auction">本期拍卖</span>`;
-  if(row.held&&row.held.length)badges+=`<span class="rm-badge steal">NPC持有</span>`;
+  if(row.auction&&row.auction.length)badges+=`<span class="rm-badge auction">${esc(L('本期拍卖','In auction'))}</span>`;
+  if(row.held&&row.held.length)badges+=`<span class="rm-badge steal">${esc(L('NPC持有','NPC holding'))}</span>`;
   if((row.sources||[]).some(function(s){return s.kind==='monster'})){
     var isSpawned=!!SPAWNED[row.id];
     badges+=`<span class="rm-badge ${isSpawned?'spawn':'nospawn'}">${esc(isSpawned?L('妖兽已刷新','Monsters spawned'):L('妖兽未刷新','Monsters unspawned'))}</span>`;
   }
-  if(!row.has_source)badges+=`<span class="rm-badge none">无来源</span>`;
-  else if(row.best_conf==='official')badges+=`<span class="rm-badge official">官方途径</span>`;
-  else badges+=`<span class="rm-badge derived">反推途径</span>`;
-  var warn=row.has_source?'':`<div class="rwarn">游戏当前没有标注这件材料的正常获取途径${row.held&&row.held.length?'；有 NPC 持有，可尝试索要或偷窃':'，可能尚未投放'}。</div>`;
+  if(!row.has_source)badges+=`<span class="rm-badge none">${esc(L('无来源','No source'))}</span>`;
+  else if(row.best_conf==='official')badges+=`<span class="rm-badge official">${esc(L('官方途径','Official source'))}</span>`;
+  else badges+=`<span class="rm-badge derived">${esc(L('反推途径','Derived source'))}</span>`;
+  var warn=row.has_source?'':`<div class="rwarn">${esc(row.held&&row.held.length?L('游戏当前没有标注这件材料的正常获取途径；有 NPC 持有，可尝试索要或偷窃。','The game does not mark a normal source for this material; some NPCs hold it, so try asking or stealing.'):L('游戏当前没有标注这件材料的正常获取途径，可能尚未投放。','The game does not mark a normal source for this material; it may not be obtainable yet.'))}</div>`;
   var steal=(row.sources||[]).filter(function(s){return s.kind==='steal'})[0];
   var qname=qnameOf(row.quality);
+  var nameHtml=(row.name&&row.name!=='未识别物品')?`<span class="rm-name" data-loc="raw">${hi(row.name,state.q||'')}</span>`:`<span class="rm-name">${esc(L('未识别物品','Unknown item'))}</span>`;
   return `<details class="rmat ${row.current?'current':''}" data-id="${row.id}">
     <summary>
       <span class="rm-dot ${q}" title="${esc(qname)}"></span>
-      <span class="rm-name"${rawLoc(row.name,'未识别物品')}>${hi(row.name,state.q||'')}</span>
+      ${nameHtml}
       ${qname?`<span class="rm-quality ${q}">${esc(qname)}</span>`:''}
-      <span class="rm-type">${esc(row.type_label||'')}</span>
-      <span class="rm-used">${esc(used[0]||'')}</span>
-      <span class="rm-src" title="获取途径">${esc(srcKinds.join(' · ')||'无正常来源')}</span>
+      <span class="rm-type" data-loc="raw">${esc(row.type_label||'')}</span>
+      <span class="rm-used" data-loc="raw">${esc(used[0]||'')}</span>
+      <span class="rm-src" title="${esc(L('获取途径','Source types'))}">${esc(srcKinds.join(' · ')||L('无正常来源','No normal source'))}</span>
       <span class="rm-badges">${badges}</span>
     </summary>
     <div class="rmbody">
-      ${entities.button('realm',row.name,LANG==='en'?'Details':'查看关联')}
+      ${entities.button('realm',row.name,L('查看关联','Details'))}
       ${row.desc?`<div class="rmdesc" data-loc="raw">${esc(row.desc)}</div>`:''}
-      <div class="rmline"><b>用途</b><div class="rtags">${used.map(function(u){return '<span class="rtag">'+esc(u)+'</span>'}).join('')}</div></div>
-      <div class="rmline"><b>效果</b><div class="reffs">${effectChips(row)}</div></div>
-      <div class="rmline"><b>获取途径</b><div class="rsrcs">${sources||'<span class="rmuted">暂无记录</span>'}</div></div>
-      ${steal?`<div class="rmline"><b>偷窃</b><span class="rmuted">${esc(steal.detail||'')}，被发现会掉好感/声望</span></div>`:''}
-      <div class="rmline"><b>当前</b><span class="rmuted">${avail.join(' ｜ ')}</span></div>
+      <div class="rmline"><b>${esc(L('用途','Used for'))}</b><div class="rtags">${used.map(function(u){return '<span class="rtag" data-loc="raw">'+esc(u)+'</span>'}).join('')}</div></div>
+      <div class="rmline"><b>${esc(L('效果','Effects'))}</b><div class="reffs">${effectChips(row)}</div></div>
+      <div class="rmline"><b>${esc(L('获取途径','Sources'))}</b><div class="rsrcs">${sources||'<span class="rmuted">'+esc(L('暂无记录','No records'))+'</span>'}</div></div>
+      ${steal?`<div class="rmline"><b>${esc(L('偷窃','Steal'))}</b><span class="rmuted">${esc(stealText(steal))}</span></div>`:''}
+      <div class="rmline"><b>${esc(L('当前','Current'))}</b><span class="rmuted">${avail.join(' | ')}</span></div>
       ${warn}
     </div>
   </details>`;
@@ -446,10 +490,10 @@ function renderMats(){
     return (b.current?1:0)-(a.current?1:0)||(Number(a.realm)-Number(b.realm))||
       (Number(a.type)-Number(b.type))||(Number(b.quality)-Number(a.quality))||(a.id-b.id);
   });
-  host.innerHTML=picked.length?picked.map(matCard).join(''):'<div class="empty">没有符合条件的材料</div>';
+  host.innerHTML=picked.length?picked.map(matCard).join(''):'<div class="empty">'+esc(L('没有符合条件的材料','No matching materials'))+'</div>';
   if(state.expandAll)document.querySelectorAll('#realm-mats .rmat').forEach(function(d){d.open=true});
-  var expand=$('realm-expand');if(expand)expand.textContent=state.expandAll?'收起全部':'展开全部';
-  var count=$('realm-count');if(count)count.textContent='显示 '+picked.length+' / '+rows.length;
+  var expand=$('realm-expand');if(expand)expand.textContent=state.expandAll?L('收起全部','Collapse all'):L('展开全部','Expand all');
+  var count=$('realm-count');if(count)count.textContent=L('显示 ','Showing ')+picked.length+' / '+rows.length;
   document.querySelectorAll('#realm-filters .chip').forEach(function(btn){
     btn.classList.toggle('on',btn.id==='realm-only'?!!selectedRealm:btn.dataset.filter===state.filter);
   });
@@ -458,7 +502,7 @@ function renderMats(){
     var realmName='';
     (m.realms||[]).forEach(function(r){if(Number(r.id)===selectedRealm)realmName=r.name});
     only.style.display=selectedRealm?'':'none';
-    if(selectedRealm)only.innerHTML=esc(realmName)+' <i>×</i>';
+    if(selectedRealm)only.innerHTML='<span data-loc="raw">'+esc(realmName)+'</span> <i>×</i>';
   }
 }
 
@@ -478,16 +522,16 @@ function renderRoadmap(m){
         var isLocked=!!(info.vreq&&Number(info.vreq)>major);
         var cls=(lid===Number(current)?'now':(rank[String(lid)]<rank[current]?'past':''))+(isLocked?' locked':'');
         var mat=(phase.mats||[]).map(function(x){return ((m.byId||{})[x.id]||{}).name||'未识别'}).join('、');
-        var tip=phase.name+' '+(info.layer||'')+' 层 · 修为 '+(info.exp||0)+(mat?' · 阶段材料：'+mat:'');
+        var tip=L(phase.name+' '+(info.layer||'')+' 层 · 修为 '+(info.exp||0)+(mat?' · 阶段材料：'+mat:''),phase.name+' layer '+(info.layer||'')+' · exp '+(info.exp||0)+(mat?' · phase mats: '+mat:''));
         if(isLocked)tip+=' · '+L('需版本 '+info.vreq+' 解锁','Requires version '+info.vreq);
-        return `<i class="rdot ${cls}" title="${esc(tip)}"></i>`;
+        return `<i class="rdot ${cls}" title="${esc(tip)}" data-loc="raw"></i>`;
       }).join('');
-      return `<div class="rphase"><span>${esc(phase.name)}</span><div class="rdots">${dots}</div></div>`;
+      return `<div class="rphase"><span data-loc="raw">${esc(phase.name)}</span><div class="rdots">${dots}</div></div>`;
     }).join('');
     var isNow=Number(realm.id)===Number((m.realm||{}).id);
     return `<button type="button" class="rmap-realm${isNow?' now':''}" data-realm="${realm.id}">
-      <div class="rr-name">${esc(realm.name)}${isNow?'<em>当前</em>':''}</div>
-      <div class="rr-sub">${realm.days?(fmtYears(realm.days,realm.years)+' 突破'):'版本上限'}</div>
+      <div class="rr-name"><span data-loc="raw">${esc(realm.name)}</span>${isNow?'<em>'+esc(L('当前','Now'))+'</em>':''}</div>
+      <div class="rr-sub">${realm.days?esc(L('突破耗时 '+fmtYears(realm.days,realm.years),'Breakthrough: '+fmtYears(realm.days,realm.years))):esc(L('版本上限','Version cap'))}</div>
       <div class="rr-phases">${phases}</div>
     </button>`;
   }).join('');
@@ -495,35 +539,38 @@ function renderRoadmap(m){
 
 function miniRow(title,block,meta){
   var rows=(block.materials||[]).map(matNeedRow).join('');
+  var note=phaseNoteText(Object.assign({kind:'phase'},block));
   return `<div class="rmini">
     <div class="rmini-head"><b>${esc(title)}</b><span>${meta||''}</span></div>
-    ${rows?`<div class="rt-mats">${rows}</div>`:''}
-    ${block.note?`<div class="rt-note">${esc(block.note)}</div>`:''}
+    ${rows?`<div class="rt-mats">${rows}</div>`:`<div class="rt-note">${esc(note)}</div>`}
+    ${rows?`<div class="rt-note">${esc(note)}</div>`:''}
   </div>`;
 }
 
 function renderRealm(){
   var host=$('realm');if(!host)return;
   var m=DATA.modules.realm;
-  if(!m||!m.ok){host.innerHTML=sourceHtml(m||{})+'<div class="empty">暂无可用的境界数据，请确认存档已导出。</div>';return}
+  if(!m||!m.ok){host.innerHTML=sourceHtml(m||{})+'<div class="empty">'+esc(L('暂无可用的境界数据，请确认存档已导出。','No cultivation data available. Export the save first.'))+'</div>';return}
   var byId={};(m.materials||[]).forEach(function(row){byId[row.id]=row});m.byId=byId;
 
   var phaseLayers=(m.phase&&m.phase.layers)||[];
   var layerIndex=phaseLayers.indexOf(m.layer.id);
   var layerNo=layerIndex>=0?layerIndex+1:(m.layer.layer||1);
+  var lastText=m.last?L(' · 上次突破 '+m.last.years+' 年（护法 '+m.last.friends+' 位）',' · Last breakthrough: '+m.last.years+' years ('+m.last.friends+' allies)'):'';
+  var failText=(m.failure&&m.failure.streak)?L(' · 连续失败 '+m.failure.streak+' 次',' · '+m.failure.streak+' consecutive failures'):'';
   var hero=`<div class="rhero">
     <div class="rhero-main">
-      <div class="rrealm">${esc(m.realm.name||'')} <span>${esc(m.phase.name||'')}</span>
-        <em>${layerNo} / ${phaseLayers.length||'?'} 层</em></div>
-      <div class="rexp"><b>修为</b> ${m.exp} / ${m.need||'?'}</div>
+      <div class="rrealm"><span data-loc="raw">${esc(m.realm.name||'')}</span> <span data-loc="raw">${esc(m.phase.name||'')}</span>
+        <em>${layerNo} / ${phaseLayers.length||'?'} ${esc(L('层','layers'))}</em></div>
+      <div class="rexp"><b>${esc(L('修为','Exp'))}</b> ${m.exp} / ${m.need||'?'}</div>
       <div class="rbar"><i style="width:${m.pct}%"></i></div>
-      <div class="rmeta">积攒修为 ${m.reserve} / ${m.reserve_limit||'?'}${m.last?` · 上次突破 ${m.last.years} 年（护法 ${m.last.friends} 位）`:''}${m.failure&&m.failure.streak?` · 连续失败 ${m.failure.streak} 次`:''}</div>
+      <div class="rmeta">${esc(L('积攒修为 ','Reserve exp '))}${m.reserve} / ${m.reserve_limit||'?'}${esc(lastText)}${esc(failText)}</div>
     </div>
   </div>`;
 
   var sp=m.spirit||{},spc=sp.config||{};
-  var spiritLine=`<div class="rspirit"><span class="rs-ic">灵</span>永久灵眼 ${sp.permanent_count||0} 个（已吸 ${sp.permanent_exp||0}/${sp.permanent_total||0}）<i>·</i>本轮灵眼 ${sp.cycle_count||0} 个`+
-    (spc.total?`<i>·</i>每眼 ${spc.total} 修为、每次拖动 ${spc.drag} 修为`:'')+`</div>`;
+  var spiritLine=`<div class="rspirit"><span class="rs-ic">${esc(L('灵','Qi'))}</span>${esc(L('永久灵眼 '+(sp.permanent_count||0)+' 个（已吸 '+(sp.permanent_exp||0)+'/'+(sp.permanent_total||0)+'）','Permanent spots: '+(sp.permanent_count||0)+' (absorbed '+(sp.permanent_exp||0)+'/'+(sp.permanent_total||0)+')'))}<i>·</i>${esc(L('本轮灵眼 '+(sp.cycle_count||0)+' 个','Current-cycle spots: '+(sp.cycle_count||0)))}`+
+    (spc.total?`<i>·</i>${esc(L('每眼 '+spc.total+' 修为 · 每次拖动 '+spc.drag+' 修为',spc.total+' exp per spot · '+spc.drag+' exp per drag'))}`:'')+`</div>`;
   var counts={all:(m.materials||[]).length,current:0,optional:0,sourced:0,unsourced:0,available:0};
   (m.materials||[]).forEach(function(row){
     if(row.current)counts.current++;
@@ -538,13 +585,14 @@ function renderRealm(){
   if(next.kind!=='realm'){
     var laterRows=[];
     if(next.kind==='layer'&&m.phase_preview){
-      laterRows.push(miniRow('阶段突破',m.phase_preview,'修为满 + 阶段材料'));
+      laterRows.push(miniRow(L('阶段突破','Phase breakthrough'),m.phase_preview,esc(L('修为满 + 阶段材料','Full exp + phase materials'))));
     }
     if(m.preview){
       var pr=m.preview.rate||{};
       var prepTitle=m.preview.locked?L('本境界突破（后续版本开放 · 提前备料）','Realm breakthrough (future version · prepare ahead)'):L('本境界突破（提前准备）','Realm breakthrough (prepare ahead)');
-      laterRows.push(miniRow(prepTitle,m.preview,
-        '成功率 '+pctText(pr.base||0)+' → 满配 '+pctText(pr.max||0)+' · '+fmtYears(m.preview.days,m.preview.years)));
+      var prepMeta=L('成功率 '+pctText(pr.base||0)+' → 满配 '+pctText(pr.max||0)+' · '+fmtYears(m.preview.days,m.preview.years),
+        'Success rate '+pctText(pr.base||0)+' → max '+pctText(pr.max||0)+' · '+fmtYears(m.preview.days,m.preview.years));
+      laterRows.push(miniRow(prepTitle,m.preview,esc(prepMeta)));
       laterRows.push(auxHtml());
     }
     if(laterRows.length){
@@ -553,35 +601,35 @@ function renderRealm(){
     }
   }
 
-  var hint=next.version_locked?L('当前版本上限','Version cap'):({layer:'只差修为',phase:'修为 + 阶段材料',realm:'修为 + 材料 + 验证战斗',cap:'当前上限'}[next.kind||'']||'');
+  var hint=next.version_locked?L('当前版本上限','Version cap'):({layer:L('只差修为','Exp only'),phase:L('修为 + 阶段材料','Exp + phase materials'),realm:L('修为 + 材料 + 验证战斗','Exp + materials + validation battle'),cap:L('当前上限','Current cap')}[next.kind||'']||'');
   host.innerHTML=sourceHtml(m)+hero+
     `<div class="rsec rsec-top"><h2>${esc(L('突破目标','Breakthrough target'))}</h2><span class="rsec-hint">${esc(hint)}</span></div>`+
     targetHtml(next)+monsterHtml(m.monsters)+spiritLine+(next.kind==='realm'?auxHtml():'')+later+
-    `<div class="rsec"><h2>材料图鉴</h2><span class="rsec-hint" id="realm-count"></span></div>
+    `<div class="rsec"><h2>${esc(L('材料图鉴','Material catalog'))}</h2><span class="rsec-hint" id="realm-count"></span></div>
      <div class="rtools">
-       <input id="realm-q" class="rsearch" type="search" placeholder="搜索材料名、用途或来源，例如：金火丹砂 / 拍卖 / 天宗论剑" value="${esc(state.q||'')}">
+       <input id="realm-q" class="rsearch" type="search" placeholder="${esc(L('搜索材料名、用途或来源','Search material, use or source'))}" value="${esc(state.q||'')}">
        <div class="chips" id="realm-filters">
-         <button type="button" class="chip" data-filter="all">全部 <i>${counts.all}</i></button>
-         <button type="button" class="chip" data-filter="current">当前缺口 <i>${counts.current}</i></button>
-         <button type="button" class="chip" data-filter="optional">本境界辅材 <i>${counts.optional}</i></button>
-         <button type="button" class="chip" data-filter="sourced">有来源 <i>${counts.sourced}</i></button>
-         <button type="button" class="chip" data-filter="unsourced">无来源 <i>${counts.unsourced}</i></button>
-         <button type="button" class="chip" data-filter="available">当前可拿 <i>${counts.available}</i></button>
-         <button type="button" class="chip" id="realm-only" data-filter="realm">本境界 <i>×</i></button>
-         <button type="button" class="chip action" id="realm-expand">展开全部</button>
+         <button type="button" class="chip" data-filter="all">${esc(L('全部','All'))} <i>${counts.all}</i></button>
+         <button type="button" class="chip" data-filter="current">${esc(L('当前缺口','Current gaps'))} <i>${counts.current}</i></button>
+         <button type="button" class="chip" data-filter="optional">${esc(L('本境界辅材','Realm optional'))} <i>${counts.optional}</i></button>
+         <button type="button" class="chip" data-filter="sourced">${esc(L('有来源','Sourced'))} <i>${counts.sourced}</i></button>
+         <button type="button" class="chip" data-filter="unsourced">${esc(L('无来源','Unsourced'))} <i>${counts.unsourced}</i></button>
+         <button type="button" class="chip" data-filter="available">${esc(L('当前可拿','Available'))} <i>${counts.available}</i></button>
+         <button type="button" class="chip" id="realm-only" data-filter="realm">${esc(L('本境界','This realm'))} <i>×</i></button>
+         <button type="button" class="chip action" id="realm-expand">${esc(L('展开全部','Expand all'))}</button>
        </div>
-       <span class="rtools-note">点击境界卡片可只看该境界材料</span>
+       <span class="rtools-note">${esc(L('点击境界卡片可只看该境界材料','Click a realm card to filter its materials'))}</span>
      </div>
      <div class="rmats" id="realm-mats"></div>
      <details class="rfold">
-       <summary>境界路线图 <em>共 ${counts.all} 件突破材料</em></summary>
+       <summary>${esc(L('境界路线图','Realm roadmap'))} <em>${esc(L('共 '+counts.all+' 件突破材料',counts.all+' breakthrough materials'))}</em></summary>
        <div class="rfold-body"><div class="rmap">${renderRoadmap(m)}</div></div>
      </details>
       <details class="rfold">
-        <summary>规则说明 <em>突破类型、来源标记与成功率</em></summary>
-        <div class="rfold-body"><div class="tip">${esc(L('升层只看修为；阶段突破要修为满 + 当前阶段所列材料；境界突破要修为满 + 当前境界所列材料并进入验证战斗，失败会倒退 1 层修为。材料列表内所有物品均须各自满足数量并逐项扣除，件数随配置自动派生（不固定为 1 件或 4 件）。若走特殊免材料体质路线，以游戏内突破面板为准。','Layer ups only need exp. Phase/realm breakthroughs need full exp plus ALL listed materials (each with its required count, consumed per item), not a fixed 1 or 4 items. Special material-free paths follow the in-game panel.'))}<br>
+        <summary>${esc(L('规则说明','Rules'))} <em>${esc(L('突破类型、来源标记与成功率','Breakthrough types, source tags and success rate'))}</em></summary>
+        <div class="rfold-body"><div class="tip">${esc(L('升层只看修为；阶段突破要修为满 + 当前阶段所列材料；境界突破要修为满 + 当前境界所列材料并进入验证战斗，失败会倒退 1 层修为。材料列表内所有物品均须各自满足数量并逐项扣除，件数随配置自动派生（不固定为 1 件或 4 件）。魔修天赋「魔破天关」类效果在魔气达标时可免阶段突破材料（境界突破不免），以游戏内突破面板为准。','Layer ups only need exp. Phase breakthroughs need full exp plus all listed phase materials; realm breakthroughs need full exp, realm materials and a validation battle, with failure rolling back 1 layer of exp. Every listed material must meet its required count and is consumed item by item. Demonic material-free effects waive phase materials once demonic qi meets the threshold (not realm breakthroughs); follow the in-game panel.'))}<br>
         ${esc(L('版本上限由配置决定：目标层的 version_required 不超过当前游戏主版本（CURRENT_GAME_REALM_VERSION）才可继续升层/突破；化神后若配置新增境界行与层，会自动接入，不受 NPC 配招常量 VERSION_EFFECTIVE_REALM_LIMIT 限制。','Version cap is derived from layer version_required vs CURRENT_GAME_REALM_VERSION, never from the NPC skill-picking constant VERSION_EFFECTIVE_REALM_LIMIT.'))}<br>
-        材料来源标记：「官方」是游戏内标注的获取途径；「拍卖 / 赛事 / 镇劫 / 秘宝 / 商店 / 奇遇」是从掉落表反推出来的具体玩法；「缺来源」表示当前配置没有正常获取途径，可能尚未投放。<br>
+        ${esc(L('材料来源标记：「官方」是游戏内标注的获取途径；「拍卖 / 赛事 / 镇劫 / 秘宝 / 商店 / 奇遇」是从掉落表反推出来的具体玩法；「缺来源」表示当前配置没有正常获取途径，可能尚未投放。','Source tags: Official means marked in game; Auction / Tournament / World Boss / Exploration / Shop / Event are derived from drop tables; No source means no normal route is configured and it may not be obtainable yet.'))}<br>
         ${esc(L('成功率按配置推算（基础成功率 + 辅材加成；游戏内还会叠加气运属性、局外效果与护法等修正，上限取常量 REALM_BREAKTHROUGH_SUCCESS_RATE_MAX）。偷窃需要 NPC 恰好持有该物品。助道灵物的属性加成只在本次突破生效。','Success rate shown = base + selected optional bonuses; in-game luck attribute, out-of-game effects and allies also apply. Optional-material attribute buffs last only for that breakthrough.'))}</div></div>
       </details>`;
 
@@ -616,8 +664,8 @@ document.addEventListener('click',function(e){
   var name=btn.getAttribute('data-quest');
   var key=btn.getAttribute('data-module')||'quest';
   if(!window.PROGRESS_GOTO||!window.PROGRESS_GOTO(key,name)){
-    btn.textContent='未启用';
-    setTimeout(function(){btn.textContent=MOD_LABEL[key]||'任务页'},1500);
+    btn.textContent=L('未启用','Unavailable');
+    setTimeout(function(){btn.textContent=modLabel(key)},1500);
   }
 });
 registerSearch('realm',module=>(module.materials||[]).map(row=>row.name));

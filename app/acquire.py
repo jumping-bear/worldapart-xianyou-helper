@@ -104,7 +104,7 @@ def _attr_name(ctx, attr_id):
     return names.get(str(attr_id)) or names.get(attr_id) or "未识别属性"
 
 
-def _attr_level_in_ctx(ctx, attr_id):
+def _attr_base_level_in_ctx(ctx, attr_id):
     info = (ctx.get("attrs") or {}).get(str(attr_id))
     if isinstance(info, dict) and info.get("level") is not None:
         return _int(info.get("level"))
@@ -123,6 +123,17 @@ def _attr_level_in_ctx(ctx, attr_id):
     level, _next = interact_attr_level(
         levels, exp, (ctx.get("attr_level_realms") or {}).get(str(attr_id)), ctx.get("realm") or 0)
     return level
+
+
+def _attr_level_in_ctx(ctx, attr_id):
+    """有效探索属性等级：ctx.eval_attr_max 为真时对齐 EvaluationLevel 取全探索属性最高等级。"""
+    level = _attr_base_level_in_ctx(ctx, attr_id)
+    if level is None or not ctx.get("eval_attr_max"):
+        return level
+    levels = [base_level for info in (ctx.get("attrs") or {}).values()
+              if isinstance(info, dict) and info.get("level") is not None
+              for base_level in [_int(info.get("level"))]]
+    return max([level] + levels)
 
 
 def _attr_left_info(ctx, left_node):

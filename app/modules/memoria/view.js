@@ -1,5 +1,6 @@
 /* 留影石（忆海回溯）：留影 / 结缘 / 奇遇留影 / 故交往事 / 红尘。 */
 (function(){
+const L=(zh,en)=>window.XY_LANG==='en'?en:zh;
 const STATE_KEY='worldapart.memoria.v1';
 const DEFAULTS={view:'shooting',q:'',state:'',sort:'gap',realm:'',sub:''};
 const VIEWS=[['shooting','留影'],['bonds','结缘'],['adventure','奇遇留影'],['friends','故交往事'],['questCg','红尘'],['unseen','未看过']];
@@ -10,6 +11,7 @@ function save(){store.set(STATE_KEY,ui)}
 function n(v){const x=Number(v);return Number.isFinite(x)?x:0}
 function pct(a,b){return b>0?Math.round(a*100/b):0}
 function badge(text,cls){return `<span class="badge ${cls||''}">${esc(text)}</span>`}
+function rawHtml(text){return text?`<span data-loc="raw">${esc(text)}</span>`:''}
 function avatarHtml(name,src){
  const initial=esc(String(name||'?').slice(0,1));
  if(!src)return `<span class="mem-avatar">${initial}</span>`;
@@ -38,15 +40,16 @@ function stateMatch(got,viewed){
 function unlockChips(seg){
  const u=seg.unlock||{},chips=[];
  if(seg.got){
-  if(u.quality)chips.push(`<span class="mem-chip">${esc(u.quality)}</span>`);
+  if(u.quality)chips.push(`<span class="mem-chip">${rawHtml(u.quality)}</span>`);
   return chips.length?`<span class="mem-unlock">${chips.join('')}</span>`:'';
  }
- if(u.entry)chips.push(`<span class="mem-chip route">${esc(u.tag||'灵影')}·留影石</span>`);
- if(u.after)chips.push(`<span class="mem-chip need">前置 ${esc(u.after)}</span>`);
- if(n(u.intimacy)>0)chips.push(`<span class="mem-chip need">好感 ≥${n(u.intimacy)}</span>`);
- if(n(u.stamina)>0)chips.push(`<span class="mem-chip">精力 ${n(u.stamina)}</span>`);
- if(u.quest)chips.push(`<span class="mem-chip quest">支线·${esc(u.quest_name||'未识别支线')}</span>`);
- if(u.reachable===false)chips.push(`<span class="mem-chip block">当前版本无入口</span>`);
+ // 配置篇名/标签（stateTagName、前置段 title）独立 data-loc=raw 节点，UI 标签用 L 输出完整英文。
+ if(u.entry)chips.push(`<span class="mem-chip route">${rawHtml(u.tag||'灵影')}${L('·留影石',' · Memoria')}</span>`);
+ if(u.after)chips.push(`<span class="mem-chip need">${L('前置 ','Prereq: ')}${rawHtml(u.after)}</span>`);
+ if(n(u.intimacy)>0)chips.push(`<span class="mem-chip need">${L('好感 ≥ ','Intimacy ≥ ')}${n(u.intimacy)}</span>`);
+ if(n(u.stamina)>0)chips.push(`<span class="mem-chip">${L('精力 ','Stamina ')}${n(u.stamina)}</span>`);
+ if(u.quest)chips.push(`<span class="mem-chip quest">${L('支线·','Quest: ')}${u.quest_name?rawHtml(u.quest_name):esc(L('未识别支线','Unknown quest'))}</span>`);
+ if(u.reachable===false)chips.push(`<span class="mem-chip block">${L('当前版本无入口','No entry in current version')}</span>`);
  return chips.length?`<span class="mem-unlock">${chips.join('')}</span>`:'';
 }
 // 下一段留影：按段序取第一个未收录的，条件直接摊在角色摘要行，不用展开。
@@ -55,17 +58,24 @@ function nextSeg(card){
 }
 // 当前入口存在且满足互动要求（好感/前置/次数）才算本月可做留影
 function activeOk(card){return !!card.active_title&&card.active_ready!==false}
+function activeNoteText(note){
+ return String(note||'').split(' · ').filter(Boolean).map(part=>{
+  const m=part.match(/好感未达 (\d+)/);
+  if(m)return L(`好感未达 ${m[1]}`,`Intimacy below ${m[1]}`);
+  return L(part,part==='前置留影互动未完成'?'Prerequisite interaction not completed':part==='该留影次数已用完'?'Attempt limit reached':part);
+ }).join(' · ');
+}
 function nextUnlockLine(card){
  const seg=nextSeg(card);if(!seg)return '';
  const u=seg.unlock||{},bits=[];
- if(u.after)bits.push('前置 '+u.after);
- if(n(u.intimacy)>0)bits.push('好感≥'+n(u.intimacy));
- if(n(u.stamina)>0)bits.push('精力 '+n(u.stamina));
- if(u.quest)bits.push('支线·'+(u.quest_name||'未识别支线'));
- if(u.reachable===false)bits.push('当前版本无入口');
- return `<span class="mem-next"><b>下一段</b>${esc(seg.title||'')}`+
-  (seg.hint?`<i>${esc(seg.hint)}</i>`:'')+
-  (bits.length?`<em>${esc(bits.join(' / '))}</em>`:'')+`</span>`;
+ if(u.after)bits.push(`${L('前置 ','Prereq: ')}${rawHtml(u.after)}`);
+ if(n(u.intimacy)>0)bits.push(`${L('好感≥','Intimacy ≥ ')}${n(u.intimacy)}`);
+ if(n(u.stamina)>0)bits.push(`${L('精力 ','Stamina ')}${n(u.stamina)}`);
+ if(u.quest)bits.push(`${L('支线·','Quest: ')}${u.quest_name?rawHtml(u.quest_name):esc(L('未识别支线','Unknown quest'))}`);
+ if(u.reachable===false)bits.push(L('当前版本无入口','No entry in current version'));
+ return `<span class="mem-next"><b>${L('下一段','Next')}</b>${rawHtml(seg.title)}`+
+  (seg.hint?`<i data-loc="raw">${esc(seg.hint)}</i>`:'')+
+  (bits.length?`<em>${bits.join(' / ')}</em>`:'')+`</span>`;
 }
 
 function initMemoria(){
@@ -80,7 +90,7 @@ function initMemoria(){
  const activeCount=activeCards.length,activeFirst=activeCards[0];
  // 本月没有入口时不能再说“入口已激活、点此查看”，否则会把人带进空列表。
  const activeCard=activeCount
-  ? `<div class="card mem-click" id="memactive"><div class="k">本月可做</div><div class="v">${activeCount}<small>${esc(activeFirst.name)}·留影${esc(activeFirst.active_title)} 等 · 点此查看</small></div></div>`
+   ? `<div class="card mem-click" id="memactive"><div class="k">本月可做</div><div class="v">${activeCount}<small>${rawHtml(activeFirst.name)}${L('·留影',' · Memoria ')}${rawHtml(activeFirst.active_title)}${L(' 等 · 点此查看',' etc. · click to view')}</small></div></div>`
   : `<div class="card"><div class="k">本月可做</div><div class="v">0<small>本月暂无入口 · 每月刷新后重抽</small></div></div>`;
  $('memoria').innerHTML=sourceHtml(m)+`
   <div class="mem-cards">
@@ -102,9 +112,9 @@ function initMemoria(){
   </div>
   <div id="memresult" class="mem-result"></div>
   <div id="memlist"></div>
-  <details class="mem-help"><summary>留影规则：解锁条件与刷新逻辑</summary>
-   <div class="mem-tip"><b>激活条件</b>：留影按前置段 / 好感 / 精力 / 支线解锁，没有按天数冷却。游戏里偶尔看不到留影石入口，通常是精力不足（入口要求 10）、前置互动段未完成，个别角色还需要好感 30 / 60。</div>
-   <div class="mem-tip"><b>为什么做完一段不立刻出下一段</b>：NPC 每月只保留一个特殊互动入口（留影石就是其中之一），完成后入口会立刻清空，要等下一次每月刷新（游戏内月份切换）重新抽取；所以下一段不一定下个月就出现，也不是卡住。</div>
+  <details class="mem-help"><summary>${esc(L('留影规则：解锁条件与刷新逻辑','Memory rules: unlock conditions & refresh'))}</summary>
+   <div class="mem-tip"><b>${esc(L('激活条件','Unlock conditions'))}</b>：${esc(L('留影按前置段 / 好感 / 精力 / 支线解锁，没有按天数冷却。游戏里偶尔看不到留影石入口，通常是精力不足（入口要求 10）、前置互动段未完成，个别角色还需要好感 30 / 60。','Memories unlock by prior stages, intimacy, stamina and side quests — not a daily cooldown. A missing entry usually means stamina below 10, unfinished prerequisite stages, or intimacy below 30 / 60 for certain companions.'))}</div>
+   <div class="mem-tip"><b>${esc(L('为什么做完一段不立刻出下一段','Why the next stage is not available immediately'))}</b>：${esc(L('NPC 每月只保留一个特殊互动入口（留影石就是其中之一），完成后入口会立刻清空，要等下一次每月刷新（游戏内月份切换）重新抽取；所以下一段不一定下个月就出现，也不是卡住。','An NPC keeps only one special interaction entry per month (memory is one of them). Completing it clears the entry until the next monthly redraw (in-game month change), so the next stage may not appear next month and is not stuck.'))}</div>
   </details>
   `;
  syncTabs();renderFilters();renderList();
@@ -218,12 +228,13 @@ function renderList(){
 function activeLine(card){
  if(!card)return '';
  if(card.active_title){
-  const ok=activeOk(card),text='当前入口：留影 '+card.active_title+(!ok&&card.active_note?`（${card.active_note}）`:'');
-  return `<span class="mem-active${ok?'':' is-other'}">${esc(text)}</span>`;
+  const ok=activeOk(card);
+  return `<span class="mem-active${ok?'':' is-other'}">${L('当前入口：留影 ','Current entry: Memoria ')}${rawHtml(card.active_title)}${!ok&&card.active_note?L(`（${activeNoteText(card.active_note)}）`,` (${activeNoteText(card.active_note)})`):''}</span>`;
  }
  if(card.got>=card.total)return '';
  const cls=card.active_other?' is-other':' is-off';
- const text=card.active_other?'当前入口是其它互动 · 留影等下次每月刷新':'本月无留影入口 · 每月刷新后重新抽取';
+ const text=card.active_other?L('当前入口是其它互动 · 留影等下次每月刷新','Current entry is another interaction · check Memoria after next monthly refresh')
+  :L('本月无留影入口 · 每月刷新后重新抽取','No Memoria entry this month · redraws after monthly refresh');
  return `<span class="mem-active${cls}">${esc(text)}</span>`;
 }
 
@@ -233,14 +244,14 @@ function shootingCard(card,q){
  const next=nextSeg(card);
  const cls=card.got===card.total?' is-done':(activeOk(card)?' has-active':(card.got>0?' has-got':''));
  const segs=(card.segs||[]).map(seg=>`<div class="mem-seg${seg.got?' on':''}">
-   <span class="mem-segname">留影 ${esc(seg.title||'')}</span>${seg.got?'':(seg.active?'<span class="mem-chip active">本月入口</span>':'')}${seg.got?'':(next&&seg.id===next.id?'<span class="mem-chip next">下一段</span>':'')}${stateBadge(seg.got,seg.viewed)}
-   ${seg.date?`<span class="mem-date">收录 ${esc(seg.date)}</span>`:''}
+   <span class="mem-segname">${L('留影 ','Memory ')}${rawHtml(seg.title)}</span>${seg.got?'':(seg.active?`<span class="mem-chip active">${L('本月入口','This month\'s entry')}</span>`:'')}${seg.got?'':(next&&seg.id===next.id?`<span class="mem-chip next">${L('下一段','Next')}</span>`:'')}${stateBadge(seg.got,seg.viewed)}
+   ${seg.date?`<span class="mem-date">${L('收录 ','Collected ')}${esc(seg.date)}</span>`:''}
    ${unlockChips(seg)}
-   ${seg.got?'':`<span class="mem-hint">${esc(seg.hint||'尚无记忆')}</span>`}
+   ${seg.got?'':`<span class="mem-hint" data-loc="raw">${esc(seg.hint||'尚无记忆')}</span>`}
   </div>`).join('');
  return `<details class="mem-npc${cls}"${open?' open':''}><summary>
    ${avatarHtml(card.name,card.avatar)}
-   <span class="mem-id"><span class="mem-name">${hi(card.name,q)}${card.pet?badge('灵宠','dao'):''}${card.layer?badge(card.layer):''}${unseen>0?badge(`未看 ${unseen}`,'warn'):''}${card.blocked>0?badge(`未开放 ${card.blocked} 段`,'off'):''}</span>
+   <span class="mem-id"><span class="mem-name" data-loc="raw">${hi(card.name,q)}</span>${card.pet?badge(L('灵宠','Spirit pet'),'dao'):''}${card.layer?badge(card.layer):''}${unseen>0?badge(L(`未看 ${unseen}`,`Unseen ${unseen}`),'warn'):''}${card.blocked>0?badge(L(`未开放 ${card.blocked} 段`,`Locked ${card.blocked} stages`),'off'):''}</span>
     <span class="mem-sub">${esc(card.title||'暂无称号')}${card.last?` · 最近收录 ${esc(card.last)}`:''}${card.reachable<card.total?` · 当前可达 ${card.reachable}/${card.total}`:''}</span>
     <span class="mem-plan">${activeLine(card)}${nextUnlockLine(card)}</span>
     <span class="mem-bar"><i style="width:${pct(card.got,card.total)}%"></i></span></span>
@@ -270,17 +281,18 @@ function renderShooting(q){
  const sum=(list,key)=>list.reduce((total,card)=>total+n(card[key]),0);
  const section=(title,list,cls)=>{
   if(!list.length)return '';
-  return `<div class="mem-section ${cls}"><div class="mem-section-head">${title}<em>${list.length}</em>`+
-   `<span>${sum(list,'got')}/${sum(list,'total')} 段已收录</span></div>`+
-   list.map(card=>shootingCard(card,q)).join('')+`</div>`;
- };
- // 默认视角按“已有留影 / 尚未收录”分段；筛选或其它排序时平铺，避免分组标题与筛选结果打架。
- const grouped=ui.state===''&&ui.sort==='gap';
- const body=cards.length?(grouped
-   ?section('已有留影',withGot,'has')+section('尚未收录',noneGot,'none')
-   :cards.map(card=>shootingCard(card,q)).join(''))
-  :`<div class="empty">没有符合条件的留影角色</div>`;
- $('memresult').textContent=`留影：${cards.length} 位角色（已有留影 ${withGot.length} 位）· 合计 ${sum(cards,'total')} 段，已收录 ${sum(cards,'got')} 段`;
+   return `<div class="mem-section ${cls}"><div class="mem-section-head">${title}<em>${list.length}</em>`+
+    `<span>${L(`${sum(list,'got')}/${sum(list,'total')} 段已收录`,`${sum(list,'got')}/${sum(list,'total')} collected`)}</span></div>`+
+    list.map(card=>shootingCard(card,q)).join('')+`</div>`;
+  };
+  // 默认视角按“已有留影 / 尚未收录”分段；筛选或其它排序时平铺，避免分组标题与筛选结果打架。
+  const grouped=ui.state===''&&ui.sort==='gap';
+  const body=cards.length?(grouped
+    ?section(L('已有留影','With memoria'),withGot,'has')+section(L('尚未收录','Not yet collected'),noneGot,'none')
+    :cards.map(card=>shootingCard(card,q)).join(''))
+   :`<div class="empty">${L('没有符合条件的留影角色','No matching memoria characters')}</div>`;
+  $('memresult').textContent=L(`留影：${cards.length} 位角色（已有留影 ${withGot.length} 位）· 合计 ${sum(cards,'total')} 段，已收录 ${sum(cards,'got')} 段`,
+   `Memoria: ${cards.length} characters (${withGot.length} with memoria) · ${sum(cards,'total')} segments, ${sum(cards,'got')} collected`);
  $('memlist').innerHTML=body;
 }
 
@@ -302,7 +314,7 @@ function renderBonds(q){
   <span class="mem-pct">${row.got?'已收录':'未收录'}<small>${row.got?(row.viewed?'已看过':'未看过'):'待结缘'}</small></span>
  </summary><div class="mem-segs"><div class="mem-seg${row.got?' on':''}">
   <span class="mem-segname">${esc(row.title||'结缘影像')}</span>${stateBadge(row.got,row.viewed)}
-  ${row.got?'':`<span class="mem-hint">${esc(row.hint||'尚无记忆 · 历经后于此显现')}</span>`}
+  ${row.got?'':`<span class="mem-hint" data-loc="raw">${esc(row.hint||'尚无记忆 · 历经后于此显现')}</span>`}
  </div></div></details>`).join(''):`<div class="empty">没有符合条件的结缘角色</div>`;
 }
 
@@ -339,7 +351,7 @@ function cgBranchHtml(node,q){
  const subTitle=node.option_label&&node.title&&node.title!==node.option_label?node.title:'';
  return `<div class="mem-cg-branch${node.got?' on':''}">
   <div class="mem-cg-bline"><span class="mem-cg-opt">${esc(label)}</span>${subTitle?`<span class="mem-cg-btitle" data-loc="raw">${hi(subTitle,q)}</span>`:''}${stateBadge(node.got,node.viewed)}${node.got&&node.date?`<span class="mem-date">${esc(node.date)}</span>`:''}</div>
-  ${!node.got&&node.hint?`<div class="mem-cg-bhint">${esc(node.hint)}</div>`:''}
+  ${!node.got&&node.hint?`<div class="mem-cg-bhint"><span data-loc="raw">${esc(node.hint)}</span></div>`:''}
  </div>`;
 }
 function cgMainHtml(node,childrenOf,q){
@@ -347,7 +359,7 @@ function cgMainHtml(node,childrenOf,q){
  const desc=node.summary||node.quote||'';
  return `<div class="mem-cg-unit">
   <div class="mem-cg-node${node.got?' on':''}">
-   <div class="mem-cg-line"><span class="mem-cg-title">${hi(node.title,q)}</span>${stateBadge(node.got,node.viewed)}${node.got&&node.date?`<span class="mem-date">收录 ${esc(node.date)}</span>`:''}${!node.got&&node.hint?`<span class="mem-cg-hint">${esc(node.hint)}</span>`:''}</div>
+   <div class="mem-cg-line"><span class="mem-cg-title">${hi(node.title,q)}</span>${stateBadge(node.got,node.viewed)}${node.got&&node.date?`<span class="mem-date">收录 ${esc(node.date)}</span>`:''}${!node.got&&node.hint?`<span class="mem-cg-hint"><span data-loc="raw">${esc(node.hint)}</span></span>`:''}</div>
    ${desc?`<div class="mem-cg-desc" data-loc="raw">${hi(desc,q)}</div>`:''}
   </div>
   ${children.length?`<div class="mem-cg-branches">${children.map(b=>cgBranchHtml(b,q)).join('')}</div>`:''}
