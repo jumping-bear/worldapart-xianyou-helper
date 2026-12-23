@@ -104,7 +104,16 @@ def _eval_check(check, ctx):
     elif kind == "sect_rep":
         cur = ctx["sect_rep"]
         raw_ok = _cmp(op, cur, need)
-    elif kind in ("phase", "realm"):
+    elif kind == "phase":
+        # ISIL PlayerExprSpace.CultivatePhase：返回玩家当前层对应的阶段 id（如 31=结丹初期），
+        # 不能拿境界 id（1=炼气/3=结丹）去和阶段 id（31）比大小。
+        layer_ph = ctx.get("layer_phase") or {}
+        cur = _int(layer_ph.get(str(_int(ctx.get("layer"))), 0), 0) or None
+        po = ctx.get("phase_order") or {}
+        need_cmp = po.get(str(need)) if po and str(need) in po else need
+        cur_cmp = (po.get(str(cur)) if cur and str(cur) in po else cur)
+        raw_ok = None if (cur is None or cur_cmp is None or need_cmp is None) else _cmp(op, cur_cmp, need_cmp)
+    elif kind == "realm":
         cur = ctx["player_realm"]
         raw_ok = _cmp(op, cur, need)
     elif kind == "layer":
@@ -162,7 +171,13 @@ def _eval_check(check, ctx):
         cur_text = sect_names.get(str(_int(ctx.get("sect_id")))) or "未加入宗门"
     elif cur is None:
         cur_text = "未知"
-    elif kind in ("phase", "realm", "npc_realm"):
+    elif kind == "phase":
+        cur_text = (ctx.get("phase_names") or {}).get(str(_int(cur))) or "未识别阶段"
+        phase_need_name = (ctx.get("phase_names") or {}).get(str(need))
+        if phase_need_name:
+            text = ("修为达到「%s」" % phase_need_name) if op == "≥" \
+                else ("修炼阶段 %s「%s」" % (op, phase_need_name))
+    elif kind in ("realm", "npc_realm"):
         cur_text = _realm_name(ctx, cur) or ("未识别境界" if kind != "npc_realm" else "境界未知")
     elif kind == "attr" or is_level:
         cur_text = "Lv%d" % cur
@@ -174,10 +189,15 @@ def _eval_check(check, ctx):
     else:
         cur_text = str(cur)
 
+    clean_pos = text if kind == "phase" or "未识别" in str(check.get("pos_text") or "") \
+        else (check.get("pos_text") or text)
+    clean_neg = ("不满足：" + text) if "未识别" in str(check.get("neg_text") or "") \
+        else (check.get("neg_text") or text)
+
     gap = ""
     if ok is False:
         if neg and kind.startswith("quest_"):
-            gap = "目前已经%s" % (check.get("pos_text") or text)
+            gap = "目前已经%s" % clean_pos
         elif neg:
             gap = text
         elif kind in ("quest_done", "quest_hold", "quest_accepted", "quest_active",
@@ -187,8 +207,7 @@ def _eval_check(check, ctx):
             gap = ("%s（当前 %s）" % (text, cur_text)) if cur_text else text
     return {"kind": kind, "text": text, "need": need, "cur": cur,
             "cur_text": cur_text, "ok": ok, "gap": gap, "neg": neg,
-            "pos_text": check.get("pos_text") or text,
-            "neg_text": check.get("neg_text") or text}
+            "pos_text": clean_pos, "neg_text": clean_neg}
 
 
 def _eval_tree(tree, ctx):
@@ -407,7 +426,9 @@ def scan(obj, meta_obj, state=None):
         "sect_id": _int(player.get("current_sect_id")),
         "sect_names": meta_obj.get("sect_names") or {},
         "npc_realms": npc_realms,
-        "phases": phases,
+        "phases": phases, "layer_phase": meta_obj.get("layer_phase") or {},
+        "phase_names": meta_obj.get("phase_names") or {},
+        "phase_order": meta_obj.get("phase_order") or {},
         "realms": realms,
     }
     egg_notes = meta_obj.get("egg_notes") or []
@@ -442,9 +463,18 @@ def scan(obj, meta_obj, state=None):
                 "eval": ev,
             })
         reasons = []
-        if realm_ids and player_realm and player_realm not in realm_ids:
-            reasons.append("境界已过（这条支线限%s）" % "/".join(
-                realms.get(str(value)) or "未识别境界" for value in realm_ids))
+        # realm_id_list 是适用境界列表，不等于“不在列表就已错过”：
+        # 玩家境界低于列表最低境界时属于「条件不足（尚未达到开启境界）」，绝不判永久错过；
+        # 高于列表时也不凭空推断失效，交给正常触发/接取条件判定。
+        min_realm_need = 0
+        if realm_ids and player_realm and player_realm < min(realm_ids):
+            min_realm_need = min(realm_ids)
+            realm_gap = "境界达到「%s」（当前 %s）" % (
+                realms.get(str(min_realm_need)) or "未识别境界",
+                realms.get(str(player_realm)) or "当前境界")
+            cond_fail = (realm_gap + "；" + cond_fail) if cond_fail else realm_gap
+            if cond_ok is None:
+                cond_ok = False
         if giver_id and giver_id in retired:
             reasons.append("委托人%s已退隐" % (giver.get("name") or ""))
         space_closed = bool(location.get("realm") and player_realm
@@ -501,7 +531,7 @@ def scan(obj, meta_obj, state=None):
             "acq_dialogue": quest.get("acq_dialogue"),
             "acq_flows": quest.get("acq_flows") or [],
             "objectives": quest.get("objectives") or [],
-            "realm_ids": realm_ids,
+            "realm_ids": realm_ids, "realm_min_need": min_realm_need,
             "space_closed": space_closed,
             "npc_retired": bool(giver_id and giver_id in retired),
             "unreachable": bool(reasons),
@@ -705,8 +735,9 @@ def scan(obj, meta_obj, state=None):
                 missed_names.append(cur["name"])
         if blocked is not None:
             row["unreachable"] = True
-            row["unreachable_text"] = "前置「%s」无法再接：%s" % (blocked["name"],
-                                                               blocked["unreachable_text"])
+            raw_reason = blocked["unreachable_text"] or ""
+            root_reason = raw_reason.rsplit("：", 1)[-1] if raw_reason.startswith("前置") else raw_reason
+            row["unreachable_text"] = "前置「%s」无法再接：%s" % (blocked["name"], root_reason)
             row["blocked_by"] = blocked["name"]
         elif missed is not None:
             row["branch_missed"] = True
@@ -790,7 +821,11 @@ def scan(obj, meta_obj, state=None):
             # 上一环没做完时，后面的属性/境界条件还没轮到，不能显示成“条件不足已解锁”。
             label = STATUS_WAIT
         elif row["cond_ok"] is False:
-            label = STATUS_WAIT if row["trigger_text"] else STATUS_COND
+            # 手动找 NPC/对话选项接取但属性门槛未够 → 条件不足；
+            # 自动传音/场景触发 → 未触发；配置写死「当前版本暂不开放接取」属版本未开放。
+            disabled_now = "暂不开放接取" in (row.get("cond_fail_text") or "")
+            manual_entry = bool(row.get("acq_option")) and not row.get("auto_only")
+            label = (STATUS_COND if manual_entry and not disabled_now else STATUS_WAIT)
         elif row["record_gap"]:
             label = STATUS_WAIT
         elif row["gate_pending"]:
@@ -854,6 +889,8 @@ def scan(obj, meta_obj, state=None):
             hint = "先完成%s；还差：%s" % (
                 _ref_label(row["prev_name"], row.get("prev")),
                 row["cond_fail_text"] or row["cond_text"])
+        elif row["cond_ok"] is False and "暂不开放接取" in (row.get("cond_fail_text") or ""):
+            hint = "当前版本配置暂未开放接取（不是属性条件不够）"
         elif row["cond_ok"] is False:
             hint = "还差：%s" % (row["cond_fail_text"] or row["cond_text"])
         elif row["record_gap"]:

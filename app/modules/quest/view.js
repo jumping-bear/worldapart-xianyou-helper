@@ -4,7 +4,7 @@ const L=(zh,en)=>window.XY_LANG==='en'?en:zh;
 const KEY='worldapart.quest.story.v4';
 const STATUS={done:'已完成',doing:'进行中',submitted:'待提交',failed:'已失败',abandoned:'已放弃',ready:'可接取',opened:'已开启',cond:'条件不足',wait:'未触发（需满足条件）',unpicked:'未选分支',missed:'已错过',legacy:'已废弃'};
 const FILTERS=[['all','全部'],['ready','可接取'],['opened','已开启'],['doing','进行中'],['submitted','待提交'],
-  ['wait','未触发'],['cond','条件不足'],['unverified','旧版/待确认'],['unpicked','未选分支'],
+  ['wait','未触发'],['cond','条件不足'],['chain_wait','前置未解锁'],['unverified','旧版/待确认'],['unpicked','未选分支'],
   ['missed','已错过'],['failed','失败/放弃'],['done','已完成']];
 // 章节顺序与配色来自配置表（境界表），新增境界不用改代码
 
@@ -110,10 +110,15 @@ function initQuest(){
  const query=()=>(state.q||'').trim().toLowerCase();
  const match=r=>!query()||hay(r).includes(query());
  const matchStatus=(r,st)=>{
-   const cur=st===undefined?state.status:st;
-   return cur==='all'||(cur==='unverified'?!!(r.entry_unverified||r.legacy)&&!r.done
-     :(cur==='ready'?sk(r)==='ready'&&!r.entry_unverified
-       :(cur==='failed'?['failed','abandoned'].indexOf(sk(r))>=0:sk(r)===cur)));
+   const cur=st===undefined?state.status:st,k=sk(r);
+   if(cur==='all')return true;
+   if(cur==='unverified')return !!(r.entry_unverified||r.legacy)&&!r.done;
+   if(cur==='ready')return k==='ready'&&!r.entry_unverified;
+   if(cur==='failed')return ['failed','abandoned'].indexOf(k)>=0;
+   if(cur==='chain_wait')return k==='wait'&&!!(r.prev&&!r.prev_done);
+   if(cur==='cond')return k==='cond'&&!r.entry_unverified;
+   if(cur==='wait')return k==='wait'&&!r.entry_unverified&&!(r.prev&&!r.prev_done);
+   return k===cur;
  };
  const passStatus=r=>matchStatus(r);
  const lineQueryMatch=line=>!!query()&&lineText(line).includes(query());

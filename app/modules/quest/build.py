@@ -563,10 +563,12 @@ def _cond_leaf(node, npcs, quest_names=None, attr_names=None, realms=None,
             return {"kind": "layer", "need": need, "text": text,
                     "pos_text": text, "neg_text": "不满足：%s" % text}
         if index in ("修炼阶段", "境界"):
+            # ISIL 已证实「修炼阶段」返回阶段 id（2=炼气中期、31=结丹初期），与境界 id 不同。
             kind = "phase" if index == "修炼阶段" else "realm"
-            realm_name = (realms or {}).get(str(need))
-            # 修炼阶段 id 本身就是境界 id；统一说“境界达到”，别让玩家猜“阶段”是什么。
-            text = ("境界达到「%s」" % realm_name) if realm_name else "未识别境界"
+            label = (globals().get("_PHASE_NAMES", {}).get(str(need)) if kind == "phase"
+                     else (realms or {}).get(str(need))) or ""
+            text = (("修为达到「%s」" % label) if kind == "phase" else ("境界达到「%s」" % label)) \
+                if label else "未识别阶段"
             return {"kind": kind, "need": need, "text": text,
                     "pos_text": text, "neg_text": "不满足：%s" % text}
         if index == "灵石":
@@ -601,15 +603,17 @@ def _cond_leaf(node, npcs, quest_names=None, attr_names=None, realms=None,
             return {"kind": "joined_sect", "need": 1, "text": text,
                     "pos_text": text, "neg_text": neg, "op": op}
         if subject.get("kind") in ("realm", "phase"):
-            realm_name = (realms or {}).get(str(need))
-            if realm_name:
+            phase_label = (globals().get("_PHASE_NAMES", {}).get(str(need)) if subject.get("kind") == "phase"
+                           else (realms or {}).get(str(need))) or ""
+            if phase_label:
                 # 玩家境界只有 ≥ 才说“境界达到”；= / < 等比较保留原符号，不能误读。
                 if op == "≥":
-                    text = "境界达到「%s」" % realm_name
+                    text = ("修为达到「%s」" % phase_label) if subject.get("kind") == "phase" \
+                        else ("境界达到「%s」" % phase_label)
                 else:
-                    text = "%s %s %s" % (subject["label"], op, realm_name)
+                    text = "%s %s %s" % (subject["label"], op, phase_label)
             else:
-                text = "未识别境界"
+                text = "未识别阶段" if subject.get("kind") == "phase" else "未识别境界"
         elif subject.get("kind") == "npc_realm":
             realm_name = (realms or {}).get(str(need))
             if realm_name:
@@ -1280,6 +1284,7 @@ def build_quests(tables):
     realms = build_realms(tables)
     layer_phases = _build_layer_phases(tables)
     phase_names = _build_phase_names(tables)
+    globals()["_PHASE_NAMES"] = phase_names
     place_names = sorted(((info.get("name") or "", space_id) for space_id, info in spaces.items()
                           if len(info.get("name") or "") >= 2), key=lambda pair: -len(pair[0]))
     # 剧情型委托人不在存档场景列表里，用人物小传里的地名推断常驻地。
