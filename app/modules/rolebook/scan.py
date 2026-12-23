@@ -342,7 +342,7 @@ def enrich(module, meta_obj, state=None):
                 tid = _int(item.get("id"))
                 info = talent_meta.get(str(tid)) or {}
                 merged.append({"id": tid,
-                               "name": info.get("name") or ("天赋 %s" % tid),
+                               "name": info.get("name") or "未识别天赋",
                                "unlocked": bool(item.get("unlocked"))})
             if merged:
                 npc["talents"] = merged

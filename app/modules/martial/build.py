@@ -194,7 +194,7 @@ def build(tables):
             item = tier_item(sub.get("skill_id"))
             item["need"] = _int(sub.get("element_count"))
             if not item["name"]:
-                warnings.append("真意技能 %s 缺少名称" % item["skill"])
+                warnings.append("有真意技能缺少名称配置")
             tiers.append(item)
         tiers.sort(key=lambda item: (item["need"], item["skill"]))
         if book:

@@ -302,7 +302,7 @@ def scan_martial(obj, meta, state=None):
             "type": target_type,
             "kind": {1: "功法", 2: "心法"}.get(target_type, "未知卷册（待识别）"),
             "target": target_id,
-            "name": (target or {}).get("name") or ("卷册 #%s" % target_id),
+            "name": (target or {}).get("name") or "未识别物品",
             "known": bool(target),
             "count": _int(node.get("count"), 1),
             "comprehend": _int(node.get("comprehend_value")),

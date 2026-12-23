@@ -154,7 +154,7 @@ def scan_event(obj, meta):
             exp = _event_int(raw_attrs.get(_event_int(attr_id)))
         level, next_exp = _attr_level(info.get("levels") or [], exp)
         attrs[str(attr_id)] = {
-            "name": info.get("name") or ("探索属性 %s" % attr_id),
+            "name": info.get("name") or "未识别属性",
             "exp": exp, "level": level, "next": next_exp,
             "desc": info.get("desc") or "",
         }

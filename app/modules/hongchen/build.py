@@ -479,7 +479,7 @@ def _expr_gate(node, npcs, quest_names=None, quest_types=None):
         if lname == "NPC" and lindex == "好感度至少" and len(nums) >= 2:
             npc_id = nums[0]
             return {"kind": "favor", "npc": npc_id, "need": nums[-1],
-                    "text": "%s好感≥%d" % (npcs.get(npc_id, "NPC %s" % npc_id), nums[-1])}
+                    "text": "%s好感≥%d" % (npcs.get(npc_id) or "未识别角色", nums[-1])}
         if lname == "玩家" and lindex == "灵石":
             return {"kind": "money", "need": need, "text": "灵石≥%d" % need}
         if lname == "玩家" and lindex in ("探索属性等级", "检定探索属性等级"):
@@ -497,7 +497,7 @@ def _expr_gate(node, npcs, quest_names=None, quest_types=None):
         return {"kind": "", "need": need, "text": "属性≥%d" % need}
     if name == "NPC" and index == "好感度至少" and len(nums) >= 2:
         return {"kind": "favor", "npc": nums[0], "need": nums[1],
-                "text": "%s好感≥%d" % (npcs.get(nums[0], "NPC %s" % nums[0]), nums[1])}
+                "text": "%s好感≥%d" % (npcs.get(nums[0]) or "未识别角色", nums[1])}
     if name in ("等于", "EQ", "==") and nums:
         return {"kind": "", "need": nums[-1], "text": "＝%d" % nums[-1]}
     text = index or name
@@ -568,7 +568,7 @@ def _gate_from_condition(cond_row, npcs, grey_text="", quest_names=None, cond_op
             symbol = {"GE": "≥", "GT": ">", "LT": "＜", "EQ": "＝"}[op]
             if token == "REALM":
                 # 境界门槛里的数字是境界 id（2 = 筑基期），不是属性值，不能写成「境界≥2」。
-                realm_name = realms.get(str(digits)) or ("境界%d" % digits)
+                realm_name = realms.get(str(digits)) or "未识别境界"
                 text, kind, need = "境界 %s %s" % (symbol, realm_name), "realm", digits
             else:
                 attr_name = _ATTR_TOKEN.get(token, "")
@@ -687,7 +687,7 @@ def build_hongchen(tables):
     type_names, hongchen_types = {}, set()
     for row in _rows(tables.get("tbquesttype")):
         if isinstance(row, dict) and row.get("id") is not None:
-            label = _text(row.get("text")) or ("类型 %s" % row["id"])
+            label = _text(row.get("text")) or "未识别类型"
             type_names[_int(row["id"])] = label
             if "红尘" in label:
                 hongchen_types.add(_int(row["id"]))
@@ -702,7 +702,7 @@ def build_hongchen(tables):
     for row in _rows(tables.get("tbnpcbasecfg")):
         if isinstance(row, dict) and row.get("id") is not None:
             npcs[_int(row["id"])] = {
-                "name": _text(row.get("npcName")) or _text(row.get("npcTitle")) or ("NPC %s" % row["id"]),
+                "name": _text(row.get("npcName")) or _text(row.get("npcTitle")) or "未识别角色",
                 "portrait": _text(row.get("portraitIcon")) or "",
             }
     conds = {}
@@ -864,7 +864,7 @@ def build_hongchen(tables):
             rewards, attr_gain = _quest_rewards(row, items, drops, flows)
             line_quests.append({
                 "id": qid,
-                "name": _plain(row.get("name")) or ("红尘 %s" % qid),
+                "name": _plain(row.get("name")) or "未识别任务",
                 "desc": _clip(_clean_quest_refs(_plain(row.get("description")), quest_names), 200),
                 "group": group,
                 "prev": prev, "next": [], "depth": 0,

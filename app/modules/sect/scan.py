@@ -181,9 +181,9 @@ def scan(obj, meta_obj, state=None):
 
     position = positions.get(position_id) or {}
     if sect_id and not position:
-        warnings.append("存档职位 %s 未在职位表中找到" % position_id)
+        warnings.append("存档职位未在职位表中找到（可能已随游戏版本调整）")
     if sect_id and sect_id not in sects:
-        warnings.append("存档宗门 %s 未在宗门表中找到" % sect_id)
+        warnings.append("存档宗门未在宗门表中找到（可能已随游戏版本调整）")
     if sect_id == 0 and _int(((player.get("sectComponent") or {}).get(
             "progression_component") or {}).get("applied_sect_id")):
         warnings.append("存档未入宗，但仍有任职申请记录")
@@ -234,7 +234,7 @@ def scan(obj, meta_obj, state=None):
     for pool_id in accepted_ids:
         card = make_card(pool_id)
         if not card:
-            warnings.append("已接委托 %s 未在当前宗门委托池中" % pool_id)
+            warnings.append("有已接委托未在当前宗门委托池中（可能已刷新轮换）")
             continue
         entry = quest_log.get(_int(card["quest"])) or {}
         if not entry:
@@ -268,7 +268,7 @@ def scan(obj, meta_obj, state=None):
             continue
         card = make_card(pool_id)
         if not card:
-            warnings.append("本期委托 %s 未在当前宗门委托池中" % pool_id)
+            warnings.append("有本期委托未在当前宗门委托池中（可能已刷新轮换）")
             continue
         available.append(card)
     available.sort(key=lambda item: (item["locked"], item["difficulty"], item["type"], item["name"]))

@@ -165,8 +165,8 @@ def _eval_gate(gate, ctx):
     if kind == "realm":
         # need 是境界 id（2 = 筑基期），比较玩家当前境界。
         cur = _int(ctx.get("player_realm"))
-        need_name = (ctx.get("realms") or {}).get(str(need)) or ("境界%d" % need)
-        cur_name = (ctx.get("realms") or {}).get(str(cur)) or ("境界%d" % cur)
+        need_name = (ctx.get("realms") or {}).get(str(need)) or "未识别境界"
+        cur_name = (ctx.get("realms") or {}).get(str(cur)) or "未识别境界"
         return cur >= need, "境界 %s/%s" % (cur_name, need_name), cur_name, need_name
     if kind == "phase":
         # need 是阶段 id（2 = 炼气中期），按阶段先后比较，不能拿层号直接比大小。
@@ -356,7 +356,7 @@ def _status_of(quest, code, ctx):
     prev = _int(quest.get("prev"))
     prev_done = (not prev) or (prev in active)
     if not prev_done:
-        fails.append("前置「%s」未完成" % names.get(prev, ("任务 %s" % prev)))
+        fails.append("前置「%s」未完成" % (names.get(prev) or "未识别任务"))
 
     if is_branch and key:
         # 只看"同一个互斥分支组"的兄弟任务，不再扫全表。
@@ -373,7 +373,7 @@ def _status_of(quest, code, ctx):
         if chosen and fork_reached:
             # 优先用玩家实际点选的选项文本（如「言辞支开」），没有则用结果任务名。
             cname = ctx.get("_option_by_target", {}).get((fork, chosen[0])) \
-                or names.get(chosen[0], ("任务 %s" % chosen[0]))
+                or (names.get(chosen[0]) or "未识别任务")
             return "未选此分支", "unpicked", "已选择「%s」" % cname, hints
         if not fork_reached:
             return "未开始", "notstarted", "前置剧情还没走到", hints
@@ -402,7 +402,7 @@ def _remaining(quests, ctx, base, done):
     active = ctx.get("_active") or set()
 
     def qname(qid):
-        return names.get(qid) or ("任务 %s" % qid)
+        return names.get(qid) or "未识别任务"
 
     def entry(quest):
         reason = ""
@@ -561,7 +561,7 @@ def scan(obj, meta_obj, state=None):
     for quest in meta_obj.get("quests") or []:
         qid = _int(quest.get("id"))
         codes[qid] = _int((saved.get(qid) or {}).get("state"), -1) if qid in saved else -1
-        names[qid] = quest.get("name") or ("红尘 %s" % qid)
+        names[qid] = quest.get("name") or "未识别任务"
     branch_members, branch_parent, option_by_target = {}, {}, {}
     for quest in meta_obj.get("quests") or []:
         qid = _int(quest.get("id"))
@@ -639,7 +639,7 @@ def scan(obj, meta_obj, state=None):
                                 "to": option.get("to") or [], "gate": gate, "check": check})
             quests.append({
                 "id": qid,
-                "name": quest.get("name") or ("红尘 %s" % qid),
+                "name": quest.get("name") or "未识别任务",
                 "desc": quest.get("desc") or "",
                 "depth": _int(quest.get("depth"), 1),
                 "prev": _int(quest.get("prev")),

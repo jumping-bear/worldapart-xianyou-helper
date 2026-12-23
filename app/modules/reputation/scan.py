@@ -86,7 +86,7 @@ def scan(obj, meta_obj, state=None):
     known_towns = {_int(town.get("id")) for town in meta_obj.get("towns") or []}
     for town_id, value in city_reputes.items():
         if town_id and town_id not in known_towns:
-            warnings.append("存档城镇声望 %s 未在城镇表中找到" % town_id)
+            warnings.append("存档城镇声望未在城镇表中找到（可能已随游戏版本调整）")
 
     rows = []
     for town in meta_obj.get("towns") or []:
@@ -108,12 +108,11 @@ def scan(obj, meta_obj, state=None):
             entry["state"] = "进行中" if entry["accepted"] else "可接取"
             offers.append(entry)
         if missing:
-            warnings.append("%s 有 %d 条委托不在当前委托池中（%s）"
-                            % (town.get("name") or town_id, len(missing),
-                               "、".join(str(value) for value in missing[:4])))
+            warnings.append("%s 有 %d 条委托不在当前委托池中"
+                            % (town.get("name") or "未识别城镇", len(missing)))
         for task_id in accepted_ids:
             if task_id not in task_ids and task_id not in pool:
-                warnings.append("%s 已接委托 %s 未在委托池中" % (town.get("name") or town_id, task_id))
+                warnings.append("%s 有已接委托未在委托池中" % (town.get("name") or "未识别城镇"))
 
         available = [entry for entry in offers if not entry["accepted"]]
         reputation_gain = sum(_int(entry.get("reputation")) for entry in offers)

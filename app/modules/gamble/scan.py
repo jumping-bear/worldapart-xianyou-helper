@@ -221,7 +221,7 @@ def _odds(template, stone, flesh_rows, bloom_rows, crack_rows, bands, exact_valu
 def _advice(stone, bands, estimate, exact=False):
     if stone.get("exchanged"):
         return {"tone": "good", "code": "done", "priority": 0,
-                "text": "已兑换器胚 %s，这块璞石不会再有后续收益。" % (stone.get("exchanged_name") or stone.get("exchanged_prototype_id"))}
+                "text": "已兑换器胚 %s，这块璞石不会再有后续收益。" % (stone.get("exchanged_name") or "未识别器胚")}
     if stone.get("generation_pending"):
         return {"tone": "info", "code": "pending", "priority": 1,
                 "text": "内容尚未生成，进入赌石界面刮开一次后再来看推算。"}
@@ -352,7 +352,7 @@ def enrich(module, meta_obj, state=None):
                         exchanged_name = embryo.get("name") or ""
         stone_out = dict(stone)
         stone_out.update({
-            "name": template.get("name") or ("璞石 %s" % stone.get("item_id")),
+            "name": template.get("name") or "未识别物品",
             "quality": quality,
             "shape": template.get("shape"),
             "base_price": template.get("base_price"),

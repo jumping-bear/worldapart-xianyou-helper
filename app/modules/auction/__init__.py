@@ -6,7 +6,7 @@ from .scan import builtin_ok, empty, enrich, meta, scan, summary
 
 KEY, LABEL = "auction", "拍卖会"
 KEY, LABEL_EN = "auction", "Auction"
-ORDER, SELECT, SCHEMA = 92, "latest", 1
+ORDER, SELECT, SCHEMA = 92, "latest", 2
 SNAPSHOT = "auction_meta.json"
 TABLES = frozenset({
     "tbauctionvenue", "tbauctionitempool", "tbauctiontactic", "tbauctionloan",

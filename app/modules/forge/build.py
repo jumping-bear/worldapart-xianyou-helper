@@ -27,7 +27,7 @@ def build_forge(tables):
         mid = str(_int(row.get("id")))
         item = items.get(mid) or {}
         materials[mid] = {
-            "name": _text(item.get("itemName")) or ("材料 %s" % mid),
+            "name": _text(item.get("itemName")) or "未识别物品",
             "element": _int(row.get("element_type")),
             "spirit": _int(row.get("spirit_value")),
             "quality": _int(item.get("quality")),
@@ -49,7 +49,7 @@ def build_forge(tables):
         if not isinstance(row, dict) or row.get("id") is None:
             continue
         talents.append({
-            "id": _int(row.get("id")), "name": _text(row.get("name")) or ("天赋 %s" % row["id"]),
+            "id": _int(row.get("id")), "name": _text(row.get("name")) or "未识别天赋",
             "desc": _text(row.get("desc")), "level": _int(row.get("required_level")),
             "cost": _int(row.get("talent_point_cost")), "type": _int(row.get("talent_type")),
             "params": row.get("effect_params") or [],
@@ -91,7 +91,7 @@ def build_forge(tables):
                 "e": _int(eff.get("element_type")), "energy": _int(eff.get("required_energy")),
                 "mat": material_id,
                 "mat_name": (materials.get(str(material_id)) or {}).get("name")
-                or ("材料 %s" % material_id),
+                or "未识别物品",
                 "count": _int(eff.get("material_count"), 1), "sort": _int(eff.get("sort")),
             })
         effects.sort(key=lambda x: x["sort"])
@@ -109,7 +109,7 @@ def build_forge(tables):
             })
         tiers.sort(key=lambda x: x["t"])
         prototypes.append({
-            "id": pid, "name": _text(item.get("itemName")) or ("器胚 %s" % pid),
+            "id": pid, "name": _text(item.get("itemName")) or "未识别物品",
             "realm": _int(item.get("cultivateRealm")),
             "req_cult": _int(item.get("required_cultivation")),
             "quality": _int(item.get("quality")), "slot": _int(row.get("slot_type")),

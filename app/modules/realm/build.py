@@ -153,7 +153,7 @@ def _attr_meta(tables):
     for row in _rows(tables.get("tbattribute")):
         if isinstance(row, dict) and row.get("id") is not None:
             out[_int(row.get("id"))] = {
-                "name": _plain(row.get("name")) or ("属性%s" % row.get("id")),
+                "name": _plain(row.get("name")) or "未识别属性",
                 "format": _int(row.get("format")),
             }
     return out
@@ -167,7 +167,7 @@ def _attr_entries(raw, attr_meta):
         attr_id = _int(entry.get("type"))
         value = entry.get("value")
         info = attr_meta.get(attr_id) or {}
-        name = info.get("name") or ("属性%s" % attr_id)
+        name = info.get("name") or "未识别属性"
         suffix = "%" if info.get("format") == 2 else ""
         number = ("%g" % value) if isinstance(value, (int, float)) else str(value)
         out.append({"id": attr_id, "name": name, "value": value,
@@ -358,9 +358,12 @@ def _sources(tables, material_ids, monster_teams=None):
         if not isinstance(row, dict) or _int(row.get("generate_type")) != 2:
             continue
         realm = _int(row.get("realm_id"))
-        venue = venues.get(realm) or ("境界%s拍卖会" % realm)
+        realm_names = {_int(r.get("id")): _plain(r.get("realm_name"))
+                       for r in _rows(tables.get("tbcultivaterealm")) if isinstance(r, dict)}
+        rname = realm_names.get(realm) or "未识别境界"
+        venue = venues.get(realm) or ("%s拍卖会" % rname)
         for item_id in resolve(row.get("type_param1")):
-            add(item_id, "auction", venue, "境界%s 拍品" % realm)
+            add(item_id, "auction", venue, "%s 拍品" % rname)
 
     # 3) 赛事排名奖励
     for row in _rows(tables.get("tbtournamentreward")):

@@ -67,7 +67,7 @@ def build_talent(tables):
         if not isinstance(row, dict) or row.get("id") is None:
             continue
         talents.append({
-            "id": row["id"], "name": _text(row.get("name")) or ("天赋 %s" % row["id"]),
+            "id": row["id"], "name": _text(row.get("name")) or "未识别天赋",
             "quality": row.get("quality"), "effect": _text(row.get("effect_desc")),
             "category": row.get("category"),
             "category_name": CATEGORY_NAMES.get(str(row.get("category")), ""),

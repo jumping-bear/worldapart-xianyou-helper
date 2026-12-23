@@ -225,7 +225,7 @@ def build(tables):
                    for row in _rows_of(tables, "tbspace")}
 
     # 声望货币：50009=玄一门声望 … 50018=世乐合欢声望；按名称匹配，避免硬编码偏移。
-    sect_names = {_int(row.get("id")): _plain(row.get("sectName")) or ("宗门 %s" % row.get("id"))
+    sect_names = {_int(row.get("id")): _plain(row.get("sectName")) or "未识别宗门"
                   for row in _rows_of(tables, "tbsect")}
     rep_map = {}
     for item_id, name in item_names.items():
@@ -240,7 +240,7 @@ def build(tables):
         level = _int(row.get("position_level"))
         item = {
             "id": position_id,
-            "name": _plain(row.get("position_name")) or ("职位 %s" % position_id),
+            "name": _plain(row.get("position_name")) or "未识别职位",
             "level": level,
             "realm": _int(row.get("required_realm_id")),
             "reputation": _int(row.get("required_sect_reputation")),
@@ -326,7 +326,7 @@ def build(tables):
     warnings = []
     for row in _rows_of(tables, "tbsect"):
         sect_id = _int(row.get("id"))
-        name = _plain(row.get("sectName")) or ("宗门 %s" % sect_id)
+        name = _plain(row.get("sectName")) or "未识别宗门"
         low_npc = _int(row.get("scriptorium_low_npc_id"))
         high_npc = _int(row.get("scriptorium_high_npc_id"))
         exchange = []
@@ -410,7 +410,7 @@ def build(tables):
             quest_id = _int(promo.get("quest_id"))
             promotions.append({
                 "position": position_id,
-                "position_name": position.get("name") or ("职位 %s" % position_id),
+                "position_name": position.get("name") or "未识别职位",
                 "reputation": position.get("reputation", 0),
                 "realm": position.get("realm", 0),
                 "realm_name": realms.get(str(position.get("realm", 0)), ""),

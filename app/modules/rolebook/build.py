@@ -143,7 +143,7 @@ def _breakthroughs(tables):
         days = _int(days)
         if not days:
             continue
-        target = realm_name.get(str(next_id)) or ("境界 %s" % next_id)
+        target = realm_name.get(str(next_id)) or "未识别境界"
         out.append({"realm": target, "years": int(round(days / 365.0)), "days": days})
     return out
 
@@ -334,7 +334,7 @@ def build(tables):
             continue
         npc_id = _int(row.get("id"))
         raw_name = _text(row.get("npcName"))
-        name = raw_name or ("匿名 NPC %s" % npc_id)
+        name = raw_name or "未识别角色"
         # 占位 NPC 留在快照里，但统计只算玩家真能遇到的 1685 位
         placeholder = npc_id <= 0 or not raw_name or raw_name.startswith("匿名")
         evil = _int(row.get("propEvil"))

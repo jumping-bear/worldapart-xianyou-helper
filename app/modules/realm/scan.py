@@ -463,7 +463,7 @@ def enrich(module, meta_obj, state=None):
             code = saved.get(quest_id, saved.get(str(quest_id)))
             source["state"] = code
             source["state_name"] = ("未接取" if code is None
-                                    else ((state_names.get(str(code)) or ("状态 %s" % code))))
+                                    else ((state_names.get(str(code)) or "未知状态")))
         materials.append(row)
     materials.sort(key=lambda row: (0 if row.get("current") else 1,
                                     0 if row.get("on_target") else 1,
