@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """读取存档副本，汇总各模块扫描结果。"""
+import hashlib
+import json
 import os
 import time
 
@@ -70,6 +72,72 @@ def _cached_best(key, path):
 
 def _remember_best(key, path, rows):
     _best_cache.setdefault(key, {})[path] = (_file_stamp(path), rows)
+
+
+# 合并类模块（如 bedroom 跨槽位成就并集）按槽位把 scan 摘要落盘缓存：
+# 重启后未变槽位不必重新解包整份存档，merge_rows 输入与全量扫描完全一致。
+def _summary_cache_path(key, path):
+    import meta_update
+    folder = os.path.join(meta_update.cache_directory(), "scan_summary_cache")
+    name = hashlib.sha1((str(key) + "\0" + str(path)).encode("utf-8")).hexdigest()[:24] + ".json"
+    return os.path.join(folder, name)
+
+
+def _read_summary_cache(key, schema, meta_fp, path):
+    # 文件新鲜度以磁盘 mtime_ns + size 为准（render 的 stamp 参数是秒级来源时间戳）。
+    file_stamp = _file_stamp(path)
+    if not file_stamp:
+        return None
+    try:
+        with open(_summary_cache_path(key, path), encoding="utf-8") as fh:
+            data = json.load(fh)
+        if (isinstance(data, dict) and data.get("v") == 1
+                and data.get("schema") == schema and data.get("meta_fp") == meta_fp
+                and list(data.get("stamp") or ()) == list(file_stamp)
+                and isinstance(data.get("rows"), list)):
+            return data["rows"]
+    except Exception:
+        pass
+    return None
+
+
+def _write_summary_cache(key, schema, meta_fp, path, rows):
+    file_stamp = _file_stamp(path)
+    if not file_stamp:
+        return
+    target = _summary_cache_path(key, path)
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        tmp = "%s.%s.tmp" % (target, os.getpid())
+        payload = {"v": 1, "schema": schema, "meta_fp": meta_fp,
+                   "stamp": list(file_stamp), "rows": rows}
+        with open(tmp, "w", encoding="utf-8", newline="") as fh:
+            json.dump(payload, fh, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, target)
+    except Exception:
+        pass
+
+
+def _merge_rows_for_spec(key, spec, merge_items, meta_obj, prepared):
+    try:
+        meta_fp = hashlib.sha1(json.dumps(meta_obj, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    except Exception:
+        meta_fp = ""
+    schema = getattr(spec, "SCHEMA", 1)
+    collected = []
+    for path, stamp, original in merge_items:
+        rows = _cached_best(key, path)
+        if rows is None:
+            rows = _read_summary_cache(key, schema, meta_fp, path)
+            if rows is not None:
+                _remember_best(key, path, rows)
+        if rows is None:
+            rows = spec.post(spec.scan(_read_save(path), meta_obj, prepared[key]),
+                             prepared[key], original, path)
+            _remember_best(key, path, rows)
+            _write_summary_cache(key, schema, meta_fp, path, rows)
+        collected.append(rows)
+    return collected
 
 
 def render(dec, cfg):
@@ -192,14 +260,7 @@ def render(dec, cfg):
         if key not in merge_keys or not merge_items:
             continue
         try:
-            collected = []
-            for path, stamp, original in merge_items:
-                rows = _cached_best(key, path)
-                if rows is None:
-                    rows = spec.post(spec.scan(_read_save(path), metas[key], prepared[key]),
-                                     prepared[key], original, path)
-                    _remember_best(key, path, rows)
-                collected.append(rows)
+            collected = _merge_rows_for_spec(key, spec, merge_items, metas[key], prepared)
             rows = spec.merge(collected) if spec.merge else collected[-1]
             latest = merge_items[-1]
             item = _source_payload(latest[0], latest[1], latest[2], rows,
