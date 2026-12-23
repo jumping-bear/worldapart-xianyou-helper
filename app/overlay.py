@@ -9,11 +9,15 @@
 """
 import ctypes
 import ctypes.wintypes as wt
+import html
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
+import traceback
 
 import webview
 
@@ -185,6 +189,97 @@ def _file_url(path):
     return "file:///" + os.path.abspath(path).replace("\\", "/")
 
 
+# 崩溃标记与运行日志：全部模块级登记，watch_parent 的 os._exit 路径也能清到本进程自己的标记。
+_CRASH_FLAG_PATH = os.path.join(tempfile.gettempdir(), "xianyou_overlay_running.flag")
+_LOG_FILE = os.environ.get("XY_OVERLAY_LOG_FILE") or os.path.join(
+    os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(),
+    "WorldApartTouchProgress", "logs", "overlay.log")
+_ACTIVE_CRASH_FLAGS = []
+_FLAG_LOCK = threading.Lock()
+_LOG_LOCK = threading.Lock()
+
+
+def _rotate_log():
+    try:
+        if os.path.isfile(_LOG_FILE) and os.path.getsize(_LOG_FILE) > 2 * 1024 * 1024:
+            old = _LOG_FILE + ".old"
+            if os.path.isfile(old):
+                os.remove(old)
+            os.replace(_LOG_FILE, old)
+    except Exception:
+        pass
+
+
+def _olog(message):
+    """浮窗诊断日志：既写文件（无控制台打包版也能留证），也安全 print（stdout 为 None 时不报错）。"""
+    line = "[%s] [pid=%d] [overlay] %s\n" % (
+        time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), message)
+    try:
+        with _LOG_LOCK:
+            folder = os.path.dirname(os.path.abspath(_LOG_FILE))
+            if folder and not os.path.isdir(folder):
+                os.makedirs(folder, exist_ok=True)
+            with open(_LOG_FILE, "a", encoding="utf-8") as fh:
+                fh.write(line)
+    except Exception:
+        pass
+    try:
+        print(line.rstrip("\n"), flush=True)
+    except Exception:
+        pass
+
+
+def _write_crash_flag():
+    """写入本进程 PID 作为内容：清理时只删内容属于自己的标记，避免误删后启动实例的文件。"""
+    try:
+        with open(_CRASH_FLAG_PATH, "w", encoding="utf-8") as fh:
+            fh.write(str(os.getpid()))
+    except OSError:
+        return ""
+    with _FLAG_LOCK:
+        pid = os.getpid()
+        _ACTIVE_CRASH_FLAGS[:] = [item for item in _ACTIVE_CRASH_FLAGS if item[1] != pid]
+        _ACTIVE_CRASH_FLAGS.append((_CRASH_FLAG_PATH, pid))
+    return _CRASH_FLAG_PATH
+
+
+def _cleanup_own_crash_flags():
+    """只删除内容等于本进程 PID 的标记文件；游戏正常退出强杀本进程前也可安全调用。"""
+    with _FLAG_LOCK:
+        items = list(_ACTIVE_CRASH_FLAGS)
+        _ACTIVE_CRASH_FLAGS[:] = []
+    my_pid = str(os.getpid())
+    for path, pid in items:
+        if str(pid) != my_pid:
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                content = fh.read().strip()
+            if content == my_pid:
+                os.remove(path)
+        except OSError:
+            pass
+
+
+def _exit_cleanly(code=0):
+    """守护线程退出路径专用：先删自己的崩溃标记再终止，避免正常退出被误判成崩溃。"""
+    try:
+        _cleanup_own_crash_flags()
+    except Exception:
+        pass
+    os._exit(code)
+
+
+def _release_overlay_mutex():
+    global _OVERLAY_MUTEX
+    try:
+        if _OVERLAY_MUTEX:
+            kernel32.CloseHandle(_OVERLAY_MUTEX)
+    except Exception:
+        pass
+    _OVERLAY_MUTEX = None
+
+
 def _write_loading_page():
     path = os.path.join(tempfile.gettempdir(), "xianyou_assistant_loading.html")
     with open(path, "w", encoding="utf-8") as f:
@@ -312,6 +407,7 @@ def _make_api(window_ref, controller, on_sync=None):
 
 def watch_parent(pid):
     """由游戏插件拉起时，游戏退出（含崩溃）后自动结束本进程，避免残留。"""
+    _olog("watch_parent 开始监控父进程 pid=%s" % pid)
     kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
     kernel32.OpenProcess.restype = wt.HANDLE
     kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
@@ -320,11 +416,13 @@ def watch_parent(pid):
     synchronize = 0x00100000
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | synchronize, False, pid)
     if not handle:
-        os._exit(0)
+        _olog("watch_parent 打不开父进程句柄（父进程可能已退出），本进程清理标记后退出")
+        _exit_cleanly(0)
     try:
         while True:
             if kernel32.WaitForSingleObject(handle, 5000) == 0:  # WAIT_OBJECT_0：父进程已退出
-                os._exit(0)
+                _olog("watch_parent 检测到游戏父进程已退出，清理本进程标记后退出")
+                _exit_cleanly(0)
     finally:
         kernel32.CloseHandle(handle)
 
@@ -729,28 +827,161 @@ def _save_overlay_state(html_path, x, y, level):
         pass
 
 
+_PROBE_JS = (
+    "(function(){try{if(!document||!document.body)return -1;"
+    "if(document.getElementById('tabs')&&document.getElementById('tabs').children.length>0)return 2;"
+    "var t=(document.body.innerText||'').replace(/\\s+/g,'');"
+    "return t.length>=6?1:0;}catch(e){return -1;}})()")
+
+
+def _env_float(name, default):
+    try:
+        value = float(os.environ.get(name, "") or default)
+        return value if value > 0 else float(default)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _eval_js_timeout(window, script, timeout=8.0):
+    """evaluate_js 可能因 WebView2 UI 线程挂起而无限阻塞，放到子线程加超时等待。"""
+    done = threading.Event()
+    result = {"ok": False, "value": None}
+
+    def worker():
+        try:
+            result["value"] = window.evaluate_js(script)
+            result["ok"] = True
+        except Exception as exc:
+            result["error"] = repr(exc)
+        finally:
+            done.set()
+
+    threading.Thread(target=worker, daemon=True).start()
+    if not done.wait(timeout):
+        return False, None
+    return result["ok"], result.get("value")
+
+
+def _overlay_error_html(log_path):
+    safe_log = html.escape(str(log_path or ""))
+    return """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+html,body{height:100%;margin:0;background:#0e1014;color:#e8eaed;
+font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+.box{max-width:640px;margin:0 auto;padding:28px 26px;line-height:1.85;font-size:13px}
+h2{font-size:17px;margin:0 0 12px;color:#ffd27a}ol{margin:8px 0;padding-left:20px}
+.s{color:#9aa3b2;font-size:12px;word-break:break-all;margin-top:14px}
+</style></head><body><div class="box">
+<h2>浮窗页面未能正常渲染</h2>
+<div>游戏与存档都没有受到影响，只是助手的网页显示内核没有画出页面。可以依次尝试：</div>
+<ol>
+<li>按 F3 收起再呼出；无效则退出游戏后重新进游戏。</li>
+<li>运行「功能设置.bat」切换一次「兼容模式」（软件渲染更稳），再重新呼出。</li>
+<li>仍不行时，重启一次电脑（WebView2 内核进程卡死后通常即可恢复），或重新运行「一键安装.bat」。</li>
+</ol>
+<div class="s">把诊断日志发给作者可快速定位原因：<br>""" + safe_log + """</div>
+</div></body></html>"""
+
+
+def _page_watchdog(window, holder, html_path, compat):
+    """浮窗白屏（只见 #0e1014 背景板）守护：只探测 DOM 渲染，不改变窗口显隐、不抢游戏焦点。"""
+    first_timeout = _env_float("XY_OVERLAY_WD_FIRST_TIMEOUT", 30.0)
+    reload_timeout = _env_float("XY_OVERLAY_WD_RELOAD_TIMEOUT", 20.0)
+    started = time.time()
+
+    def probe():
+        ok, value = _eval_js_timeout(window, _PROBE_JS, timeout=8.0)
+        return value if (ok and isinstance(value, (int, float))) else None
+
+    def wait_render(seconds):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            value = probe()
+            if isinstance(value, (int, float)) and value >= 1:
+                return True, value
+            time.sleep(2)
+        return False, None
+
+    rendered, value = wait_render(first_timeout)
+    if rendered:
+        holder["render_ok"] = True
+        _olog("页面 DOM 渲染确认正常（probe=%s，耗时 %.1fs）" % (value, time.time() - started))
+        return
+
+    _olog("页面加载超时（%.0f 秒未检测到 DOM 文本渲染），先尝试重载页面" % first_timeout)
+    try:
+        url = _file_url(html_path) if (os.path.exists(html_path) and os.path.getsize(html_path) > 0) else _write_loading_page()
+        window.load_url(url)
+        _olog("已发起页面重载：%s" % url)
+    except Exception as exc:
+        _olog("重载页面调用异常：%r" % (exc,))
+
+    rendered, value = wait_render(reload_timeout)
+    if rendered:
+        holder["render_ok"] = True
+        _olog("重载后页面恢复渲染（probe=%s）" % value)
+        return
+
+    try:
+        retry = int(os.environ.get("XY_OVERLAY_WD_RETRY", "0") or "0")
+    except ValueError:
+        retry = 0
+    if retry < 1:
+        _olog("重载后仍无渲染，执行一次浮窗进程自愈重启（强制兼容模式，保留原父进程监控）")
+        _cleanup_own_crash_flags()
+        _release_overlay_mutex()
+        env = dict(os.environ)
+        env["XY_OVERLAY_WD_RETRY"] = str(retry + 1)
+        env["XY_OVERLAY_FORCE_COMPAT"] = "1"
+        try:
+            if getattr(sys, "frozen", False):
+                cmd = [sys.executable] + sys.argv[1:]
+            else:
+                cmd = [sys.executable, os.path.abspath(sys.argv[0])] + sys.argv[1:]
+            subprocess.Popen(
+                cmd, env=env, close_fds=True,
+                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            _olog("自愈重启子进程已拉起，本进程退出")
+            os._exit(0)
+        except Exception as exc:
+            _olog("自愈重启拉起失败，回到当前进程展示说明页：%r" % (exc,))
+            _acquire_overlay_mutex()
+    else:
+        _olog("自愈重启后 WebView2 仍无渲染，停止自动重启，展示排查说明页")
+
+    try:
+        window.load_html(_overlay_error_html(_LOG_FILE))
+        holder["error_page_shown"] = True
+        _olog("已加载浮窗渲染失败说明页（日志：%s）" % _LOG_FILE)
+    except Exception as exc:
+        _olog("加载说明页也失败（WebView2 内核不可用）：%r" % (exc,))
+
+
 def run(html_path, title=WINDOW_TITLE, start_hidden=False, hotkey="F3", on_sync=None,
         compat=True):
+    """阻塞运行覆盖窗口，直到用户点击「退出工具」或窗口关闭。"""
     if not _acquire_overlay_mutex():
-        print("[overlay] 已有浮窗实例在运行，本次启动退出", flush=True)
+        _olog("已有浮窗实例在运行，本次启动退出")
         return
-    """阻塞运行覆盖窗口，直到用户点击「退出工具」。"""
     _dpi_aware()
+    _rotate_log()
+    _olog("浮窗启动：compat=%s start_hidden=%s hotkey=%s html=%s" % (compat, start_hidden, hotkey, html_path))
     # 上次没有正常退出（显卡挂起/断电）时，这次强制走兼容模式，避免同样的问题再发生。
-    crash_flag = os.path.join(tempfile.gettempdir(), "xianyou_overlay_running.flag")
+    crash_flag = _CRASH_FLAG_PATH
     unclean = False
     try:
         unclean = time.time() - os.path.getmtime(crash_flag) < 86400
     except OSError:
         unclean = False
     if unclean and not compat:
-        print("[overlay] 上次浮窗未正常退出，本次强制启用兼容模式", flush=True)
+        _olog("检测到上次崩溃标记残留（mtime 24 小时内），本次强制启用兼容模式")
         compat = True
-    try:
-        with open(crash_flag, "w", encoding="utf-8") as flag:
-            flag.write(str(time.time()))
-    except OSError:
-        crash_flag = ""
+    if os.environ.get("XY_OVERLAY_FORCE_COMPAT") == "1" and not compat:
+        _olog("收到自愈重启强制兼容模式标记，本次启用兼容模式")
+        compat = True
+    holder = {"crash_flag": _write_crash_flag(), "render_ok": False}
+    if holder["crash_flag"]:
+        _olog("崩溃标记已写入：%s（pid=%d）" % (holder["crash_flag"], os.getpid()))
+    _olog("启动最终参数 compat=%s；存在旧标记未正常退出=%s" % (compat, unclean))
     hotkey = str(hotkey or "F3").upper()
     vk = HOTKEYS.get(hotkey)
     if vk is None:
@@ -762,7 +993,6 @@ def run(html_path, title=WINDOW_TITLE, start_hidden=False, hotkey="F3", on_sync=
     ready = os.path.exists(html_path) and os.path.getsize(html_path) > 0
     url = _file_url(html_path) if ready else _write_loading_page()
 
-    holder = {}
     window_holder = {}
     controller = Controller(
         lambda: holder.get("hwnd") or 0, visible=not start_hidden,
@@ -793,11 +1023,22 @@ def run(html_path, title=WINDOW_TITLE, start_hidden=False, hotkey="F3", on_sync=
     def inject(_window=None):
         try:
             window.evaluate_js(inject_js)
-        except Exception:
-            pass
+            holder["inject_ok"] = True
+            _olog("注入浮窗脚本成功（第 %s 次 loaded）" % holder.get("loaded_count", 0))
+        except Exception as exc:
+            holder["inject_ok"] = False
+            _olog("注入浮窗脚本异常：%r" % (exc,))
+
+    def on_loaded(_window=None):
+        holder["loaded_count"] = holder.get("loaded_count", 0) + 1
+        holder["last_loaded"] = time.time()
+        _olog("window.events.loaded 触发（第 %d 次，url=%s）" % (
+            holder["loaded_count"], url if holder["loaded_count"] == 1 else "后续导航"))
+        inject()
 
     def on_closed(_window=None):
-        print("[overlay] 窗口已关闭")
+        _olog("窗口已关闭，清理本进程崩溃标记")
+        _cleanup_own_crash_flags()
 
     if not ready:
         threading.Thread(target=_await_page,
@@ -839,13 +1080,17 @@ def run(html_path, title=WINDOW_TITLE, start_hidden=False, hotkey="F3", on_sync=
                 # 打包版在部分机器上首次 Show 会被窗口初始化流程覆盖成隐藏，这里兜底一次。
                 time.sleep(0.5)
                 if hwnd and not user32.IsWindowVisible(hwnd):
-                    print("[overlay] 首次显示被隐藏，自动恢复", flush=True)
+                    _olog("首次显示被隐藏，自动恢复")
                     controller.show()
 
         threading.Thread(target=prepare, daemon=True).start()
         Hotkey(controller.toggle, vk=vk, name=hotkey).start()
+        if not holder.get("watchdog_started"):
+            holder["watchdog_started"] = True
+            threading.Thread(target=_page_watchdog,
+                             args=(window, holder, html_path, compat), daemon=True).start()
 
-    window.events.loaded += inject
+    window.events.loaded += on_loaded
     window.events.shown += on_shown
     window.events.closed += on_closed
 
@@ -858,11 +1103,12 @@ def run(html_path, title=WINDOW_TITLE, start_hidden=False, hotkey="F3", on_sync=
             "--disable-accelerated-video-decode --disable-zero-copy "
             "--disable-features=CalculateNativeWinOcclusion")
     try:
+        _olog("进入 webview.start(gui=edgechromium) 主循环")
         webview.start(gui="edgechromium")
+        _olog("webview.start 正常返回")
+    except Exception as exc:
+        _olog("webview.start 抛出异常：%r\n%s" % (exc, traceback.format_exc()))
+        raise
     finally:
-        if crash_flag:
-            try:
-                os.remove(crash_flag)
-            except OSError:
-                pass
-    print("[overlay] 主循环结束")
+        _cleanup_own_crash_flags()
+    _olog("浮窗主循环结束，本进程退出")
