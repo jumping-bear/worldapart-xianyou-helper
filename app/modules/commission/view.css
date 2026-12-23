@@ -1,0 +1,9 @@
+#commission .cm-tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+#cm-query{flex:1 1 210px;background:var(--input-bg);border:1px solid var(--btn-border);color:var(--text);border-radius:8px;padding:8px 10px}
+#cm-info{margin:9px 0;color:var(--text-muted);font-size:12px}
+#cm-list{font-size:13px;line-height:1.65}
+#cm-list details{margin:6px 0;border-radius:9px;background:var(--surface);border:1px solid var(--border)}
+#cm-list summary{cursor:pointer;padding:8px 12px;color:var(--gold)}
+#cm-list article{padding:8px 12px;border-top:1px solid var(--border);color:var(--text-body)}
+#cm-list strong{color:var(--text)}
+#cm-list span{color:var(--ok);margin-left:8px}
