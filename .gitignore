@@ -2,6 +2,7 @@
 /*
 !.gitignore
 !.gitattributes
+!.github/
 !AGENTS.md
 !xianyou_assistant.py
 !meta_update.py
