@@ -189,7 +189,12 @@ function initQuest(){
                <span data-loc="raw">${esc(p.name)}</span><em>${esc(p.status_label||L('未完成','Not completed'))}</em>${showLine?`<i data-loc="raw">${esc(p.line)}</i>`:''}</button>`
           : `<span class="sq-pre out" title="${esc(p.how_text?('该任务属于「'+p.type_name+'」，不在支线页；触发方式：'+p.how_text):'该任务不在支线页')}">
                <span data-loc="raw">${esc(p.name)}</span><em>${esc(p.type_name||L('其他任务','Other quest'))} · ${p.done?L('已完成','Done'):L('未完成','Not completed')}</em>${p.how_text?`<i data-loc="raw">${esc(p.how_text)}</i>`:''}</span>`
-     }).join('')+`</div></div>`:'');
+     }).join('')+`</div></div>`:'')+pre.filter(p=>p.upstream?.length).map(p=>
+       `<details class="sq-hint sq-commission"><summary style="cursor:pointer">${L('上游委托链','Upstream commissions')} · ${esc(p.name)} · ${p.upstream.length}</summary>`+
+       p.upstream.map(step=>`<div class="sq-sec">${esc(step.name)} · ${step.done?L('已完成','Done'):L('未完成','Not completed')}</div>
+         <div>${esc(step.how)}</div>${step.condition?`<div>${L('部分接取条件','Key conditions')} · ${esc(step.condition)}</div>`:''}
+         ${step.targets.filter(t=>!step.how.includes(t)).map(t=>'<div>'+esc(t)+'</div>').join('')}
+         ${step.rewards.length?`<div>${L('奖励','Rewards')} · ${esc(step.rewards.join(' / '))}</div>`:''}`).join('')+'</details>').join('');
  }
  // 同名任务：不同章节各有一个同名任务时，把“另一个是什么、在哪、什么状态”摆出来，避免认错。
  function sameNameHtml(r){

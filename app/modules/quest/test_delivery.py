@@ -25,3 +25,12 @@ def test_delivery_args_and_bag():
         {"item_id": 21, "count": 6, "is_equipped": True}]}})
     assert result["7"]["targets"][0]["needs"][0]["have"] == 3
     assert "have" not in deliveries["7"]["targets"][0]["needs"][0]
+
+
+def test_required_commission_excludes_negative_and_alternative_branches():
+    from importlib import import_module
+    build = import_module("app.modules.quest.build")
+    first, other = {"leaf": {"quest": 1}}, {"leaf": {"quest": 2}}
+    tree = {"op": "and", "children": [first, {"op": "not", "children": [other]},
+                                       {"op": "or", "children": [other, first]}]}
+    assert list(build._required_leaves(tree)) == [first["leaf"]]

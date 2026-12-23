@@ -1071,6 +1071,22 @@ def scan(obj, meta_obj, state=None):
     # 怎么触发 + 前置任务：让玩家不只知道“要完成 XXX”，还知道 XXX 是什么、在哪、能不能点过去。
     artifacts = meta_obj.get("artifacts") or {}
     ext_prereq_meta = meta_obj.get("external_prereqs") or {}
+
+    def upstream(qid):
+        seen, chain = set(), []
+
+        def visit(key):
+            entry = ext_prereq_meta.get(str(key)) or {}
+            if key in seen or "parents" not in entry:
+                return
+            seen.add(key)
+            for parent in entry["parents"]:
+                visit(parent)
+            chain.append(dict(entry, done=ctx["quests"].get(key) in DONE_STATES))
+
+        visit(qid)
+        return chain
+
     def _ref(qid):
         qid = _int(qid)
         if not qid:
@@ -1091,6 +1107,7 @@ def scan(obj, meta_obj, state=None):
             "status_key": local.get("status_key") or ("" if not side else ""),
             "done": bool(local.get("done")) if local else ext_done,
             "how_text": ext.get("how") or "",
+            "upstream": upstream(qid),
         }
 
     for row in rows:

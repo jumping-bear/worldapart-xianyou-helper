@@ -778,6 +778,16 @@ def _trigger_phrase(tree, quest_names=None):
     return "完成%s后自动触发" % joiner.join("「%s」" % name for name in names)
 
 
+def _required_leaves(tree):
+    if not tree:
+        return
+    if tree.get("op") == "and":
+        for child in tree["children"]:
+            yield from _required_leaves(child)
+    elif not tree.get("op") and tree.get("leaf"):
+        yield tree["leaf"]
+
+
 def _cond_task_refs(tree):
     """从条件树提取任务引用：任务提交→triggered，任务持有/接取→conditional。"""
     out = []
@@ -2232,7 +2242,34 @@ def build_quests(tables):
                 if rid and rid not in quests:
                     ext_ids.add(rid)
     external_prereqs = {}
-    for eid in sorted(ext_ids):
+    commission_parents = {}
+
+    def commission(eid):
+        row = row_by_id.get(eid) or {}
+        return "委托" in type_names.get(_int(row.get("type")), "")
+
+    def trace(eid):
+        if not commission(eid) or eid in commission_parents:
+            return
+        row = row_by_id[eid]
+        parents = commission_parents[eid] = []
+        gate = _quest_gate(row.get("triggerExpr")) or {}
+        refs = list(gate.get("quests") or [])
+        cond = conds.get(_int(row.get("acqCondition")))
+        if cond:
+            tree = _cond_tree(cond.get("condition"), npcs, full_quest_names,
+                              attr_names, realms, eid, exclusive, layer_phases)
+            refs.extend(leaf["quest"] for leaf in _required_leaves(tree)
+                        if leaf.get("kind") == "quest_done" and leaf.get("quest")
+                        and leaf.get("text", "").startswith("完成"))
+        for ref in dict.fromkeys(refs):
+            if ref != eid and commission(ref):
+                parents.append(ref)
+                trace(ref)
+
+    for root in ext_ids:
+        trace(root)
+    for eid in sorted(ext_ids.union(commission_parents)):
         erow = row_by_id.get(eid)
         if not erow:
             continue
@@ -2264,10 +2301,42 @@ def build_quests(tables):
             else:
                 how_ext = _clip(_plain(erow.get("description")) or target_txt or "按对应任务流程接取", 120)
         external_prereqs[str(eid)] = {
-            "name": _plain(erow.get("name")) or ("任务 %d" % eid),
+            "name": _plain(erow.get("name")) or "未识别任务",
             "type_name": (type_names.get(_int(erow.get("type"))) or "其他").strip("[]"),
             "how": how_ext,
         }
+        if eid in commission_parents:
+            objectives = erow.get("objectives") or []
+            # 只摘要必需条件，避免把互斥分支、取反的组合条件列为必做。
+            summary = []
+            for leaf in _required_leaves(tree_ext if cond_row else None):
+                text = leaf.get("text") or ""
+                if leaf.get("neg") or not text or re.search(r"\d{4,}|[a-zA-Z_]", text):
+                    continue
+                if leaf.get("kind") in ("quest_done", "quest_hold", "realm", "sect", "layer") or "境界" in text:
+                    summary.append(text)
+            gate = _quest_gate(erow.get("triggerExpr")) or {}
+            space = spaces.get(str(gate.get("space"))) or {}
+            if space.get("name"):
+                how_ext = "进入" + " · ".join(space.get("path") or [space["name"]])
+            rewards = []
+            pools = [r.get("rewardId") for r in [erow, *objectives] if r.get("rewardId")]
+            direct = []
+            for key in ("questSubmitFlowId", "questAcqFlowId"):
+                if erow.get(key):
+                    extra, fixed, _ = _quest_flow_effects(flows, erow[key])
+                    pools.extend(extra)
+                    direct.extend((item, n, n) for item, n in fixed)
+            for pool in pools:
+                direct.extend(_quest_drop_items(drops, pool))
+            for item, lo, hi in direct:
+                name = items.get(item, {}).get("name") or "未识别物品"
+                rewards.append(name + " ×" + (str(lo) if lo == hi else f"{lo}–{hi}"))
+            external_prereqs[str(eid)].update(
+                parents=commission_parents[eid], how=how_ext,
+                condition="、".join(dict.fromkeys(summary)),
+                targets=[_plain(o["description"]) for o in objectives if o.get("description")],
+                rewards=rewards)
 
     return {"schema": SCHEMA, "quests": result, "groups": sorted(groups.values(), key=lambda g: g["name"]),
             "deliveries": delivery_index(tables),
