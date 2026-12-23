@@ -1614,4 +1614,13 @@ EXTRA = {
     "只看随行": "Following only",
     "未结契": "Unbonded",
     "无属性": "Non-elemental",
+
+    # ---- 支线状态细分（待提交 / 失败放弃 / 已错过） ----
+    "已错过": "Missed",
+    "不可再接": "Unavailable",
+    "无法再接": "Unavailable",
+    "失败/放弃": "Failed / abandoned",
+    "任务目标已完成，可交付领取奖励": "Objectives complete — turn it in for rewards",
+    "任务已失败（若接取入口仍开放可尝试重接）": "Quest failed (retry if its acceptance entry is still open)",
+    "任务已放弃（若接取入口仍开放可尝试重接）": "Quest abandoned (retry if its acceptance entry is still open)",
 }

@@ -112,7 +112,7 @@ def _dialogue_context(dialogue_id, sub_id, dialogue_index, npcs):
                 story = _plain(match.group(1))
                 break
     if not story:
-        story = "剧情对话 %s" % dialogue_id
+        story = "剧情对话"
     return {"story": story, "npc": npc_id, "npc_name": npc_name,
             "lines": lines, "siblings": siblings}
 
@@ -1124,7 +1124,7 @@ def build_quests(tables):
     type_names = {}
     for row in _rows(tables.get("tbquesttype")):
         if isinstance(row, dict) and row.get("id") is not None:
-            type_names[_int(row["id"])] = _text(row.get("text")) or ("类型 %s" % row["id"])
+            type_names[_int(row["id"])] = _text(row.get("text")) or "未识别类型"
     # 从 tbquesttype 动态识别“支线”类型；type=5 红尘由独立模块负责，显式排除。
     side_types = {_int(quest_type) for quest_type, label in type_names.items()
                   if "支线" in label and "红尘" not in label}

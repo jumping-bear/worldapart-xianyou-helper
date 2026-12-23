@@ -493,6 +493,11 @@ const TR_FIRST=[
  [/未看 (\d+)$/g,'$1 unseen'],
  [/(\d+) 人$/g,'$1'],
  [/(.+)·留影(.+) 等 · 点此查看$/g,function(m,n,s){return '“'+n+'” · “'+s+'” etc. · Click to view'}],
+ // 支线状态细分次级标签与卡片副标题
+ [/另有 (\d+) 条分支未选$/g,'$1 more unchosen branches'],
+ [/(\d+) 条已错过$/g,'$1 missed'],
+ [/(\d+) 条旧版$/g,'$1 legacy'],
+ [/进行中 (\d+) · 待提交 (\d+)$/g,'In progress $1 · Ready to submit $2'],
  // 灵宠：徽标、槽位与等阶
  [/[A-Za-z]{1,4} 档/g,function(m){return m.replace(' 档','') }],
  [/等阶[：:]\s*(.+?)（当前满阶）$/g,'Rank: $1 (Max)'],
