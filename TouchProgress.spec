@@ -21,7 +21,8 @@ binaries = []
 hiddenimports = []
 # 插件式功能模块（app/modules/<key>）由运行期动态导入，需显式收集。
 try:
-    hiddenimports += collect_submodules('app.modules')
+    hiddenimports += [n for n in collect_submodules('app.modules')
+                      if not n.rsplit('.', 1)[-1].startswith('test_')]
 except Exception:
     pass
 # 覆盖模式的 pywebview 后端由运行期按平台动态导入，静态分析收不到。
@@ -42,6 +43,8 @@ excludes = [
     if name.startswith('fsspec.implementations.')
     and name not in {'fsspec.implementations.local', 'fsspec.implementations.memory'}
 ]
+# 测试文件与测试框架只供开发期使用，不进入正式 EXE（避免 pytest/pkg_resources 引导链依赖）。
+excludes += ['pytest', '_pytest', 'pkg_resources', 'pluggy']
 excludes += ['UnityPy.cli', 'UnityPy.tools', 'UnityPy.export']
 excludes += [
     'torch', 'torchvision', 'scipy', 'pandas', 'numba', 'duckdb', 'narwhals',
