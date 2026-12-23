@@ -770,8 +770,17 @@
       if (!el) return;
       el.onchange = function () { filters[key] = el.value; persist(); renderCards(m, true); syncAdv(); };
     }
-    var q = $('rolebook-q');
-    if (q) q.oninput = function () { filters.q = q.value.trim(); persist(); renderCards(m, true); };
+     function bindDebouncedInput(input, handler) {
+       if (!input) return;
+       var timer = null;
+       input.oninput = function (ev) {
+         if (timer) { clearTimeout(timer); timer = null; }
+         if (ev && ev.isTrusted === true) timer = setTimeout(function () { timer = null; handler({ target: input }); }, 120);
+         else handler(ev && ev.target ? ev : { target: input });
+       };
+     }
+     var q = $('rolebook-q');
+     bindDebouncedInput(q, function () { filters.q = q.value.trim(); persist(); renderCards(m, true); });
     bind('rolebook-evil', 'evil');
     bind('rolebook-realm', 'realm');
     bind('rolebook-sect', 'sect');

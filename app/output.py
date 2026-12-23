@@ -95,8 +95,67 @@ def disk_version():
         return ""
 
 
-# 只缓存上一次输出的字段摘要，不保留整份存档。页面跳过版本时回退到完整 HTML。
+# 缓存上一轮字段摘要与字段 JSON 片段，避免每次写页面对整份 15MB 数据重新 sort_keys 序列化。
+# 页面跳过版本时回退到完整 HTML。
 _last_output = None
+_last_field_cache = {}
+_last_json_cache = {}
+_key_lit_cache = {}
+
+
+def _key_literal(text):
+    cached = _key_lit_cache.get(text)
+    if cached is None:
+        cached = json.dumps(text, ensure_ascii=False)
+        _key_lit_cache[text] = cached
+    return cached
+
+
+def _cached_json_fragment(cache_key, value, active_keys):
+    """返回 (键JSON字面量, 值JSON片段)；与字段未变时完整复用缓存，跳过 json.dumps。"""
+    active_keys.add(cache_key)
+    cached = _last_json_cache.get(cache_key)
+    if cached is not None:
+        if value is cached[0]:
+            return cached[1], cached[2]
+        try:
+            if (value == cached[0]) is True:
+                return cached[1], cached[2]
+        except Exception:
+            pass
+    fragment = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    key_lit = json.dumps(cache_key[-1], ensure_ascii=False)
+    _last_json_cache[cache_key] = (value, key_lit, fragment)
+    return key_lit, fragment
+
+
+def _canonical_json(payload):
+    """构造与 json.dumps(..., sort_keys=True, separators=(",", ":")) 逐字节相同的字符串。"""
+    active_keys = set()
+    parts = []
+    for top_key in sorted(payload):
+        value = payload[top_key]
+        if top_key == "modules" and isinstance(value, dict):
+            mod_parts = []
+            for mod_key in sorted(value):
+                row = value[mod_key]
+                if isinstance(row, dict):
+                    field_parts = []
+                    for f_key in sorted(row):
+                        k_lit, frag = _cached_json_fragment(("mf", mod_key, f_key), row[f_key], active_keys)
+                        field_parts.append(k_lit + ":" + frag)
+                    mod_json = "{" + ",".join(field_parts) + "}"
+                else:
+                    _k, mod_json = _cached_json_fragment(("mv", mod_key), row, active_keys)
+                mod_parts.append(_key_literal(mod_key) + ":" + mod_json)
+            modules_json = "{" + ",".join(mod_parts) + "}"
+            parts.append(_key_literal(top_key) + ":" + modules_json)
+        else:
+            k_lit, frag = _cached_json_fragment(("top", top_key), value, active_keys)
+            parts.append(k_lit + ":" + frag)
+    for stale in set(_last_json_cache) - active_keys:
+        _last_json_cache.pop(stale, None)
+    return "{" + ",".join(parts) + "}"
 
 
 def _delta(payload, previous, version, shell):
@@ -110,7 +169,27 @@ def _delta(payload, previous, version, shell):
     modules = payload.get("modules") or {}
     structure = (shell, digest({k: v for k, v in payload.items() if k not in dynamic}),
                  {key: set(row) for key, row in modules.items()})
-    hashes = {(key, field): digest(value) for key, row in modules.items() for field, value in row.items()}
+    hashes = {}
+    active_keys = set()
+    for key, row in modules.items():
+        for field, value in row.items():
+            cache_key = (key, field)
+            active_keys.add(cache_key)
+            cached = _last_field_cache.get(cache_key)
+            signature = None
+            if cached is not None:
+                try:
+                    equal = value == cached[0]
+                    if isinstance(equal, bool) and equal:
+                        signature = cached[1]
+                except Exception:
+                    pass
+            if signature is None:
+                signature = digest(value)
+            hashes[cache_key] = signature
+            _last_field_cache[cache_key] = (value, signature)
+    for stale in set(_last_field_cache) - active_keys:
+        _last_field_cache.pop(stale, None)
     last = _last_output
     _last_output = (version, structure, hashes)
     if not last or last[:2] != (previous, structure):
@@ -124,11 +203,14 @@ def _delta(payload, previous, version, shell):
 
 
 def write_outputs(payload):
-    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    canonical = _canonical_json(payload)
     css, js = _plugin_assets()
     shell = hashlib.sha256(("\0".join((CSS, css, js, HTML_TEMPLATE, common.APP_VERSION,
                                         str(common.OVERLAY_MODE), str(common.FROZEN)))).encode("utf-8")).hexdigest()
-    version = hashlib.sha256((canonical + "\0" + shell).encode("utf-8")).hexdigest()
+    hasher = hashlib.sha256(canonical.encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update(shell.encode("utf-8"))
+    version = hasher.hexdigest()
     previous = disk_version()
     changed = version != previous or not os.path.exists(common.OUT_HTML)
     patch = _delta(payload, previous, version, shell) if changed or not _last_output else None

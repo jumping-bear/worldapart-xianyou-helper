@@ -593,10 +593,20 @@ function initItems(){
  $('iview-item').addEventListener('click',()=>{itemView='item';store.set('worldapart.item.view.v1',itemView);applyView();renderList()});
  $('iview-npc').addEventListener('click',()=>{itemView='npc';store.set('worldapart.item.view.v1',itemView);applyView();renderList()});
  $('iregion').value=itemFilters.region||'';updateItemLocations();updateAdvCount();syncAdvOpen();
- for(const key of ['alive','rel','q','npc','location','type','quality','steal','demand','gift']){
-  const node=$('i'+key);if(!node)continue;node.value=itemFilters[key]??'';
-  node.addEventListener(node.tagName==='INPUT'?'input':'change',()=>{itemFilters[key]=node.value;saveAndRender()});
- }
+  function bindDebouncedInput(input,handler){
+   if(!input)return;
+   let timer=null;
+   input.oninput=function(ev){
+    if(timer){clearTimeout(timer);timer=null}
+    if(ev&&ev.isTrusted===true)timer=setTimeout(()=>{timer=null;handler({target:input})},120);
+    else handler(ev&&ev.target?ev:{target:input});
+   };
+  }
+  for(const key of ['alive','rel','q','npc','location','type','quality','steal','demand','gift']){
+   const node=$('i'+key);if(!node)continue;node.value=itemFilters[key]??'';
+   if(key==='q'||key==='npc')bindDebouncedInput(node,()=>{itemFilters[key]=node.value;saveAndRender()});
+   else node.addEventListener('change',()=>{itemFilters[key]=node.value;saveAndRender()});
+  }
  $('iregion').addEventListener('change',()=>{itemFilters.region=$('iregion').value;updateItemLocations();saveAndRender()});
   $('iclear').addEventListener('click',()=>{itemFilters=Object.assign({},ITEM_DEFAULTS);store.set(ITEM_KEY,itemFilters);store.set('worldapart.item.view.v1',itemView);initItems()});
  applyView();renderList();

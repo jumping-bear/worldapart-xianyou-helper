@@ -21,12 +21,26 @@ function searchResults(query){
       }
     }
   }
-  const results=searchIndex.filter(item=>item.lower.includes(query));
   const rank=item=>item.lower===query?0:item.lower.startsWith(query)?1:2;
-  results.sort((a,b)=>rank(a)-rank(b)||a.name.length-b.name.length);
-  const limit=12;
-  const links=results.slice(0,limit).map(item=>entities.button(item.key,item.name,item.name,labels[item.key]));
-  if(results.length>limit)links.push(`<small>${LANG==='en'?'Refine your search':'输入更多字缩小范围'} · ${limit}/${results.length}</small>`);
+  const limit=12, ranked=[];
+  let total=0;
+  for(const item of searchIndex){
+    if(!item.lower.includes(query))continue;
+    total++;
+    const r=rank(item), len=item.name.length;
+    let pos=ranked.length;
+    while(pos>0){
+      const prev=ranked[pos-1];
+      if(prev[1]<r||(prev[1]===r&&prev[2]<=len))break;
+      pos--;
+    }
+    if(pos<limit){
+      ranked.splice(pos,0,[item,r,len]);
+      if(ranked.length>limit)ranked.pop();
+    }
+  }
+  const links=ranked.map(entry=>{const item=entry[0];return entities.button(item.key,item.name,item.name,labels[item.key]);});
+  if(total>limit)links.push(`<small>${LANG==='en'?'Refine your search':'输入更多字缩小范围'} · ${limit}/${total}</small>`);
   return links.join('');
 }
 """

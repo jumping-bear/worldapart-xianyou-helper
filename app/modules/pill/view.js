@@ -791,8 +791,17 @@ function initPill(){
   const btn=e.target.closest('[data-map]');if(!btn)return;
   store.set('worldapart.pill.map.v1',+btn.dataset.map);store.set(PILL_SEL_KEY,null);initPill();
  };
- $('pillq').value=pillFilter.q||'';
- $('pillq').oninput=e=>{hitsDismissed=false;pillFilter.q=e.target.value;applyFilter()};
+  function bindDebouncedInput(input,handler){
+   if(!input)return;
+   let timer=null;
+   input.oninput=function(ev){
+    if(timer){clearTimeout(timer);timer=null}
+    if(ev&&ev.isTrusted===true)timer=setTimeout(()=>{timer=null;handler({target:input})},120);
+    else handler(ev&&ev.target?ev:{target:input});
+   };
+  }
+  $('pillq').value=pillFilter.q||'';
+  bindDebouncedInput($('pillq'),e=>{hitsDismissed=false;pillFilter.q=e.target.value;applyFilter()});
  // 功效词按钮事件委托（每次渲染功效 chip 数量会随筛选变化）
  const effWrap=host.querySelector('.effchips');
  if(effWrap)effWrap.addEventListener('click',e=>{
