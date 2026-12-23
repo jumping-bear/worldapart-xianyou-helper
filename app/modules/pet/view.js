@@ -23,11 +23,18 @@ function states(rows){return rows.states||{}}
 function getState(rows,id){return states(rows)[String(id)]||null}
 
 // 玩家可见品质（BattlePetQuality → 凡品/玄品/地品/天品，同 FeitaiUi.PetQualityName）；
-// combatGrade(S/SR/SSR) 只是内部灵技倍率档位，游戏 UI 不展示，不再作为品质徽章冒充。
+// combatGrade(S/SR/SSR) 是内部灵技/特性倍率档位（游戏 UI 不直接展示），单独作为「战斗档」标注，绝不与品质混同。
 function qualityBadge(st){
  const q=st.quality_name||'';
  if(!q||q==='未识别品质')return `<span class="pet-badge">${esc(L(q||'未识别品质','Unidentified quality'))}</span>`;
  return `<span class="pet-badge g-qual">${rawText(q)}</span>`;
+}
+function gradeBadge(st,compact){
+ const lbl=st.grade_label||({3:'SSR',2:'SR'}[n(st.grade)]||'S');
+ const g=n(st.grade),cls=g>=3?'g-warn':(g===2?'g-info':'');
+ const tip=`战斗档 ${lbl}：灵技与特性数值倍率 ×${st.grade_factor||1}（S=0.8 / SR=1.0 / SSR=1.5）；与凡玄地天品质不同，品质主要管派遣门槛与初始等阶`;
+ if(compact)return `<span class="pet-tag-mini ${g>=3?'warn':(g===2?'info':'')}" title="${esc(tip)}">${esc(lbl)}</span>`;
+ return `<span class="pet-badge ${cls}" title="${esc(tip)}">战斗档 ${esc(lbl)}</span>`;
 }
 function elemBadge(st){
  const none=st.element<=0;
@@ -162,7 +169,7 @@ function detailHeaderHtml(st,subSuffix){
   flags.push(`<span class="pet-badge ${cs==='ready'&&st.present?'g-ok':(cs==='missing'?'g-warn':'')}">${esc(lbl)}</span>`);
  }
  return `<div class="pet-detail-head">
-  <div class="pet-detail-title"><b>${esc(st.name)}</b>${qualityBadge(st)}${elemBadge(st)}${flags.join('')}</div>
+   <div class="pet-detail-title"><b>${esc(st.name)}</b>${qualityBadge(st)}${gradeBadge(st)}${elemBadge(st)}${flags.join('')}</div>
   <div class="pet-detail-sub">${bits.join(' · ')}${subSuffix||''}</div>
  </div>`;
 }
@@ -349,7 +356,7 @@ function growListHtml(rows){
   const teamTag=st.deployed?`<span class="pet-tag-mini ok">${L('随行','Following')}</span>`:'';
   const on=n(ui.growSel)===n(id)?' on':'';
    return `<div class="pet-row pet-row-compact${on}" data-sel="${n(id)}" data-pane="grow">
-     <div class="pet-row-top"><b>${esc(st.name)}</b><span class="pet-qual-txt">${cfgText(st.quality_name)}</span><span class="pet-elem-txt">${cfgText(st.element_name)}</span>${teamTag}<span class="pet-row-right ${st.pending_rank?'warn':''}">${cfgText(st.rank_name)}${statusTxt?`<span> · ${esc(statusTxt)}</span>`:''}</span></div>
+     <div class="pet-row-top"><b>${esc(st.name)}</b><span class="pet-qual-txt">${cfgText(st.quality_name)}</span>${gradeBadge(st,true)}<span class="pet-elem-txt">${cfgText(st.element_name)}</span>${teamTag}<span class="pet-row-right ${st.pending_rank?'warn':''}">${cfgText(st.rank_name)}${statusTxt?`<span> · ${esc(statusTxt)}</span>`:''}</span></div>
    </div>`;
  }).join('');
 }
@@ -470,14 +477,15 @@ function dexBodyHtml(rows){
   else tag=`<span class="pet-tag-mini">${L('未开启','Locked')}</span>`;
   const on=n(ui.dexSel)===n(st.id)?' on':'';
   const effLine=effNames.length?`<div class="pet-row-hit"><span>${L('命中：','Matches: ')}</span>${rawText(effNames.slice(0,3).join('、'))}</div>`:'';
-  return `<div class="pet-row${on}" data-sel="${n(st.id)}" data-pane="dex">
-     <div class="pet-row-top"><b>${esc(st.name)}</b><span class="pet-qual-txt">${cfgText(st.quality_name)}</span><span class="pet-elem-txt">${cfgText(st.element_name)}</span>${tag}</div>
-    <div class="pet-row-sub">${rawText(st.contract.item_name)} ×${n(st.contract.need)}${st.owned?` · ${rawText(st.rank_name)}`:` · <span>${L('持 ','have ')}${n(st.contract.have)}</span>`}</div>
-    ${effLine}
-  </div>`;
- }).join(''):`<div class="pet-empty">${L('没有符合当前筛选的灵宠。','No pets match current filters.')}</div>`;
- const sel=getState(rows,ui.dexSel);
- return `<div class="pet-count-line">${L('显示 ','Showing ')}${list.length} / ${n((rows.overview||{}).pet_total)}${L(' 只灵宠',' pets')}${ui.effect||ui.q?L('（含用途匹配）',' (incl. effect matches)'):''}</div>
+   return `<div class="pet-row${on}" data-sel="${n(st.id)}" data-pane="dex">
+      <div class="pet-row-top"><b>${esc(st.name)}</b><span class="pet-qual-txt">${cfgText(st.quality_name)}</span>${gradeBadge(st,true)}<span class="pet-elem-txt">${cfgText(st.element_name)}</span>${tag}</div>
+     <div class="pet-row-sub">${rawText(st.contract.item_name)} ×${n(st.contract.need)}${st.owned?` · ${rawText(st.rank_name)}`:` · <span>${L('持 ','have ')}${n(st.contract.have)}</span>`}</div>
+     ${effLine}
+   </div>`;
+  }).join(''):`<div class="pet-empty">${L('没有符合当前筛选的灵宠。','No pets match current filters.')}</div>`;
+  const sel=getState(rows,ui.dexSel);
+  return `<div class="pet-count-line">${L('显示 ','Showing ')}${list.length} / ${n((rows.overview||{}).pet_total)}${L(' 只灵宠',' pets')}${ui.effect||ui.q?L('（含用途匹配）',' (incl. effect matches)'):''}</div>
+  <div class="pet-dim" style="margin:0 0 8px">${L('品质（凡/玄/地/天）决定派遣门槛、信物成本与初始等阶；S/SR/SSR 是灵技与特性倍率档（×0.8 / ×1.0 / ×1.5），挑战斗灵宠优先看 SSR 战斗档和技能。','Quality governs dispatch & initial rank; S/SR/SSR governs skill multipliers.')}</div>
  <div class="pet-split">
   <div class="pet-list-col" id="pet-dex-list">${listHtml}</div>
   <aside class="pet-detail-col" id="pet-dex-detail">${dexDetailHtml(sel)}</aside>
