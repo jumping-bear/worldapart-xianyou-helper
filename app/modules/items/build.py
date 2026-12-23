@@ -511,6 +511,20 @@ def _source_index(items, tables):
             labels.append(" · ".join(filter(None, [label, detail])))
         item["sources"] = list(dict.fromkeys(labels))
         item["uses"] = []
+    en = tablekit.TEXT_LANGUAGE.startswith("en")
+    for recipe in tablekit._table_rows(tables.get("tbpillrecipe")):
+        item = items.get(str(recipe.get("item_id")))
+        name = _plain(recipe.get("name"))
+        if item and name:
+            label = ("Alchemy recipe · " if en else "炼丹 · 丹方「") + name + ("" if en else "」")
+            if label not in item["sources"]:
+                item["sources"].insert(0, label)
+    quest_names = {r.get("id"): _plain(r.get("name")) for r in tablekit._table_rows(tables.get("tbquest"))}
+    for cfg in tablekit._table_rows(tables.get("tbsignatureartifact")):
+        item = items.get(str(cfg.get("id")))
+        name = quest_names.get(cfg.get("selection_quest_id"))
+        if item and cfg.get("story_selectable") and cfg.get("obtain_quest_id") and name:
+            item["sources"].insert(0, ("Story selection · " if en else "剧情择主 · ") + name)
     for q in delivery_index(tables).values():
         for target in q["targets"]:
             for n in target["needs"]:

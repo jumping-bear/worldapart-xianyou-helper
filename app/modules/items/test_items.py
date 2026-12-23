@@ -764,3 +764,17 @@ def test_search_includes_unheld_and_inventory_follows_save():
     assert item["sources"] == ["采集"] and item["uses"][0]["done"]
     mod.scan({}, meta, state)
     assert mod.enrich({"rows": []}, meta, state)["catalog"][0]["owned"] is None
+
+
+def test_sources_separate_recipe_and_story_selection():
+    from importlib import import_module
+    source = import_module("app.modules.items.build")._source_index
+    items = {k: {} for k in ("1", "2", "3")}
+    source(items, {"tbpillrecipe": [{"item_id": 1, "name": "丹方"}],
+                   "tbquest": [{"id": 7, "name": "择主"}],
+                   "tbsignatureartifact": [
+                       {"id": 2, "story_selectable": True, "obtain_quest_id": 8, "selection_quest_id": 7},
+                       {"id": 3, "story_selectable": False, "obtain_quest_id": 9, "selection_quest_id": 7}]})
+    assert "丹方" in items["1"]["sources"][0]
+    assert "择主" in items["2"]["sources"][0]
+    assert not items["3"]["sources"]
