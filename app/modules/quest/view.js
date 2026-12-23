@@ -211,6 +211,19 @@ function initQuest(){
          <span class="sq-badge b-${x.status_key||'wait'}">${esc(x.status_label||'')}</span></button>`).join('')+
      `</div>`;
  }
+ const deliveries=st.deliveries||{};
+ function targetCards(d){
+   if(!d)return '';
+   return d.targets.map(t=>`<div class="sq-hint"><strong>${esc(t.text)}</strong>`+
+     t.needs.map(n=>{
+       const gap=Math.max(0,n.count-n.have);
+       if(!n.id||!n.count)return '<div>'+L('数量或物品随剧情条件变化','Item or quantity depends on story progress')+'</div>';
+       return `<div style="margin-top:5px">${n.submit?L('需提交','Submit'):L('需收集','Collect')} <b>${esc(n.name)} ×${n.count}</b>
+         · ${L('背包已有','In bag')} ${n.have} · <strong style="color:var(${gap?'--gold':'--ok'})">${gap?L('还差 ','Missing ')+gap:L('已备齐','Ready')}</strong>
+         ${n.npc?' · '+esc(n.npc):''} ${esc(n.option||'')}</div>
+         <div><button class="chip" data-source="${n.id}">${L('去哪获取 ↗','Sources ↗')}</button> ${esc(n.sources.join(' / ')||L('查看道具来源与相关剧情','See sources and related quests'))}</div>`;
+     }).join('')+'</div>').join('');
+ }
  function bodyHtml(r){
    const ce=r.cond_eval||{},checks=ce.checks||[],gaps=ce.gaps||[];
    const logic=ce.logic==='满足其一'?'满足其一即可':ce.logic==='全部满足'?'需要全部满足':(ce.logic?'部分条件满足其一即可':'');
@@ -219,7 +232,7 @@ function initQuest(){
         (gaps.length?`<div class="sq-gap"><b>${esc(L('还差','Still need'))}</b>${gaps.map(g=>`<span>${linkify(g,true)}</span>`).join('')}</div>`:'')
      : `<div class="sq-muted" data-loc="raw">${esc(r.open_text||r.cond_text||r.trigger_text||r.trigger_line||((r.prereq||[]).length?'完成上面的前置后自动出现':'剧情到这里自动出现，不需要额外条件'))}</div>`;
     const rewards=rewardListHtml(r);
-    return howHtml(r)+sameNameHtml(r)+`<div class="sq-sec">触发条件</div>${cond}`+
+    return targetCards(deliveries[r.id])+howHtml(r)+sameNameHtml(r)+`<div class="sq-sec">触发条件</div>${cond}`+
       (r.desc?`<div class="sq-sec">这一段剧情</div><div class="sq-desc" data-loc="raw">${linkify(r.desc)}</div>`:'')+
       gatesHtml(r)+
       ((r.objectives||[]).length?`<div class="sq-sec">要做的事</div><ul class="sq-objs">${r.objectives.map(o=>`<li><span data-loc="raw">${esc(o.text)}</span>${o.npc?'<em data-loc="raw">'+esc(o.npc)+'</em>':''}</li>`).join('')}</ul>`:'')+
@@ -468,7 +481,7 @@ function initQuest(){
   function flatBodyHtml(r){
     const cy=r.cond_eval||{},checks=cy.checks||[];
     return `<div class="sq-body">`+entities.button('quest',r.name,LANG==='en'?'Details':'查看关联')+
-      howHtml(r)+
+      targetCards(deliveries[r.id])+howHtml(r)+
       (checks.length?`<div class="sq-sec">触发条件</div><div class="sq-checks">${checks.map(checkRow).join('')}</div>`:'')+
       (!checks.length&&r.open_text?`<div class="sq-muted">开启：${esc(r.open_text)}</div>`:'')+
       (r.status_hint?`<div class="sq-hint"><b>怎么走</b>${esc(r.status_hint)}</div>`:'')+
@@ -505,6 +518,13 @@ function initQuest(){
    renderChips();
    const q=$('qs');if(q.value!==state.q)q.value=state.q;
    const list=$('qlist');
+   $('qstatus').hidden=state.view==='delivery';
+   if(state.view==='delivery'){
+     const data=Object.values(deliveries).filter(d=>!query()||[d.name,...d.targets.flatMap(t=>[t.text,...t.needs.flatMap(n=>[n.name,n.npc])])].join(' ').toLowerCase().includes(query()));
+     $('qcount').textContent=L('主线交付与支线目标','Main deliveries and side objectives')+' · '+data.length;
+     list.innerHTML=data.map(d=>`<section data-delivery="${d.id}"><div class="sq-sec">${d.main?L('主线','Main'):L('支线','Side')} · ${esc(d.name)}</div>${targetCards(d)}</section>`).join('')||L('没有匹配的交付目标','No matching objectives');
+     return;
+   }
    if(state.view==='flat'){
      const count=rows.filter(r=>passStatus(r)&&match(r)).length;
      $('qcount').textContent=`逐个看：${count} / ${rows.length} 个支线 · 共 ${stats.storylines||lines.length} 条剧情线`;
@@ -537,7 +557,7 @@ function initQuest(){
  host.innerHTML=sourceHtml(m)+cards+
    `<div class="search-panel"><div class="search-fields" style="grid-template-columns:1fr"><label class="search-field"><span>找任务 / 剧情线 / 委托人 / 地点 / 奖励</span><input id="qs" placeholder="输入任务名、剧情线、委托人、地点或奖励"></label></div></div>`+
    `<div class="chips" id="qview"><span class="chip-label">视图</span>`+
-   `<button class="chip" data-view="story">剧情线</button><button class="chip" data-view="flat">逐条</button></div>`+
+   `<button class="chip" data-view="story">剧情线</button><button class="chip" data-view="flat">逐条</button><button class="chip" data-view="delivery">${L('道具交付','Item requirements')}</button></div>`+
    `<div class="chips" id="qstatus"><span class="chip-label">状态</span>`+
    FILTERS.map(([value,label])=>`<button class="chip" data-st="${value}">${label}<i>${chipCount(value)}</i></button>`).join('')+`</div>`+
    `<div id="qcount" class="result-info"></div><div id="qlist"></div>`+
@@ -546,7 +566,15 @@ function initQuest(){
 
  $('qview').onclick=e=>{const b=e.target.closest('[data-view]');if(!b)return;state.view=b.dataset.view;store.set(KEY,state);render()};
  $('qstatus').onclick=e=>{const b=e.target.closest('[data-st]');if(!b)return;state.status=b.dataset.st;store.set(KEY,state);render()};
+ $('qlist').addEventListener('click',e=>{
+   const b=e.target.closest('[data-source]');
+   if(b)window.PROGRESS_GOTO('items',{source:b.dataset.source});
+ });
  window.PROGRESS_GOTO_quest=function(name){
+   if(name&&name.delivery&&deliveries[name.delivery]){
+     state.view='delivery';state.q=deliveries[name.delivery].name;render();
+     return progressUI.reveal($('qlist').querySelector('[data-delivery="'+Number(name.delivery)+'"]'),$('qs'));
+   }
    state.q=name;
    state.status='all';
    state.view='flat';

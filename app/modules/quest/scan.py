@@ -1363,7 +1363,9 @@ def scan(obj, meta_obj, state=None):
         "player_realm": player_realm,
         "player_realm_name": realms.get(str(player_realm)) or "",
     }
-    return {"rows": rows, "stats": stats, "storylines": storylines,
+    from .delivery import with_inventory
+    return {"deliveries": with_inventory(meta_obj.get("deliveries", {}), player),
+            "rows": rows, "stats": stats, "storylines": storylines,
             "dup_names": meta_obj.get("dup_names") or {},
             "groups": meta_obj.get("groups") or [],
             "chains": meta_obj.get("chains") or [], "branches": meta_obj.get("branches") or [],

@@ -1,0 +1,27 @@
+from .delivery import requirements, with_inventory, delivery_index
+
+
+def test_delivery_args_and_bag():
+    def val(i):
+        return ["int", {"value": i}]
+
+    def call(name, *args):
+        return {"func": ["index", {"index": ["string", {"value": name}]}], "args": list(args)}
+
+    active = call("npc提交物品", val(8), val(21), val(4))
+    assert list(requirements(active)) == [(True, 21, 4, 8)]
+    assert list(requirements(call("收集物品", ["variable", {}], val(1)))) == [(False, None, 1, 0)]
+    pair = ["list", {"elements": [val(2), val(3)]}]
+    assert list(requirements(call("提交物品列表", pair, pair))) == [(True, 2, 2, 0), (True, 3, 3, 0)]
+    deliveries = delivery_index({
+        "tbquesttype": [{"id": 9, "text": "[主线]"}],
+        "tbquest": {"rows": [{"id": 7, "type": 9, "objectives": [{"submitFlowId": 2}]},
+                             {"id": 8, "type": 9, "objectives": [{"activeFlowId": 3}]}]},
+        "tbgameactionflow": [{"id": 2, "action": active},
+                             {"id": 3, "action": call("收集物品", val(21), val(4))}]})
+    assert list(deliveries) == ["7"]
+    result = with_inventory(deliveries, {"bag": {"items": [
+        {"item_id": 21, "count": 2}, [1, {"item_id": 21, "num": 1}],
+        {"item_id": 21, "count": 6, "is_equipped": True}]}})
+    assert result["7"]["targets"][0]["needs"][0]["have"] == 3
+    assert "have" not in deliveries["7"]["targets"][0]["needs"][0]

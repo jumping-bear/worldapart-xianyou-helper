@@ -480,6 +480,39 @@ def _item_extras(items, tables):
         item["effect"] = effect
 
 
+def _source_index(items, tables):
+    from app.modules.realm.build import _drop_index, _monster_catalog, _sources
+    from app.modules.quest.delivery import delivery_index
+
+    ids = set(map(int, items))
+    teams = _monster_catalog(tables, ids, _drop_index(tables))
+    sources = _sources(tables, ids, teams)
+    for key, item in items.items():
+        labels = []
+        for row in sources.get(int(key), []):
+            detail = row.get("detail") or ""
+            if row["kind"] == "unknown":
+                continue
+            if detail == "任务表未找到具体奖励":
+                detail = ""
+            labels.append(" · ".join(filter(None, [row.get("label"), detail])))
+        item["sources"] = list(dict.fromkeys(labels))
+        item["uses"] = []
+    for q in delivery_index(tables).values():
+        for target in q["targets"]:
+            for n in target["needs"]:
+                item = items.get(str(n["id"]))
+                if item is None:
+                    continue
+                for label in n["sources"]:
+                    if label not in item["sources"]:
+                        item["sources"].append(label)
+                use = {k: q[k] for k in ("id", "name", "main")}
+                use.update(count=n["count"], submit=n["submit"])
+                if use not in item["uses"]:
+                    item["uses"].append(use)
+
+
 def build_items(tables):
     """NPC物品：名称、类型、品质、偷窃参数、索要模板、可赠私物与持有者的可偷状态。"""
     item_types = {}
@@ -577,6 +610,7 @@ def build_items(tables):
     if not items:
         raise ValueError("物品配置为空")
     _item_extras(items, tables)
+    _source_index(items, tables)
     spaces = build_spaces(tables)
     space_rows = {str(_int(r.get("id"))): r for r in _rows(tables.get("tbspace") or [])
                   if isinstance(r, dict) and r.get("id") is not None}

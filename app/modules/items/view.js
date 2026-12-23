@@ -545,7 +545,15 @@ function initItems(){
   @media(max-width:850px){.filter-bar.items{grid-template-columns:repeat(2,minmax(0,1fr)) auto}}
      @media(max-width:720px){.ni-row{grid-template-columns:minmax(0,1fr) 36px 54px 64px 52px;gap:6px;padding:6px 6px}.ni-row .ni-type{display:none}.ni-name .badge{display:none}.ni-name .itag{display:none}.ni-rule{margin-left:0;width:100%}.ni-sep{display:none}}
   @media(max-width:560px){.filter-bar.items{grid-template-columns:1fr}.filter-bar.items .filter-actions{grid-column:span 1}.qsec-body{padding:4px 8px 8px}}
+  .source-entry{padding:9px 4px;border-bottom:1px solid var(--border);line-height:1.65}
+  .source-entry summary{cursor:pointer}
+  .source-entry strong{color:var(--gold);margin-right:10px}
   </style>
+  <div class="chips" style="margin-bottom:8px"><button class="chip" id="sourceTab">${L('道具来源','Item sources')}</button>
+    <button class="chip on" id="npcTab">${L('NPC物品','NPC items')}</button></div>
+  <div id="sourcePane" hidden><input type="search" id="sourceSearch" placeholder="${L('搜道具、来源、交付任务','Item, source or quest')}">
+    <span id="sourceCount" class="sub"></span><div id="sourceResults"></div></div>
+  <div id="npcPane">
   <div class="search-panel">
    <div class="item-viewbar">
     <button type="button" class="viewbtn" id="iview-item" data-view="item">${L('按物品找','By item')}</button>
@@ -571,7 +579,52 @@ function initItems(){
     <label><span>${L('索要','Demand')}</span><select id="idemand"><option value="">${L('全部物品','All items')}</option><option value="1">${L('只看当前可索要','Currently demandable only')}</option></select></label>
    <label><span>${L('赠礼','Gift')}</span><select id="igift"><option value="">${L('全部物品','All items')}</option><option value="1">${L('只看可赠','Giftable only')}</option></select></label>
   </div></details>
-  <div id="iresult" class="result-info"></div><div id="ilist"></div>`;
+  <div id="iresult" class="result-info"></div><div id="ilist"></div></div>`;
+ function showSources(on){
+   $('npcPane').hidden=on;$('sourcePane').hidden=!on;
+   $('sourceTab').classList.toggle('on',on);$('npcTab').classList.toggle('on',!on);
+ }
+ function drawSources(id,limit=60){
+   const term=$('sourceSearch').value.trim().toLowerCase();
+   const found=(m.source_index||[]).filter(r=>id?r.id===Number(id):!term||
+     [r.name,r.type,...(r.sources||[]),...(r.uses||[]).map(u=>u.name)].join(' ').toLowerCase().includes(term));
+   $('sourceCount').textContent=' · '+found.length;
+   $('sourceResults').innerHTML=found.slice(0,limit).map(r=>{
+     const paths=r.sources||[],uses=r.uses||[];
+     const links=uses.map(u=>`<button class="chip" data-use="${u.id}">${u.main?L('主线','Main'):L('支线','Side')} · ${esc(u.name)} ${u.submit?L('提交','Submit'):L('收集','Collect')} ×${u.count||'?'} ↗</button>`).join(' ');
+     return `<details class="source-entry"${id||found.length===1?' open':''}><summary><strong>${esc(r.name)}</strong>${esc(r.type||'')} · ${esc(paths.slice(0,2).join(' / ')||L('来源待识别','Source unknown'))}</summary>
+       <div class="sub">${esc(r.desc||'')}</div>${paths.slice(2).map(s=>'<div>'+esc(s)+'</div>').join('')}${links}</details>`;
+   }).join('')||L('没有匹配的道具','No matching items');
+   if(found.length>limit){
+     const more=document.createElement('button');more.className='chip';more.textContent=L('显示更多','Show more');
+     more.onclick=()=>drawSources(null,limit+60);$('sourceResults').appendChild(more);
+   }
+ }
+ $('sourceTab').onclick=()=>{showSources(true);drawSources()};
+ $('npcTab').onclick=()=>showSources(false);
+ $('sourceSearch').oninput=()=>drawSources();
+ $('sourceResults').onclick=e=>{
+   const b=e.target.closest('[data-use]');
+   if(b)window.PROGRESS_GOTO('quest',{delivery:b.dataset.use});
+ };
+ window.PROGRESS_GOTO_items=function(name){
+  if(name&&name.source){
+   const it=(m.source_index||[]).find(r=>r.id===Number(name.source));
+   showSources(true);$('sourceSearch').value=it?it.name:'';
+   drawSources(name.source);
+   return progressUI.reveal($('sourceResults').firstElementChild,$('sourceSearch'));
+  }
+  name=String(name||'');
+  itemView='item';store.set('worldapart.item.view.v1',itemView);
+  itemFilters=Object.assign({},ITEM_DEFAULTS,{q:name,alive:''});
+  store.set(ITEM_KEY,itemFilters);
+  initItems();
+  const card=[...document.querySelectorAll('#items .item-group')].find(node=>{
+   const g=itemRenderState.groups[node.dataset.item];return !!(g&&g.t.name===name);
+  });
+  if(card){const box=card.querySelector('.owners');if(box){box.dataset.filled='1';box.innerHTML=itemOwnersHtml(String(card.dataset.item));}}
+  return progressUI.reveal(card,$('iq'));
+ };
  function updateItemLocations(){
   const locations=uniq(m.rows.filter(r=>!itemFilters.region||(r.region||'未知区域')===itemFilters.region).map(r=>r.location||'未知地点'));
   if(itemFilters.location&&!locations.includes(itemFilters.location))itemFilters.location='';
@@ -690,17 +743,5 @@ window.PROGRESS_VIEWS=window.PROGRESS_VIEWS||{};
   for(const npc of module.rows||[])for(const pair of npc.items||[])held.add(String(pair[0]));
   return (module.catalog||[]).filter(item=>held.has(String(item.id))&&item.name&&item.name!=='未识别物品').map(item=>item.name);
  });
- window.PROGRESS_GOTO_items=function(name){
-  name=String(name||'');
-  itemView='item';store.set('worldapart.item.view.v1',itemView);
-  itemFilters=Object.assign({},ITEM_DEFAULTS,{q:name,alive:''});
-  store.set(ITEM_KEY,itemFilters);
-  initItems();
-  const card=[...document.querySelectorAll('#items .item-group')].find(node=>{
-   const g=itemRenderState.groups[node.dataset.item];return !!(g&&g.t.name===name);
-  });
-  if(card){const box=card.querySelector('.owners');if(box){box.dataset.filled='1';box.innerHTML=itemOwnersHtml(String(card.dataset.item));}}
-  return progressUI.reveal(card,$('iq'));
- };
  window.PROGRESS_VIEWS['items']=initItems;
 })();

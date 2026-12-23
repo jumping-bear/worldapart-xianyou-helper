@@ -10,6 +10,7 @@ from meta_update import (
 )
 from app import tablekit
 from app import acquire
+from .delivery import delivery_index
 
 # 层 id → 本境界内层数（29 → 筑基 9 层），避免页面上出现“第 29 层”。
 _LAYER_NUMBERS = {}
@@ -2269,6 +2270,7 @@ def build_quests(tables):
         }
 
     return {"schema": SCHEMA, "quests": result, "groups": sorted(groups.values(), key=lambda g: g["name"]),
+            "deliveries": delivery_index(tables),
             "artifacts": _artifact_guide(tables, items, realms),
             "external_prereqs": external_prereqs,
             "chains": sorted(chains, key=lambda item: chain_order.get(item["id"], 0)),

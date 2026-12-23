@@ -591,6 +591,10 @@ def enrich(module, meta_obj, state=None):
             iid = _as_int(item_id, 0)
             if iid > 0:
                 used.add(str(iid))
+    module["source_index"] = [
+        dict(id=int(key), **{k: row.get(k) for k in ("name", "type", "quality", "desc", "sources", "uses")})
+        for key, row in catalog.items() if row.get("name")
+    ]
     module["catalog"] = [
         dict(catalog[key], id=int(key)) if key in catalog else
         {"id": int(key), "name": "未识别物品", "type": "", "type_id": 0, "quality": None,
