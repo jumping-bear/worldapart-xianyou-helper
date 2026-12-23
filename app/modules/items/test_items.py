@@ -349,7 +349,9 @@ def test_scan_empty_and_malformed():
     assert scan_items({"npcs": {"u": _npc_rec([{"item_id": 0, "count": 3}, "bad"])}}, {}) == []
     m = {"rows": [], "catalog": []}
     out = enrich(m, _base_scan_meta())
-    assert out["catalog"] == [] and out["gift_total_left"] is None
+    # 无 NPC 持有记录时，来源目录仍可搜索，持有者列表保持为空。
+    assert not any(row["npc_listed"] for row in out["catalog"])
+    assert out["gift_total_left"] is None
 
 
 def test_gift_pool_lower_bucket_and_merchant_exclusion():
@@ -745,3 +747,19 @@ process.stdout.write(JSON.stringify({htmls:htmls,perNpcRate:perNpcHtml,ownersHtm
                              overrides=row["steal_overrides"], npc_id=row["cfg"])
         assert py_v["ok"] is True
         assert out["perNpcRate"][uid] == py_v["rate"]
+
+
+def test_search_includes_unheld_and_inventory_follows_save():
+    from importlib import import_module
+    mod = import_module("app.modules.items.scan")
+    state = mod.prepare(None)
+    meta = {"items": {"91": {"name": "任务材料", "sources": ["采集"], "uses": []}}}
+    obj = {"playerModel": {"bag": {"items": [
+        [1, {"item_id": 91, "count": 2}], [2, {"item_id": 91, "count": 3}],
+        [3, {"item_id": 91, "count": 1, "is_equipped": True}]]}}}
+    mod.scan(obj, meta, state)
+    item, = mod.enrich({"rows": []}, meta, state)["catalog"]
+    assert item["owned"] == 5 and item["npc_listed"] is False
+    assert item["sources"] == ["采集"]
+    mod.scan({}, meta, state)
+    assert mod.enrich({"rows": []}, meta, state)["catalog"][0]["owned"] is None

@@ -567,11 +567,23 @@ def meta(metadata):
 
 
 def prepare(game_dir):
-    return None
+    return {}
 
 
 def scan(obj, meta_obj, state=None):
-    return scan_items(obj, meta_obj)
+    rows = scan_items(obj, meta_obj)
+    if isinstance(state, dict):
+        player = obj.get("playerModel") if isinstance(obj, dict) else None
+        counts = {}
+        if isinstance(player, dict) and "bag" in player:
+            for slot in _bag_records(player["bag"]):
+                if not slot["equipped"] and slot["iid"] > 0 and slot["count"] > 0:
+                    key = str(slot["iid"])
+                    counts[key] = counts.get(key, 0) + slot["count"]
+            state["inventory"] = counts
+        else:
+            state.pop("inventory", None)
+    return rows
 
 
 def post(rows, state, original, path):
@@ -591,16 +603,22 @@ def enrich(module, meta_obj, state=None):
             iid = _as_int(item_id, 0)
             if iid > 0:
                 used.add(str(iid))
-    module["source_index"] = [
-        dict(id=int(key), **{k: row.get(k) for k in ("name", "type", "quality", "desc", "sources", "uses")})
-        for key, row in catalog.items() if row.get("name")
-    ]
+    inventory = (state or {}).get("inventory")
+    # 一份目录同时服务于全局搜索、来源反查和 NPC 物品，避免重复序列化来源与描述。
+    def catalog_row(key):
+        row = catalog[key]
+        fields = ("name", "type", "quality", "desc", "sources", "uses")
+        data = dict(row) if key in used else {k: row.get(k) for k in fields}
+        return dict(data, id=int(key), npc_listed=key in used,
+                    owned=inventory.get(key, 0) if inventory is not None else None)
+
+    searchable = {k for k, row in catalog.items() if row.get("name") and row.get("sources") is not None}
     module["catalog"] = [
-        dict(catalog[key], id=int(key)) if key in catalog else
+        catalog_row(key) if key in catalog else
         {"id": int(key), "name": "未识别物品", "type": "", "type_id": 0, "quality": None,
          "desc": "", "effect": "", "detail": "", "tags": [], "steal": None,
          "demand": False, "demand_cost": 0}
-        for key in sorted(used, key=int)
+        for key in sorted(used | searchable, key=int)
     ]
     module["realms"] = meta_obj.get("realms") or {"0": "凡人"}
     module["intimacy"] = meta_obj.get("intimacy") or []
