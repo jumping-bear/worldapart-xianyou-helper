@@ -336,6 +336,9 @@ def _left_subject(node, npcs, attr_names=None):
             return {"label": "你的境界", "kind": "realm"}
         if index == "修炼阶段":
             return {"label": "你的修炼阶段", "kind": "phase"}
+        if index == "已获得本命法宝":
+            # ISIL PlayerExprSpace.HasSignatureArtifact：读玩家本命法宝组件（存档 signature_artifact_id 非 0）。
+            return {"label": "本命法宝", "kind": "sig_artifact"}
         if index in ("达到修炼层数", "修炼层数"):
             return {"label": "你的修炼层数", "kind": "layer"}
         if index == "灵石":
@@ -422,6 +425,11 @@ def _negate_leaf(leaf):
     out = dict(leaf)
     neg = not leaf.get("neg", False)
     out["neg"] = neg
+    if leaf.get("kind") == "sig_artifact":
+        out["pos_text"] = "已获得本命法宝"
+        out["neg_text"] = "尚未获得本命法宝"
+        out["text"] = out["neg_text"] if neg else out["pos_text"]
+        return out
     if neg:
         out["text"] = leaf.get("neg_text") or ("不满足：%s" % (leaf.get("text") or "条件"))
     else:
@@ -1545,8 +1553,9 @@ def build_quests(tables):
         gate = _quest_gate(row.get("triggerExpr"))
         if gate:
             valid_ids = set(quest_names)
+            # 保留跨类型前置（如 type=1 主线任务提交触发支线），不在本模块字典里也不能抹掉。
             gate["quests"] = [value for value in gate["quests"]
-                              if value in valid_ids and value != quest_id]
+                              if _int(value) > 0 and value != quest_id]
             gate["trigger_detail"]["quests"] = list(gate["quests"])
             if not (gate["quests"] or gate["space"] or gate["npc"] or gate["layer"]
                     or gate["event"] == "接取条件满足"):
@@ -1560,6 +1569,7 @@ def build_quests(tables):
                             and not (trigger_parts[0] or trigger_parts[1]))
         quests[quest_id] = {
             "id": quest_id,
+            "prev_external": 0,
             "name": _plain(row.get("name")) or "未命名支线",
             "desc": _clip(desc, 240),
             "group": _text(row.get("taskGroup")),
@@ -1752,6 +1762,7 @@ def build_quests(tables):
     # 只有指向本模块支线的前置才算数，避免把 NPC id 当成前置任务。
     for quest in quests.values():
         if quest["prev"] and quest["prev"] not in quests:
+            quest["prev_external"] = quest["prev"]
             quest["prev"] = 0
 
     # 提交流水里的“接取任务”补全后续环，例如选完配菜后自动接取下一段剧情。

@@ -70,3 +70,50 @@ def test_realm_list_and_auto_manual_boundaries():
     assert rows[103]["status_key"] == "wait"
     assert rows[104]["status_key"] == "cond"
     assert rows[105]["status_key"] == "wait" and "不是属性条件不够" in rows[105]["status_hint"]
+
+
+def test_sig_artifact_check_evaluates_without_unknown():
+    base = {"quests": {}, "favor": {}, "city_rep": {}, "attr_exp": {}, "attr_levels": {}}
+    chk = {"kind": "sig_artifact", "text": "已获得本命法宝",
+           "pos_text": "已获得本命法宝", "neg_text": "尚未获得本命法宝", "neg": False}
+    r0 = _mod._eval_check(chk, dict(base, sig_artifact_id=0))
+    assert r0["ok"] is False and r0["cur_text"] == "尚未获得本命法宝"
+    r1 = _mod._eval_check(dict(chk, neg=True, text="尚未获得本命法宝"), dict(base, sig_artifact_id=0))
+    assert r1["ok"] is True and r1["text"] == "尚未获得本命法宝" and not r1["text"].startswith("不满足：")
+    r2 = _mod._eval_check(chk, dict(base, sig_artifact_id=88001))
+    assert r2["ok"] is True and r2["cur_text"] == "已获得本命法宝"
+
+
+def test_external_and_cond_prerequisites_go_to_chain_dep_not_root():
+    meta = _mini_meta()
+    meta["quest_index"] = {
+        "99901": {"name": "玄一门荐书", "type": 1, "type_name": "主线", "side": False},
+        "99902": {"name": "可选分支前置", "type": 2, "type_name": "支线", "side": True},
+        "11240": {"name": "藤铃断路", "type": 2, "type_name": "支线", "side": True},
+    }
+    meta["quests"] += [
+        {"id": 201, "name": "主线后接的支线", "acq_source": 2, "prev": 0, "prev_external": 99901,
+         "gate": {"quests": [99901], "event": "任务提交"}, "acq_option": ""},
+        {"id": 202, "name": "硬前置条件任务", "acq_source": 1, "acq_option": "对话选项",
+         "acq_cond": {"tree": {"op": "", "leaf": {"kind": "quest_done", "quest": 11240, "need": 1,
+                                                "text": "完成「藤铃断路」", "neg": False}}}},
+        {"id": 203, "name": "或替代条件任务", "acq_source": 1, "acq_option": "对话选项",
+         "acq_cond": {"tree": {"op": "or", "leaf": None, "children": [
+             {"leaf": {"kind": "quest_done", "quest": 99902, "need": 1, "text": "完成「可选分支前置」", "neg": False}},
+             {"leaf": {"kind": "money", "need": 99999, "op": "≥", "text": "灵石 ≥ 99999"}},
+         ]}}},
+    ]
+    obj = {"npcs": {}, "spaces": {}, "playerModel": {"combat": {"cultivate_layer_id": 5}},
+           "currentGameTime": {}}
+    rows = {r["id"]: r for r in _mod.scan(obj, meta, {})["rows"]}
+
+    r201 = rows[201]
+    assert r201["status_key"] == "wait" and r201["dep_unmet"] == ["「玄一门荐书」（主线）"]
+    assert "玄一门荐书" in r201["status_hint"] and "未收录" not in r201["status_hint"]
+
+    r202 = rows[202]
+    assert r202["status_key"] == "wait" and r202["dep_unmet"] == ["「藤铃断路」"]
+
+    # 「任务已完成 或 灵石足够」是替代条件：即使两个都没满足也不能当成前置未解锁。
+    r203 = rows[203]
+    assert r203["dep_unmet"] == [] and r203["status_key"] == "cond"

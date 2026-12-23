@@ -129,6 +129,10 @@ def _eval_check(check, ctx):
     elif kind == "joined_sect":
         cur = 1 if _int(ctx.get("sect_id")) else 0
         raw_ok = bool(cur)
+    elif kind == "sig_artifact":
+        # 与 ISIL PlayerExprSpace.HasSignatureArtifact 一致：本命法宝组件 id 非 0 即已拥有。
+        cur = 1 if _int(ctx.get("sig_artifact_id")) else 0
+        raw_ok = bool(cur)
     elif kind == "const_false":
         cur = 0
         raw_ok = False
@@ -177,6 +181,9 @@ def _eval_check(check, ctx):
         if phase_need_name:
             text = ("修为达到「%s」" % phase_need_name) if op == "≥" \
                 else ("修炼阶段 %s「%s」" % (op, phase_need_name))
+    elif kind == "sig_artifact":
+        cur_text = "已获得本命法宝" if cur else "尚未获得本命法宝"
+        text = "尚未获得本命法宝" if neg else "已获得本命法宝"
     elif kind in ("realm", "npc_realm"):
         cur_text = _realm_name(ctx, cur) or ("未识别境界" if kind != "npc_realm" else "境界未知")
     elif kind == "attr" or is_level:
@@ -189,10 +196,13 @@ def _eval_check(check, ctx):
     else:
         cur_text = str(cur)
 
-    clean_pos = text if kind == "phase" or "未识别" in str(check.get("pos_text") or "") \
-        else (check.get("pos_text") or text)
-    clean_neg = ("不满足：" + text) if "未识别" in str(check.get("neg_text") or "") \
-        else (check.get("neg_text") or text)
+    if kind == "sig_artifact":
+        clean_pos, clean_neg = "已获得本命法宝", "尚未获得本命法宝"
+    else:
+        clean_pos = text if kind == "phase" or "未识别" in str(check.get("pos_text") or "") \
+            else (check.get("pos_text") or text)
+        clean_neg = ("不满足：" + text) if "未识别" in str(check.get("neg_text") or "") \
+            else (check.get("neg_text") or text)
 
     gap = ""
     if ok is False:
@@ -205,7 +215,7 @@ def _eval_check(check, ctx):
             gap = text
         else:
             gap = ("%s（当前 %s）" % (text, cur_text)) if cur_text else text
-    return {"kind": kind, "text": text, "need": need, "cur": cur,
+    return {"kind": kind, "quest": _int(check.get("quest")), "text": text, "need": need, "cur": cur,
             "cur_text": cur_text, "ok": ok, "gap": gap, "neg": neg,
             "pos_text": clean_pos, "neg_text": clean_neg}
 
@@ -424,6 +434,7 @@ def scan(obj, meta_obj, state=None):
         "attr_levels": meta_obj.get("attr_levels") or {},
         "attr_level_realms": meta_obj.get("attr_level_realms") or {},
         "sect_id": _int(player.get("current_sect_id")),
+        "sig_artifact_id": _int((player.get("signature_artifact") or {}).get("signature_artifact_id")),
         "sect_names": meta_obj.get("sect_names") or {},
         "npc_realms": npc_realms,
         "phases": phases, "layer_phase": meta_obj.get("layer_phase") or {},
@@ -488,6 +499,7 @@ def scan(obj, meta_obj, state=None):
             "group": quest.get("group") or "",
             "desc": quest.get("desc") or "",
             "hidden": bool(quest.get("hidden")),
+            "prev_external": _int(quest.get("prev_external")),
             "type_name": quest.get("type_name") or "支线",
             "acq_source": _int(quest.get("acq_source")),
             "acq_option": quest.get("acq_option") or "",
@@ -605,6 +617,7 @@ def scan(obj, meta_obj, state=None):
                 or layer_phases.get(str(_int(value)))
                 or _realm_text(value))
 
+    quest_index = meta_obj.get("quest_index") or {}
     for row in rows:
         gate = row.get("gate") or {}
         detail = gate.get("trigger_detail") or {}
@@ -612,8 +625,17 @@ def scan(obj, meta_obj, state=None):
         names, done = [], True
         for gate_id in ids:
             gate_row = by_id.get(gate_id)
-            names.append(gate_row["name"] if gate_row else "未收录任务")
-            if not gate_row or not gate_row["done"]:
+            if gate_row:
+                names.append("「%s」" % gate_row["name"])
+                is_done = bool(gate_row["done"])
+            else:
+                # 外部前置（如主线任务）：查 quest_index 与玩家存档状态，而不是“未收录任务”。
+                qinfo = quest_index.get(str(gate_id)) or {}
+                tname = qinfo.get("type_name") or ""
+                suffix = ("（%s）" % tname) if tname and tname != "支线" else ""
+                names.append("「%s」%s" % (qinfo.get("name") or "前置任务", suffix))
+                is_done = _int((saved.get(gate_id) or {}).get("state"), 0) in DONE_STATES
+            if not is_done:
                 done = False
         row["gate_names"] = "、".join(names)
         row["gate_event"] = gate.get("event") or ""
@@ -628,7 +650,7 @@ def scan(obj, meta_obj, state=None):
         gate_known = bool(ids or row["gate_layer"] or row["gate_space"] or row["gate_npc"])
         if ids:
             ready = done
-            hint = "完成「%s」后自动触发" % row["gate_names"]
+            hint = "完成%s后自动触发" % row["gate_names"]
         elif row["gate_layer"]:
             need_name = _gate_phase(row["gate_layer"])
             cur_name = _current_phase(layer)
@@ -784,6 +806,42 @@ def scan(obj, meta_obj, state=None):
         return "「%s」" % (name or "前置任务")
 
     for row in rows:
+        dep_names = []
+
+        def _add_dep(qid):
+            qid = _int(qid)
+            info = quest_index.get(str(qid)) or {}
+            gr = by_id.get(qid)
+            nm = (gr or {}).get("name") or info.get("name")
+            if not nm:
+                return
+            tname = (gr or {}).get("type_name") or info.get("type_name") or ""
+            label_txt = "「%s」%s" % (nm, ("（%s）" % tname) if tname and tname != "支线" else "")
+            if label_txt not in dep_names:
+                dep_names.append(label_txt)
+
+        for gid in ((row.get("gate") or {}).get("quests") or []):
+            qid = _int(gid)
+            gr = by_id.get(qid)
+            if gr is not None:
+                if not gr.get("done") and gr.get("status_key") != "missed":
+                    _add_dep(qid)
+            elif _int((saved.get(qid) or {}).get("state"), 0) not in DONE_STATES:
+                _add_dep(qid)
+        ext_prev = _int(row.get("prev_external"))
+        if ext_prev and _int((saved.get(ext_prev) or {}).get("state"), 0) not in DONE_STATES:
+            _add_dep(ext_prev)
+        ce = row.get("cond_eval") or {}
+        if ce.get("logic") != "满足其一":
+            for check in ce.get("checks") or []:
+                if (check.get("kind") == "quest_done" and check.get("ok") is False
+                        and not check.get("neg") and _int(check.get("quest")) != row["id"]):
+                    qid = _int(check.get("quest"))
+                    if qid and _int((saved.get(qid) or {}).get("state"), 0) not in DONE_STATES:
+                        _add_dep(qid)
+        row["dep_unmet"] = dep_names
+
+    for row in rows:
         exclusive_failed = any(check.get("kind") == "quest_none" and check.get("ok") is False
                                for check in ((row.get("cond_eval") or {}).get("checks") or []))
         # 旧版入口：同名任务有两个版本、配置里还留着接取选项，但当前对话/流程里已经找不到入口。
@@ -797,7 +855,7 @@ def scan(obj, meta_obj, state=None):
         # 纯自动触发、又没有任何入口线索的任务，不能算“可接取”：玩家在游戏里没有可点的入口。
         row["auto_only"] = bool(
             row["acq_source"] == 2 and not row.get("trigger_text") and not row.get("acq_option")
-            and not row.get("acq_dialogue") and not row.get("prev")
+            and not row.get("acq_dialogue") and not row.get("prev") and not row.get("prev_external")
             and not row["done"] and not row["doing"])
         if row["done"]:
             label = STATUS_DONE
@@ -817,8 +875,8 @@ def scan(obj, meta_obj, state=None):
             label = STATUS_FAILED
         elif row["state"] == 5:
             label = STATUS_ABANDONED
-        elif row["prev"] and not row["prev_done"]:
-            # 上一环没做完时，后面的属性/境界条件还没轮到，不能显示成“条件不足已解锁”。
+        elif (row["prev"] and not row["prev_done"]) or row.get("dep_unmet"):
+            # 上一环/外部前置（主线或任务完成条件）没做完时，后面的属性门槛还没轮到，不混进“条件不足/未触发”。
             label = STATUS_WAIT
         elif row["cond_ok"] is False:
             # 手动找 NPC/对话选项接取但属性门槛未够 → 条件不足；
@@ -885,6 +943,8 @@ def scan(obj, meta_obj, state=None):
             hint = "配置里仍有这个任务和接取选项，但当前版本的对话/流程里没找到实际入口，可能是旧版遗留；游戏里也确认看不到时可当作已错过"
         elif row["unreachable"]:
             hint = row["unreachable_text"]
+        elif row.get("dep_unmet"):
+            hint = "前置未完成：" + "、".join(row["dep_unmet"])
         elif row["cond_ok"] is False and row["prev"] and not row["prev_done"]:
             hint = "先完成%s；还差：%s" % (
                 _ref_label(row["prev_name"], row.get("prev")),
@@ -892,7 +952,10 @@ def scan(obj, meta_obj, state=None):
         elif row["cond_ok"] is False and "暂不开放接取" in (row.get("cond_fail_text") or ""):
             hint = "当前版本配置暂未开放接取（不是属性条件不够）"
         elif row["cond_ok"] is False:
-            hint = "还差：%s" % (row["cond_fail_text"] or row["cond_text"])
+            if label == STATUS_WAIT and not row.get("acq_option"):
+                hint = "满足条件后自动触发，还差：%s" % (row["cond_fail_text"] or row["cond_text"])
+            else:
+                hint = "还差：%s" % (row["cond_fail_text"] or row["cond_text"])
         elif row["record_gap"]:
             hint = "后续环节已完成，这一环可能已被跳过"
         elif row["prev"] and not row["prev_done"]:
@@ -922,12 +985,13 @@ def scan(obj, meta_obj, state=None):
         else:
             hint = "与委托人对话后出现"
         if row["status_key"] in ("wait", "cond", "ready", "opened") \
-                and not row.get("acq_option") and not row.get("cond_text") \
-                and not row.get("trigger_text") and not row.get("gate_hint") \
-                and not row.get("prev") and row.get("desc"):
-            # 这些是配置里没有触发表达式的特殊支线（试炼/祭炼/介绍宗门），
-            # 用任务说明代替机器味儿的“自动出现”，至少告诉玩家该做什么。
-            hint = "说明：%s" % row["desc"][:80]
+                and row["acq_source"] == 2 and not row.get("acq_option") \
+                and not row.get("cond_text") and not row.get("trigger_text") \
+                and not row.get("realm_ids") \
+                and not row.get("gate_hint") and not row.get("prev") and not row.get("dep_unmet"):
+            # 配置里没有 triggerExpr 的自动接取任务（法宝试炼/祭炼、宗门弟子求功法/药材等系统流程）：
+            # 提示玩家它由系统流程拉起，不要把“任务目标说明”伪装成触发条件。
+            hint = "由对应剧情或玩法流程自动接取（无对话点选入口，流程推进到对应环节后出现）"
         row["status_hint"] = hint
         # 折叠行也要有一句“怎么触发”，已完成的任务同样能回看。
         option_line = ""
