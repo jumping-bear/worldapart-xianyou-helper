@@ -249,3 +249,14 @@
 #quest .sq-delivery-status{margin-left:8px;color:var(--text-muted);font-weight:400}
 #quest .sq-history{color:var(--text-muted);margin:4px 0}
 #quest [data-delivery]{scroll-margin-top:60px}
+
+#quest #qartifacts{color:var(--gold);border-color:var(--gold-border)}
+#quest .sq-artifacts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,325px),1fr));gap:8px;align-items:start;margin-bottom:10px}
+#quest .sq-artifact{border:1px solid var(--border-strong);border-radius:9px;background:var(--surface);font-size:13px;line-height:1.65;color:var(--text-body);padding:9px 12px}
+#quest .sq-artifact summary{cursor:pointer}
+#quest .sq-artifact summary strong{color:var(--gold);font-size:14px}
+#quest .sq-artifact em{color:var(--ok);font-style:normal;margin-left:6px}
+#quest .sq-artifact[open]{grid-column:1/-1;border-color:var(--accent)}
+#quest .sq-refine{border-top:1px solid var(--border);margin-top:7px;padding-top:6px}
+#quest .sq-refine strong{color:var(--accent-fg)}
+#quest .sq-refine div:last-child{color:var(--ok)}

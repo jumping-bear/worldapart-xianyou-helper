@@ -355,3 +355,16 @@ def test_quest_english_dom_no_mixed_non_raw(tmp_path):
     assert "Auto-triggers after completing" in plain
     # 配置原文节点不被 trText 改写
     assert 'data-loc="raw"' in res["html"]
+
+
+def test_artifact_profiles_derive_choices_and_refine_format():
+    from importlib import import_module
+    profiles = import_module("app.modules.quest.build")._artifact_profiles
+    cfg = {"id": 8, "selection_quest_id": 30, "story_selectable": True, "paid_washes_per_free": 6}
+    effect = {"artifact_id": 8, "effect": "次数 {0}", "function_value": 12}
+    tables = {"tbsignatureartifact": [cfg, dict(cfg, id=9, story_selectable=False)],
+              "tbsignatureartifactrefine": [dict(effect, function_kind=7, sort_order=2),
+                                             dict(effect, function_kind=1, sort_order=1)]}
+    p, = profiles(tables, {8: {"name": "法宝"}}, {})
+    assert [r["effect"] for r in p["refines"]] == ["次数 12", "次数 6"]
+    assert p["selection"] == 30

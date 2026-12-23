@@ -1225,6 +1225,9 @@ def scan(obj, meta_obj, state=None):
         line_copy = dict(src)
         if set(src_ids).intersection(artifacts.get("selection", [])):
             line_copy["tip"] = artifacts["tip"]
+            line_copy["profiles"] = [
+                dict(p, equipped=p["item"] == ctx["sig_artifact_id"])
+                for p in meta_obj.get("artifact_profiles", []) if p["selection"] in src_ids]
         if grp.startswith(retry_prefix):
             suffix = grp[len(retry_prefix):]
             partner = next((r for r in rows if (r.get("group") or "") == accept_prefix + suffix
@@ -1326,6 +1329,7 @@ def scan(obj, meta_obj, state=None):
             "name": line.get("name") or nodes[0]["name"],
             "chapter": line.get("chapter") or "支线",
             "region": line.get("region") or "",
+            "profiles": line.get("profiles") or [],
             "tip": line.get("tip") or "",
             "roots_label": line.get("roots_label") or "",
             "roots_sub": line.get("roots_sub") or "",

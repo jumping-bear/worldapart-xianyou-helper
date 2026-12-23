@@ -397,9 +397,29 @@ function initQuest(){
      `<div class="sq-lanes${nested?' nest':''}">${lanes.join('')}</div></div>`;
  }
  function lineNodes(line){return (line.quests||[]).map(id=>byId[id]).filter(Boolean)}
+ const profileText=p=>[p.name,p.role,p.growth,p.description,
+   ...p.refines.flatMap(r=>[r.name,r.condition,r.effect,r.realm])].join(' ').toLowerCase();
+ function artifactGuide(line){
+   if(!line.profiles?.length)return '';
+   const q=query();
+   const list=line.profiles.slice().sort((a,b)=>Number(b.equipped)-Number(a.equipped));
+   return `<div class="sq-sec">${L('择主对比 · 展开看祭炼条件','Compare artifacts · Expand for requirements')}</div>
+    <div class="sq-artifacts">${list.map(p=>{
+      const expanded=q&&profileText(p).includes(q)&&!line.name.toLowerCase().includes(q);
+      return `<details class="sq-artifact"${expanded?' open':''}>
+        <summary><strong>${esc(p.name)}</strong> · ${esc(p.role)}
+          ${p.equipped?`<em>${L('当前本命','Equipped')}</em>`:''}
+          <div>${esc(p.growth)} · ${esc(p.description)}</div>
+        </summary>
+        ${p.refines.map(r=>`<div class="sq-refine"><strong>${esc(r.name)}</strong> · ${esc(r.realm)}
+          <div>${esc(r.condition||L('条件待识别','Condition unknown'))}</div>
+          <div>${esc(r.effect||L('效果待识别','Effect unknown'))}</div></div>`).join('')}
+      </details>`;
+    }).join('')}</div>`;
+ }
  function lineBody(line){
    const g=lineGraph(line),seen=new Set();
-   let out=(line.tip?`<div class="sq-hint" style="margin:0 0 8px"><b>怎么触发</b>${esc(line.tip)}</div>`:'')+triggerHtml(line);
+   let out=(line.tip?`<div class="sq-hint" style="margin:0 0 8px"><b>怎么触发</b>${esc(line.tip)}</div>`:'')+artifactGuide(line)+triggerHtml(line);
    if(g.roots.length>1){
      // 多个独立起点：各自成列，不再混在同一层里按顺序排。
      const peerNodes=[].concat.apply([],g.roots.map(id=>laneWalk(id,g)));
@@ -427,7 +447,7 @@ function initQuest(){
      `<div class="sq-lanes nest">${left.map(r=>ringHtml(line,r)).join('')}</div></div>`;
    return out;
  }
- const lineText=line=>`${line.name||''} ${line.chapter||''} ${line.region||''}`.toLowerCase();
+ const lineText=line=>`${line.name||''} ${line.chapter||''} ${line.region||''} ${(line.profiles||[]).map(profileText).join(' ')}`.toLowerCase();
  function lineVisible(line){
    const nodes=lineNodes(line);
    if(query()&&!nodes.some(match)&&!lineText(line).includes(query()))return false;
@@ -587,13 +607,22 @@ function initQuest(){
  host.innerHTML=sourceHtml(m)+cards+
    `<div class="search-panel"><div class="search-fields" style="grid-template-columns:1fr"><label class="search-field"><span>找任务 / 剧情线 / 委托人 / 地点 / 奖励</span><input id="qs" placeholder="输入任务名、剧情线、委托人、地点或奖励"></label></div></div>`+
    `<div class="chips" id="qview"><span class="chip-label">视图</span>`+
-   `<button class="chip" data-view="story">剧情线</button><button class="chip" data-view="flat">逐条</button><button class="chip" data-view="delivery">${L('道具交付','Item requirements')}</button></div>`+
+   `<button class="chip" data-view="story">剧情线</button><button class="chip" data-view="flat">逐条</button><button class="chip" data-view="delivery">${L('道具交付','Item requirements')}</button>`+
+   (lines.some(l=>l.profiles?.length)?`<button class="chip" id="qartifacts">${L('本命法宝对比','Compare artifacts')}</button>`:'')+'</div>'+
    `<div class="chips" id="qstatus"><span class="chip-label">状态</span>`+
    FILTERS.map(([value,label])=>`<button class="chip" data-st="${value}">${label}<i>${chipCount(value)}</i></button>`).join('')+`</div>`+
    `<div class="chips" id="qdelivery" hidden></div><div id="qcount" class="result-info"></div><div id="qlist"></div>`+
    legend+
     `<div class="tip">${esc(L('「剧情线」按委托人 / 章节把支线串成一条路：点剧情线展开脊柱，点任务看触发条件、选项门槛与奖励。隐藏任务用虚线框标出，触发方式直接写在任务名下面；同一处只能选一条的分支会并排显示，已选 / 未选一眼可辨。搜索框会直接定位并展开对应剧情线里的任务。折叠状态、筛选与搜索会记住。','Storylines group side quests by giver and chapter: click a storyline to unfold its path, or a quest to see trigger conditions, option gates and rewards. Hidden quests use dashed borders with trigger details below the name; mutually exclusive branches sit side by side so chosen and missed paths are clear. Search locates and expands quests directly. Collapse state, filters and search are remembered.'))}</div>`;
 
+ if(lines.some(l=>l.profiles?.length)){
+   const shortcut=$('qartifacts');
+   shortcut.onclick=()=>{
+     const target=lines.find(l=>l.profiles?.some(p=>p.equipped))||lines.find(l=>l.profiles?.length);
+     state.q=target.name;state.view='story';state.status='all';render();
+     progressUI.focus($('qlist').querySelector('.sq-artifact summary')||$('qs'));
+   };
+ }
  $('qview').onclick=e=>{const b=e.target.closest('[data-view]');if(!b)return;state.view=b.dataset.view;store.set(KEY,state);render()};
  $('qdelivery').onclick=e=>{
    const b=e.target.closest('[data-filter]');if(!b)return;

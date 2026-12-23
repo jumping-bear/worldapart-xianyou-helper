@@ -1211,6 +1211,44 @@ def _detect_retry_quests(quests, npcs, tables):
     return out
 
 
+def _artifact_profiles(tables, items, realms):
+    """剧情可选法宝的配置介绍；不推测存档祭炼百分比。"""
+    rows = sorted(_rows(tables.get("tbsignatureartifactrefine")),
+                  key=lambda r: _int(r.get("sort_order")))
+    configs = sorted(_rows(tables.get("tbsignatureartifact")),
+                     key=lambda r: _int(r.get("sort_order")))
+    profiles = []
+    for cfg in configs:
+        item = _int(cfg.get("id"))
+        selection = _int(cfg.get("selection_quest_id"))
+        if not cfg.get("story_selectable") or not selection or not item:
+            continue
+        refines = []
+        for row in rows:
+            if _int(row.get("artifact_id")) != item:
+                continue
+            effect = _plain(row.get("effect"))
+            # SignatureArtifactRefinementService.EffectText 的枚举分支。
+            kind = _int(row.get("function_kind"))
+            if kind:
+                value = cfg.get("paid_washes_per_free") if kind == 7 else row.get("function_value")
+                if value is not None:
+                    effect = effect.replace("{0}", str(_int(value)))
+            if re.search(r"\{[^}]*\}", effect):
+                effect = ""
+            refines.append({
+                "name": _plain(row.get("name")) or "未识别天赋",
+                "realm": realms.get(str(row.get("required_realm"))) or "",
+                "condition": _plain(row.get("condition")), "effect": effect,
+            })
+        profiles.append({"item": item, "selection": selection,
+                         "name": items.get(item, {}).get("name") or "未识别物品",
+                         "role": _plain(cfg.get("role")),
+                         "growth": _plain(cfg.get("nurture_name")),
+                         "description": _plain(cfg.get("nurture_desc")), "refines": refines})
+    return profiles
+
+
 def _artifact_guide(tables, items, realms):
     en = tablekit.TEXT_LANGUAGE.startswith("en")
     internal, selections, choices, trials, effects = {}, set(), [], [], []
@@ -2359,6 +2397,7 @@ def build_quests(tables):
 
     return {"schema": SCHEMA, "quests": result, "groups": sorted(groups.values(), key=lambda g: g["name"]),
             "deliveries": delivery_index(tables),
+            "artifact_profiles": _artifact_profiles(tables, items, realms),
             "artifacts": _artifact_guide(tables, items, realms),
             "external_prereqs": external_prereqs,
             "chains": sorted(chains, key=lambda item: chain_order.get(item["id"], 0)),
