@@ -23,25 +23,15 @@ function applyPatch(patch){
  const selected=document.activeElement;
  const editing=selected&&panel?.contains(selected)&&selected.id;
  const selection=editing&&typeof selected.selectionStart==='number'?[selected.selectionStart,selected.selectionEnd]:null;
- const signature=node=>node.dataset.section||node.dataset.uid||node.dataset.item||node.dataset.q||node.dataset.id||node.id||node.querySelector('summary')?.textContent.trim();
- const expanded=new Map();
- if(dirty.has(active)&&panel){
-   for(const node of panel.querySelectorAll('details')){
-     const key=signature(node);
-     if(key)expanded.set(key,node.open);
-   }
- }
- for(const key of dirty){
-   renderedTabs.delete(key);
-   $(key)?.replaceChildren();
- }
+ const sameProfile=profile===entities.profile();
+ if(!sameProfile)pendingFolds.clear();
+ for(const key of dirty)invalidateTab(key,sameProfile);
  fillWho();
  $('warnings').innerHTML=DATA.warnings.map(esc).join('<br>');
  renderPageSource();
  if(dirty.has(active)){
    renderTab(active);
    if(!renderedTabs.has(active))return false;
-   for(const node of panel.querySelectorAll('details'))if(expanded.has(signature(node)))node.open=expanded.get(signature(node));
    const input=editing&&$(editing);
    if(input){
      input.focus({preventScroll:true});
@@ -50,7 +40,7 @@ function applyPatch(patch){
  }
  const filter=document.querySelector('.tab-filter');
  if(filter?.value)filter.oninput();
- if(profile!==entities.profile())$('xy-detail').close();
+ if(!sameProfile)$('xy-detail').close();
  else entities.refresh();
  window.scrollTo(0,y);
  polledVersion=patch.version;

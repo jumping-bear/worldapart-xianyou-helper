@@ -79,6 +79,8 @@ const entities=(()=>{
  function home(){
    const host=$('xy-follow');
    if(!host)return;
+   const opened=new Set([...host.querySelectorAll('details[open]')].map(node=>node.dataset.section));
+   const focus=host.contains(document.activeElement)?document.activeElement.dataset:null;
    const shown=[];
    host.innerHTML=[['track',t('追踪中','Tracking')],['star',t('收藏','Favorites')],['recent',t('最近查看','Recent')]].map(([kind,title])=>{
      const entries=list(kind).filter(x=>!shown.some(y=>same(x,y)));
@@ -89,8 +91,15 @@ const entities=(()=>{
        const req=kind==='track'&&['items','realm'].includes(key)&&relatedHome()?.next?.materials?.find(x=>x.name===name);
        return button(key,name,name,req?`${req.owned}/${req.need}`:state||labels[key]);
      });
-     return `<div><b>${title}</b>${links.slice(0,4).join('')}${links.length>4?`<details><summary>+${links.length-4}</summary>${links.slice(4).join('')}</details>`:''}</div>`;
+     return `<div><b>${title}</b>${links.slice(0,4).join('')}${links.length>4?`<details data-section="${kind}"${opened.has(kind)?' open':''}><summary>+${links.length-4}</summary>${links.slice(4).join('')}</details>`:''}</div>`;
    }).join('');
+   if(focus){
+     const target=[...host.querySelectorAll('[data-entity]')].find(node=>
+       node.dataset.entity===focus.entity&&node.dataset.name===focus.name);
+     const more=target?.closest('details');
+     if(more)more.open=true;
+     target?.focus({preventScroll:true});
+   }
  }
  function relatedHome(){
    const {routine,realm}=DATA.modules;

@@ -121,9 +121,36 @@ function hi(value,q){
 }
 $('warnings').innerHTML=(DATA.warnings||[]).map(esc).join('<br>');initTabs();
 __PLUGIN_JS__
-// 页签按需渲染：十六个模块全量建 DOM 会让覆盖窗口在 4K 下瞬间吃掉大量内存和显存，
+// 页签按需渲染：所有模块全量建 DOM 会让覆盖窗口在 4K 下瞬间吃掉大量内存和显存，
 // 并拖慢游戏。切到哪个页签才渲染哪个，同步时只让发生变化的页签失效。
 const renderedTabs=new Set();
+// 失效的后台页签稍后才重建，只保留展开状态，不保留旧节点和存档引用。
+const pendingFolds=new Map();
+function* foldKeys(panel){
+ const counts=new Map();
+ // 用实时集合，让同步恢复时按需生成的子项也能接续展开。
+ for(const node of panel.getElementsByTagName('details')){
+   const data=node.dataset;
+   const identity=['section','uid','item','q','id','line','gk','chain']
+     .filter(k=>data[k]).map(k=>[k,data[k]]);
+   const label=identity.length?identity:node.id||node.querySelector('summary')?.textContent.trim();
+   if(!label)continue;
+   const key=JSON.stringify([node.classList[0],label]);
+   const n=counts.get(key)||0;
+   counts.set(key,n+1);
+   yield [key+n,node];
+ }
+}
+function invalidateTab(key,remember){
+ if(!renderedTabs.delete(key))return;
+ const panel=$(key);
+ if(remember){
+   const folds=new Map();
+   for(const [id,node] of foldKeys(panel))folds.set(id,node.open);
+   pendingFolds.set(key,folds);
+ }
+ panel.replaceChildren();
+}
 function renderTab(key){
  if(renderedTabs.has(key))return;
  const view=(window.PROGRESS_VIEWS||{})[key];
@@ -134,6 +161,15 @@ function renderTab(key){
    view(DATA);
    const panel=document.getElementById(key);
    if(panel&&window.XY_LANG==='en')localize(panel);
+   const folds=pendingFolds.get(key);
+   if(folds){
+     for(const [id,node] of foldKeys(panel)){
+       if(!folds.has(id))continue;
+       node.open=folds.get(id);
+       if(node.open)node.dispatchEvent(new Event('xy-restore-open'));
+     }
+     pendingFolds.delete(key);
+   }
  }catch(e){renderedTabs.delete(key);console.error('模块 '+key+' 渲染失败',e)}
  setTimeout(function(){window.__xyRendering=false},30);
 }

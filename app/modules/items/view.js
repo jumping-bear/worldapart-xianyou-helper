@@ -444,7 +444,7 @@ function initItems(){
  $('iclear').addEventListener('click',()=>{itemFilters=Object.assign({},ITEM_DEFAULTS);store.set(ITEM_KEY,itemFilters);initItems()});
  applyView();renderList();
 }
-document.addEventListener('toggle',event=>{
+function fillOpenItem(event){
  const node=event.target;
  if(!node||!node.classList||!node.open||!node.closest('#items'))return;
  if(node.classList.contains('npc-card')){
@@ -463,7 +463,9 @@ document.addEventListener('toggle',event=>{
   box.dataset.filled='1';
   box.innerHTML=npcItemsHtml(node.dataset.uid,node.dataset.item);
  }
-},true);
+}
+document.addEventListener('toggle',fillOpenItem,true);
+document.addEventListener('xy-restore-open',fillOpenItem,true);
 function refreshItemOwners(iid){
  const nodes=document.querySelectorAll('#items .item-group');
  for(const node of nodes){
