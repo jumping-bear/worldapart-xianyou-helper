@@ -5,8 +5,8 @@
   var DEFAULTS = {
     q: '', state: 'alive', rel: '', evil: '', realm: '', sect: '', personality: '', region: '', loc: '',
     met: 0, dao: 0, friend: 0, housed: 0, evilneg: 0,
-    safe: 0, spar: 0, steal: 0, merchant: 0, attackable: 0, memoria: 0, talent: 0,
-    mortal: 0,
+    safe: 0, spar: 0, steal: 0, merchant: 0, attackable: 0, memoria: 0, bondanim: 0,
+    talent: 0, mortal: 0,
     sort: 'relevance'
   };
   var PAGE = 48;  // 分批渲染步长
@@ -91,6 +91,7 @@
     if (alive && c.steal) ico('rolebook-ico-steal', '偷窃', 'Steal', '可偷窃', 'Steal');
     if (alive && c.merchant) ico('rolebook-ico-mer', '商人', 'Trader', '商人', 'Merchant');
     if (c.memoria) ico('rolebook-ico-mem', '留影', 'Memoria', '留有影像', 'Has memoria');
+    if (c.bond_anim) ico('rolebook-ico-bond', '结缘', 'Bond', '有结缘动画（结为道侣后收录）', 'Has bond animation (recorded after becoming companions)');
     return out.join('');
   }
 
@@ -239,6 +240,7 @@
     if (filters.merchant && !(c.merchant && isAlive(c))) return false;
     if (filters.attackable && !(canAttackCfg(c) && isAlive(c))) return false;
     if (filters.memoria && !c.memoria) return false;
+    if (filters.bondanim && !c.bond_anim) return false;
     if (filters.talent && !(c.talents || []).length) return false;
     if (filters.mortal && !c.mortal) return false;
     if (filters.rel) {
@@ -338,11 +340,11 @@
     var list = (c.talents || []).filter(Boolean);
     if (!list.length) return '';
     var tmeta = (meta && meta.talents) || {};
-    var chips = list.map(function (t) {
-      var id = (t && typeof t === 'object') ? String(t.id) : '';
+    var chips = list.map(function (item) {
+      var id = (item && typeof item === 'object') ? String(item.id) : '';
       var info = tmeta[id] || {};
-      var name = typeof t === 'string' ? t : (t.name || info.name || '未识别天赋');
-      var locked = (t && typeof t === 'object') ? t.unlocked === false : false;
+      var name = typeof item === 'string' ? item : (item.name || info.name || '未识别天赋');
+      var locked = (item && typeof item === 'object') ? item.unlocked === false : false;
       var rawAttr = isFallbackText(name) ? '' : ' data-loc="raw"';
       return '<span' + rawAttr + ' class="rolebook-talent-chip' + (locked ? ' is-locked' : '') +
         '" style="--qcolor:' + qualityColor(info.quality) + '"' +
@@ -355,12 +357,12 @@
     var list = (c.talents || []).filter(Boolean);
     if (!list.length) return '<p class="rolebook-note">' + esc(t('这个角色没有配置天赋。', 'This character has no configured talents.')) + '</p>';
     var tmeta = (meta && meta.talents) || {};
-    return '<div class="rolebook-talents">' + list.map(function (t) {
-      var id = (t && typeof t === 'object') ? String(t.id) : '';
+    return '<div class="rolebook-talents">' + list.map(function (item) {
+      var id = (item && typeof item === 'object') ? String(item.id) : '';
       var info = tmeta[id] || {};
-      var name = (t && typeof t === 'object') ? (t.name || info.name || '未识别天赋') : t;
+      var name = (item && typeof item === 'object') ? (item.name || info.name || '未识别天赋') : item;
       var desc = info.desc || '';
-      var locked = (t && typeof t === 'object') ? t.unlocked === false : false;
+      var locked = (item && typeof item === 'object') ? item.unlocked === false : false;
       var rawAttr = isFallbackText(name) ? '' : ' data-loc="raw"';
       return '<div class="rolebook-talent' + (locked ? ' is-locked' : '') +
         '" style="--qcolor:' + qualityColor(info.quality) + '">' +
@@ -423,7 +425,8 @@
     ['evilneg', '负善恶', 'Negative karma'], ['safe', '击杀不扣善恶', 'Kill: no karma loss'],
     ['spar', '可切磋', 'Spar'], ['steal', '可偷窃', 'Steal'],
     ['merchant', '商人', 'Merchant'], ['attackable', '可攻击', 'Attackable'],
-    ['memoria', '有留影', 'Has memoria'], ['talent', '有天赋', 'Has talents']
+    ['memoria', '有留影', 'Has memoria'], ['bondanim', '有结缘动画', 'Has bond animation'],
+    ['talent', '有天赋', 'Has talents']
   ];
 
   function updateCount(rows, total) {
@@ -735,12 +738,15 @@
     if (c.memoria_titles && c.memoria_titles.length)
       rel.push('<div class="rolebook-rel-label">' + esc(t('留影', 'Memoria') + '（' + c.memoria + '）') + '</div><div class="rolebook-tags">' +
         c.memoria_titles.map(function (x) { return '<span class="rolebook-tag" data-loc="raw">' + esc(x) + '</span>'; }).join('') + '</div>');
+    if (c.bond_anim_titles && c.bond_anim_titles.length)
+      rel.push('<div class="rolebook-rel-label">' + esc(t('结缘动画', 'Bond animation') + '（' + c.bond_anim + '）') + '</div><div class="rolebook-tags">' +
+        c.bond_anim_titles.map(function (x) { return '<span class="rolebook-tag rolebook-tag-gold" data-loc="raw">' + esc(x) + '</span>'; }).join('') + '</div>');
     if (c.topic_titles && c.topic_titles.length)
       rel.push('<div class="rolebook-rel-label">' + esc(t('可聊话题', 'Chat topics') + '（' + c.topics + '）') + '</div><div class="rolebook-tags">' +
         c.topic_titles.map(function (x) { return '<span class="rolebook-tag rolebook-tag-blue" data-loc="raw">' + esc(x) + '</span>'; }).join('') + '</div>');
     if (c.persuade) rel.push('<div class="rolebook-rel-label">' + esc(t('可说服话题', 'Persuasion topics')) + '</div><p class="rolebook-note">' + esc(c.persuade) + '</p>');
     if (c.death) rel.push('<div class="rolebook-rel-label">' + esc(t('退场叙事', 'Exit narrative')) + '</div><p class="rolebook-note" data-loc="raw">' + esc(c.death) + '</p>');
-    html += section(t('履历', 'Records'), rel.length ? rel.join('') : '<p class="rolebook-note">' + esc(t('暂无留影、话题或剧情记录。', 'No memoria, topic or story records.')) + '</p>');
+    html += section(t('履历', 'Records'), rel.length ? rel.join('') : '<p class="rolebook-note">' + esc(t('暂无留影、结缘动画、话题或剧情记录。', 'No memoria, bond animation, topic or story records.')) + '</p>');
     html += '</div>';
 
     drawer.dataset.person = String(c.id);
@@ -906,7 +912,11 @@
               ? ' title="' + esc(t('击杀结算不扣善恶共 ', 'Karma-nonnegative kill rules: ') +
                   num(live.safe_target) + t(' 位；当前在世可动手 ', ' total; alive now: ') +
                   num(live.safe_target_ready) + t(' 位（仍可能扣城镇/宗门声望）', ' (reputation costs may apply)')) + '"'
-              : '';
+              : (p[0] === 'bondanim'
+                ? ' title="' + esc(t('官方已制作结缘影像（结缘动画）共 ', 'Characters with an official bond animation: ') +
+                    num(stats.with_bond_anim) + t(' 位；与是否有留影无关，结为道侣后收录',
+                      ' (independent of memoria; recorded after becoming companions)')) + '"'
+                : '');
             return '<button type="button" id="rolebook-f-' + p[0] + '" class="rolebook-chip"' + tip + '>' +
               esc(t(p[1], p[2] || p[1])) + (p[0] === 'special' ? ' ' + esc((m.live_stats || {}).special || 0) : '') + '</button>';
           }).join('') +

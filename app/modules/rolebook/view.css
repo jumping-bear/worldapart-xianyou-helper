@@ -114,6 +114,7 @@
 .rolebook-ico-steal{color:#e0c69a;border-color:#6b5a33}
 .rolebook-ico-mer{color:#a7d8d0;border-color:#33655b}
 .rolebook-ico-mem{color:#d3b4f0;border-color:#5a4072}
+.rolebook-ico-bond{color:#f0c98a;border-color:#7a5c2e}
 
 .rolebook-more-wrap{display:flex;justify-content:center;margin:18px 0 6px}
 .rolebook-more{border:1px solid var(--accent);background:var(--ok-bg);color:var(--ok-pale);border-radius:12px;padding:10px 28px;cursor:pointer;font-size:13px;font-family:inherit;transition:.15s}

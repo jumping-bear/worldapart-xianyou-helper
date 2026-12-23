@@ -315,11 +315,20 @@ def build(tables):
         }
     space_index = _space_index(tables)
 
-    # 关联内容：按 npc_id / npcId 聚合，NPC 卡只存计数与前几个标题
+    # 关联内容：按 npc_id / npcId 聚合，NPC 卡只存计数与前几个标题。
+    # 留影与结缘动画分开统计：tbmemoriaentry.category 1=留影、2=结缘影像（结为道侣后收录）。
+    # 官方只为部分有留影的角色做了结缘影像，二者不能互相代替。
     memoria = {}
+    bond_anim = {}
     for row in _rows(tables.get("tbmemoriaentry")):
-        if isinstance(row, dict) and row.get("npc_id") is not None:
-            memoria.setdefault(str(row["npc_id"]), []).append(_text(row.get("title")))
+        if not isinstance(row, dict) or row.get("npc_id") is None:
+            continue
+        key = str(row["npc_id"])
+        category = _int(row.get("category"), 0)
+        if category == 1:
+            memoria.setdefault(key, []).append(_text(row.get("title")))
+        elif category == 2:
+            bond_anim.setdefault(key, []).append(_text(row.get("title")))
     topics = {}
     for row in _rows(tables.get("tbnpctopicchat")):
         if isinstance(row, dict) and row.get("npcId") is not None:
@@ -407,7 +416,8 @@ def build(tables):
     npcs = []
     stats = {"total": 0, "killable": 0, "safe_target": 0,
              "evil_negative": 0, "evil_positive": 0, "merchant": 0,
-             "dao_capable": 0, "with_memoria": 0, "with_topics": 0}
+             "dao_capable": 0, "with_memoria": 0, "with_bond_anim": 0,
+             "with_topics": 0}
     for row in npc_rows:
         if not isinstance(row, dict) or row.get("id") is None:
             continue
@@ -476,6 +486,7 @@ def build(tables):
                 fixed_talents.append({"id": tid, "name": info["name"]})
 
         mem_titles = memoria.get(str(npc_id)) or []
+        bond_titles = bond_anim.get(str(npc_id)) or []
         topic_titles = topics.get(str(npc_id)) or []
         pers_titles = persuade.get(str(npc_id)) or []
 
@@ -510,6 +521,7 @@ def build(tables):
             "safe_target": int(safe_target),
             "slots": len(row.get("talent_slots") or []), "talents": fixed_talents,
             "memoria": len(mem_titles), "memoria_titles": mem_titles[:6],
+            "bond_anim": len(bond_titles), "bond_anim_titles": bond_titles[:6],
             "topics": len(topic_titles), "topic_titles": topic_titles[:6],
             "persuade": len(pers_titles),
             "kill_rule": kill_rule,
@@ -526,6 +538,7 @@ def build(tables):
         stats["evil_positive"] += 1 if evil > 0 else 0
         stats["merchant"] += 1 if merchant else 0
         stats["with_memoria"] += 1 if mem_titles else 0
+        stats["with_bond_anim"] += 1 if bond_titles else 0
         stats["with_topics"] += 1 if topic_titles else 0
 
     npcs.sort(key=lambda item: item["id"])

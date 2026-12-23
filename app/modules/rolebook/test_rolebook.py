@@ -55,7 +55,10 @@ def _tables(n=70):
         'tbnpctalent': [{'id': 7, 'name': loc('天生神力'), 'effect_desc': loc('力大无穷'), 'quality': 2}],
         'tbnpcinteractgameentry': [{'npcId': 100001, 'subId': 3, 'interactButtonName': loc('论道'),
                                     'interactGameType': 2, 'stateTagName': loc('可切磋'), 'stateTagDesc': loc('说明')}],
-        'tbmemoriaentry': [{'npc_id': 100001, 'title': loc('初遇')}],
+        'tbmemoriaentry': [
+            {'npc_id': 100001, 'title': loc('初遇'), 'category': 1},
+            {'npc_id': 100002, 'title': loc('结缘影像'), 'category': 2},
+        ],
         'tbnpctopicchat': [{'npcId': 100001, 'topicName': loc('剑道')}],
         'tbnpcpersuadetopic': [],
         'tbreputationchangerule': [
@@ -122,6 +125,10 @@ def test_build_rules_realms_evil_and_relations():
     cards = {c['id']: c for c in data['npcs']}
     m = data['meta']
     assert cards[100001]['realm'] == '化神期' and '·' not in cards[100001]['realm']
+    assert cards[100001]['memoria'] == 1 and cards[100001]['bond_anim'] == 0
+    assert cards[100002]['memoria'] == 0 and cards[100002]['bond_anim'] == 1
+    assert cards[100002]['bond_anim_titles'] == ['结缘影像']
+    assert data['stats']['with_memoria'] == 1 and data['stats']['with_bond_anim'] == 1
     assert cards[200001]['realm'] == '一阶灵兽' and cards[200001]['mortal'] == 1
     assert cards[200002]['realm'] == '残魂'
     assert cards[200001]['sect'] == '未知门派'
@@ -402,6 +409,21 @@ if (!evilIds.length) throw new Error('tier 2 filter empty');
 const byId = Object.fromEntries(moduleData.npcs.map(n => [Number(n.id), n]));
 if (!evilIds.some(id => byId[id].evil > 0)) throw new Error('tier 2 filter still treats mid as evil==0');
 
+// 有结缘动画筛选：只命中配置了 cat=2 结缘影像的角色，且与「有留影」分开
+$('rolebook-reset').onclick();
+$('rolebook-state').value = '';
+$('rolebook-state').onchange();
+if (!$('rolebook-f-bondanim')) throw new Error('missing bond animation chip');
+$('rolebook-f-bondanim').onclick();
+const bondIds = visibleIds();
+if (bondIds.length !== 1 || bondIds[0] !== 100002) throw new Error('bond animation filter wrong: ' + bondIds);
+if (!$('rolebook-grid').innerHTML.includes('rolebook-ico-bond')) throw new Error('bond animation icon missing');
+const bondHtml = clickCard(100002);
+if (!bondHtml.includes('结缘动画') || !bondHtml.includes('结缘影像')) throw new Error('bond animation detail missing');
+$('rolebook-f-bondanim').onclick();
+$('rolebook-state').value = '';
+$('rolebook-state').onchange();
+
 // 英文界面：UI 用英文，配置原文在 data-loc="raw"，空值降级不进 raw
 sandbox.LANG = 'en';
 sandbox.window.XY_LANG = 'en';
@@ -419,6 +441,7 @@ if (enAlive.includes('尚未结识，暂无好感记录。') || enAlive.includes
 $('rolebook-evil').value = ''; $('rolebook-evil').onchange();
 const enGrid = $('rolebook-grid').innerHTML;
 if (!enGrid.includes('>Spar<') || !enGrid.includes('>Steal<') || !enGrid.includes('>Trader<')) throw new Error('EN ability words missing');
+if (!enGrid.includes('>Bond<')) throw new Error('EN bond animation icon missing');
 for (const ch of ['识','宅','道','切','窃','影','商']) {
   if (enGrid.includes('>' + ch + '<')) throw new Error('EN single-char Chinese icon leaked: ' + ch);
 }

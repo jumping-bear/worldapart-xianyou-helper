@@ -310,6 +310,9 @@ def scan_memoria(obj, meta_obj):
             continue
         runtime[npc_id] = record
 
+    # 官方是否给该角色做了结缘影像（cat=2）；有留影不等于有结缘动画，需由配置派生
+    bond_npcs = {entry.get("npc") for entry in (meta_obj.get("entries") or [])
+                 if isinstance(entry, dict) and entry.get("cat") == 2}
     shooting, bonds, adventure = {}, [], []
     for entry in meta_obj.get("entries") or []:
         if not isinstance(entry, dict):
@@ -338,6 +341,7 @@ def scan_memoria(obj, meta_obj):
                     "avatar": _avatar_for(npc_id),
                     "gender": profile.get("gender", 0),
                     "pet": bool(profile.get("pet")),
+                    "bond": npc_id in bond_npcs,
                     "layer": profile.get("layer", ""),
                     "segs": [], "total": 0, "got": 0, "viewed": 0, "last": "",
                     "reachable": 0, "blocked": 0,

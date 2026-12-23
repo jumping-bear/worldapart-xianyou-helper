@@ -3,7 +3,7 @@
 const L=(zh,en)=>window.XY_LANG==='en'?en:zh;
 const STATE_KEY='worldapart.memoria.v1';
 const DEFAULTS={view:'shooting',q:'',state:'',sort:'gap',realm:'',sub:''};
-const VIEWS=[['shooting','留影'],['bonds','结缘'],['adventure','奇遇留影'],['friends','故交往事'],['questCg','红尘'],['unseen','未看过']];
+const VIEWS=[['shooting','留影'],['bonds','结缘动画'],['adventure','奇遇留影'],['friends','故交往事'],['questCg','红尘'],['unseen','未看过']];
 let ui=Object.assign({},DEFAULTS,store.get(STATE_KEY,{}));
 let data=null;
 
@@ -96,14 +96,14 @@ function initMemoria(){
   <div class="mem-cards">
    <div class="card"><div class="k">留影</div><div class="v">${n(sc.got)}<small>共 ${n(sc.total)} 段${reach<n(sc.total)?` · 可达 ${reach}`:''}</small></div></div>
    ${activeCard}
-   <div class="card"><div class="k">结缘</div><div class="v">${n(bc.got)}<small>共 ${n(bc.total)} 位</small></div></div>
+   <div class="card"><div class="k">${esc(L('结缘动画','Bond animation'))}</div><div class="v">${n(bc.got)}<small>${esc(L(`共 ${n(bc.total)} 位`, `${n(bc.total)} characters`))}</small></div></div>
    <div class="card"><div class="k">奇遇留影</div><div class="v">${n(ac.got)}<small>共 ${n(ac.total)} 桩</small></div></div>
    <div class="card"><div class="k">故交</div><div class="v">${n(fc.count)}<small>${n(fc.records)} 条往事</small></div></div>
    <div class="card mem-click" id="memunseen"><div class="k">未看过</div><div class="v">${n(st.unseen)}<small>点击只看未看</small></div></div>
   </div>
   <div class="mem-toolbar">
    <div class="mem-tabs" id="memtabs">${VIEWS.map(v=>{
-   const label=v[0]==='questCg'?(qcl.title||v[1]):v[1];
+   const label=v[0]==='questCg'?(qcl.title||v[1]):(v[0]==='bonds'?L('结缘动画','Bond animation'):v[1]);
     const count=v[0]==='shooting'?`${n(sc.got)}/${n(sc.total)}`:v[0]==='bonds'?`${n(bc.got)}/${n(bc.total)}`:v[0]==='adventure'?`${n(ac.got)}/${n(ac.total)}`:v[0]==='questCg'?`${n(qcst.got)}/${n(qcst.total)}`:v[0]==='unseen'?`${n(st.unseen)}`:`${n(fc.count)} 人`;
    return `<button type="button" class="mem-tab" data-view="${v[0]}">${esc(label)}<i>${count}</i></button>`;
   }).join('')}</div>
@@ -176,7 +176,7 @@ function renderFilters(){
   return;
  }
  box.className='mem-filters';
- const friends=ui.view==='friends',adventure=ui.view==='adventure',shooting=ui.view==='shooting',questCg=ui.view==='questCg';
+ const friends=ui.view==='friends',adventure=ui.view==='adventure',shooting=ui.view==='shooting',questCg=ui.view==='questCg',bonds=ui.view==='bonds';
  const states=[['','全部状态'],['got','已收录'],['missing','未收录'],['unseen','未看过']];
  const sorts={
   shooting:[['gap','已有留影优先'],['date','最近收录'],['name','按姓名']],
@@ -188,17 +188,26 @@ function renderFilters(){
  if(!sorts.some(item=>item[0]===ui.sort))ui.sort=sorts[0][0];
  const realms=adventure?realmNames():[];
  box.classList.toggle('five',adventure&&realms.length>0);
- box.classList.toggle('compact',shooting);
+ box.classList.toggle('compact',shooting||bonds);
  box.classList.toggle('cg',questCg);
- // 留影页把“状态”换成可点的快捷芯片，数量一眼可见。
- const quick=shooting?(()=>{
-  const cards=data.shooting||[],got=cards.filter(c=>c.got>0).length,
-    active=cards.filter(card=>activeOk(card)).length,
-    unseen=cards.reduce((sum,c)=>sum+Math.max(0,c.got-c.viewed),0);
-  const items=[['','全部',cards.length],['got','已有留影',got],['active','本月可做',active],
-    ['missing','未收录',cards.length-got],['unseen','未看过',unseen]];
+ // 留影页 / 结缘动画页把“状态”换成可点的快捷芯片，数量一眼可见。
+ const qen={'全部':'All','已有留影':'Has memoria','有结缘动画':'Has bond animation','本月可做':'Available now','已收录':'Collected','未收录':'Not collected','未看过':'Unseen'};
+ const quick=(shooting||bonds)?(()=>{
+  let items;
+  if(shooting){
+   const cards=data.shooting||[],got=cards.filter(c=>c.got>0).length,
+     active=cards.filter(card=>activeOk(card)).length,
+     bond=cards.filter(card=>card.bond).length,
+     unseen=cards.reduce((sum,c)=>sum+Math.max(0,c.got-c.viewed),0);
+   items=[['','全部',cards.length],['got','已有留影',got],['bond','有结缘动画',bond],
+     ['active','本月可做',active],['missing','未收录',cards.length-got],['unseen','未看过',unseen]];
+  }else{
+   const rows=data.bonds||[],got=rows.filter(r=>r.got).length,
+     unseen=rows.filter(r=>r.got&&!r.viewed).length;
+   items=[['','全部',rows.length],['got','已收录',got],['missing','未收录',rows.length-got],['unseen','未看过',unseen]];
+  }
   return '<div class="mem-quick">'+items.map(([value,label,count])=>
-   `<button type="button" data-mstate="${value}" class="${ui.state===value?'on':''}">${label}<em>${count}</em></button>`).join('')+'</div>';
+   `<button type="button" data-mstate="${value}" class="${ui.state===value?'on':''}">${esc(L(label,qen[label]||label))}<em>${count}</em></button>`).join('')+'</div>';
  })():'';
  // 红尘子分组从 chains 的 sub_group 动态派生，不写死分组列表
  const cgLabels=(data.quest_cg&&data.quest_cg.labels)||{},cgChains=(data.quest_cg&&data.quest_cg.chains)||[];
@@ -206,9 +215,9 @@ function renderFilters(){
  const subLabels=cgLabels.sub_groups||{};
  const subSelect=(questCg&&subGroups.length)?`<label class="mem-f"><span>分组</span><select id="memsub"><option value="">${esc(cgLabels.group_all||'全部')}</option>${subGroups.map(sg=>`<option value="${sg}"${String(ui.sub)===String(sg)?' selected':''}>${esc(subLabels[String(sg)]||'未命名分组')}</option>`).join('')}</select></label>`:'';
  box.innerHTML=
-  `<label class="mem-f"><span>搜索</span><input id="memq" placeholder="${friends?'搜索姓名或往事内容':adventure?'搜索奇遇名或来由':questCg?'搜索篇名、角色或剧情':'搜索角色或留影'}" value="${esc(ui.q)}"></label>`+
+  `<label class="mem-f"><span>搜索</span><input id="memq" placeholder="${friends?'搜索姓名或往事内容':adventure?'搜索奇遇名或来由':questCg?'搜索篇名、角色或剧情':bonds?L('搜索角色或结缘影像','Search character or bond recording'):'搜索角色或留影'}" value="${esc(ui.q)}"></label>`+
   subSelect+
-  (friends||shooting?'':`<label class="mem-f"><span>状态</span><select id="memstate">${states.map(item=>`<option value="${item[0]}"${ui.state===item[0]?' selected':''}>${item[1]}</option>`).join('')}</select></label>`)+
+  (friends||shooting||bonds?'':`<label class="mem-f"><span>状态</span><select id="memstate">${states.map(item=>`<option value="${item[0]}"${ui.state===item[0]?' selected':''}>${item[1]}</option>`).join('')}</select></label>`)+
   (adventure?`<label class="mem-f"><span>境界</span><select id="memrealm"><option value="">全部境界</option>${realms.map(name=>`<option value="${esc(name)}"${ui.realm===name?' selected':''}>${esc(name)}</option>`).join('')}</select></label>`:'')+
   `<label class="mem-f"><span>排序</span><select id="memsort">${sorts.map(item=>`<option value="${item[0]}"${ui.sort===item[0]?' selected':''}>${item[1]}</option>`).join('')}</select></label>`+
   (adventure||questCg?'':`<div class="mem-actions"><button type="button" class="mem-btn" data-act="expand">展开全部</button><button type="button" class="mem-btn" data-act="collapse">收起全部</button></div>`)+
@@ -240,7 +249,7 @@ function activeLine(card){
 
 function shootingCard(card,q){
  const unseen=card.got-card.viewed;
- const open=(ui.state==='missing'&&card.got<card.total)||(ui.state==='unseen'&&unseen>0)||(ui.state==='active'&&activeOk(card));
+ const open=(ui.state==='missing'&&card.got<card.total)||(ui.state==='unseen'&&unseen>0)||(ui.state==='active'&&activeOk(card))||(ui.state==='bond'&&card.bond);
  const next=nextSeg(card);
  const cls=card.got===card.total?' is-done':(activeOk(card)?' has-active':(card.got>0?' has-got':''));
  const segs=(card.segs||[]).map(seg=>`<div class="mem-seg${seg.got?' on':''}">
@@ -251,7 +260,7 @@ function shootingCard(card,q){
   </div>`).join('');
  return `<details class="mem-npc${cls}"${open?' open':''}><summary>
    ${avatarHtml(card.name,card.avatar)}
-   <span class="mem-id"><span class="mem-name" data-loc="raw">${hi(card.name,q)}</span>${card.pet?badge(L('灵宠','Spirit pet'),'dao'):''}${card.layer?badge(card.layer):''}${unseen>0?badge(L(`未看 ${unseen}`,`Unseen ${unseen}`),'warn'):''}${card.blocked>0?badge(L(`未开放 ${card.blocked} 段`,`Locked ${card.blocked} stages`),'off'):''}</span>
+   <span class="mem-id"><span class="mem-name" data-loc="raw">${hi(card.name,q)}</span>${card.pet?badge(L('灵宠','Spirit pet'),'dao'):''}${card.bond?badge(L('有结缘动画','Bond animation'),'dao'):''}${card.layer?badge(card.layer):''}${unseen>0?badge(L(`未看 ${unseen}`,`Unseen ${unseen}`),'warn'):''}${card.blocked>0?badge(L(`未开放 ${card.blocked} 段`,`Locked ${card.blocked} stages`),'off'):''}</span>
     <span class="mem-sub">${esc(card.title||'暂无称号')}${card.last?` · 最近收录 ${esc(card.last)}`:''}${card.reachable<card.total?` · 当前可达 ${card.reachable}/${card.total}`:''}</span>
     <span class="mem-plan">${activeLine(card)}${nextUnlockLine(card)}</span>
     <span class="mem-bar"><i style="width:${pct(card.got,card.total)}%"></i></span></span>
@@ -264,6 +273,7 @@ function renderShooting(q){
   const text=[card.name,card.title,(card.segs||[]).map(seg=>`${seg.title} ${seg.hint||''}`).join(' ')].join('\n').toLowerCase();
   if(q&&!text.includes(q))return false;
   if(ui.state==='active'&&!activeOk(card))return false;
+  if(ui.state==='bond'&&!card.bond)return false;
   // 多段角色只要还有未看段就应保留（不能要求整卡一个已看都没有）
   if(ui.state==='unseen')return card.got>card.viewed;
   return stateMatch(card.got>0,card.viewed>0);
@@ -298,7 +308,7 @@ function renderShooting(q){
 
 function renderBonds(q){
  let rows=(data.bonds||[]).filter(row=>{
-  const text=[row.name,row.npc_title,row.hint].join('\n').toLowerCase();
+  const text=[row.name,row.npc_title,row.title,row.hint].join('\n').toLowerCase();
   if(q&&!text.includes(q))return false;
   return stateMatch(row.got,row.viewed);
  });
@@ -306,8 +316,10 @@ function renderBonds(q){
   if(ui.sort==='name')return a.name.localeCompare(b.name,'zh-CN');
   return (Number(a.got)-Number(b.got))||((a.sort||0)-(b.sort||0))||a.name.localeCompare(b.name,'zh-CN');
  });
- $('memresult').textContent=`结缘：${rows.length} 位角色，已收录 ${rows.filter(row=>row.got).length} 位`;
- $('memlist').innerHTML=rows.length?rows.map(row=>`<details class="mem-npc"${(ui.state==='missing'&&!row.got)||(ui.state==='unseen'&&row.got&&!row.viewed)?' open':''}><summary>
+ $('memresult').textContent=L(`结缘动画：${rows.length} 位角色（官方已配置结缘影像）· 已收录 ${rows.filter(row=>row.got).length} 位`,
+  `Bond animations: ${rows.length} characters (official bond recordings) · ${rows.filter(row=>row.got).length} collected`);
+ const note=`<div class="mem-tip">${esc(L('这里只列出官方已做结缘影像（结缘动画）的角色；有留影不代表官方做了结缘动画。','Only characters with an official bond recording are listed; having memoria does not imply a bond animation exists.'))}</div>`;
+ $('memlist').innerHTML=note+(rows.length?rows.map(row=>`<details class="mem-npc"${(ui.state==='missing'&&!row.got)||(ui.state==='unseen'&&row.got&&!row.viewed)?' open':''}><summary>
   ${avatarHtml(row.name,row.avatar)}
   <span class="mem-id"><span class="mem-name">${hi(row.name,q)}${row.dao?badge('当前道侣','dao'):''}${row.viewed?badge('已看','ok'):''}</span>
    <span class="mem-sub">${esc(row.npc_title||'结缘影像')}${row.date?` · 收录 ${esc(row.date)}`:''}</span></span>
@@ -315,7 +327,7 @@ function renderBonds(q){
  </summary><div class="mem-segs"><div class="mem-seg${row.got?' on':''}">
   <span class="mem-segname">${esc(row.title||'结缘影像')}</span>${stateBadge(row.got,row.viewed)}
   ${row.got?'':`<span class="mem-hint" data-loc="raw">${esc(row.hint||'尚无记忆 · 历经后于此显现')}</span>`}
- </div></div></details>`).join(''):`<div class="empty">没有符合条件的结缘角色</div>`;
+ </div></div></details>`).join(''):`<div class="empty">${esc(L('没有符合条件的结缘角色','No bond characters match'))}</div>`);
 }
 
 function renderAdventure(q){
@@ -416,7 +428,7 @@ function renderUnseen(q){
  push('留影','shooting',(data.shooting||[]).flatMap(card=>(card.segs||[]).filter(seg=>seg.got&&!seg.viewed).map(seg=>({
   title:seg.title||'留影',who:card.name,sub:card.title||'',date:seg.date||'',search:`${card.name} ${card.title||''} ${seg.title||''}`.toLowerCase()
  }))));
- push('结缘','bonds',(data.bonds||[]).filter(row=>row.got&&!row.viewed).map(row=>({
+ push(L('结缘动画','Bond animation'),'bonds',(data.bonds||[]).filter(row=>row.got&&!row.viewed).map(row=>({
   title:row.title||'结缘影像',who:row.name,sub:row.npc_title||'',date:row.date||'',search:`${row.name} ${row.npc_title||''} ${row.title||''}`.toLowerCase()
  })));
  push('奇遇留影','adventure',(data.adventure||[]).filter(row=>row.got&&!row.viewed).map(row=>({

@@ -20,6 +20,8 @@ def _meta():
             {"id": 10002, "cat": 1, "npc": 101, "shooting": 12, "title": "之二", "hint": "", "sort": 20,
              "unlock": {"entry": True, "sub": 12, "dep": 11, "after": "之一", "intimacy": 30, "stamina": 10,
                         "max_success": 1, "reachable": True}},
+            {"id": 20001, "cat": 2, "npc": 101, "title": "结缘影像", "hint": "与测试角色结为道侣后收录",
+             "sort": 10},
         ],
         "cast": {"101": {"name": "测试角色", "title": "称号"}},
         "names": {"npc": {"101": "测试角色"}},
@@ -64,6 +66,17 @@ def test_active_photo_ignores_gone_and_stale_duplicate_records():
                         "npc_interaction_runtime": {"special_sub_id": 11}}
     card = scan_memoria(obj, meta)["shooting"][0]
     assert card["active_sub"] == 11 and card["active_title"] == "之一" and card["active_ready"] is True
+
+
+def test_bond_animation_flag_derived_from_memoria_entry_category():
+    out = scan_memoria(_player(), _meta())
+    assert out["shooting"][0]["bond"] is True
+    assert len(out["bonds"]) == 1 and out["bonds"][0]["npc"] == 101
+    # 没有 cat=2 结缘影像配置的角色不算有结缘动画（有留影不等于有结缘动画）
+    meta = _meta()
+    meta["entries"] = [e for e in meta["entries"] if e.get("cat") != 2]
+    out2 = scan_memoria(_player(), meta)
+    assert out2["shooting"][0]["bond"] is False and out2["bonds"] == []
 
 
 def test_active_photo_eligibility_matches_isil_requirements():
@@ -173,7 +186,7 @@ const ctx={window:{XY_LANG:'en'},console,
 vm.createContext(ctx);vm.runInContext(src,ctx);
 const t=ctx.window.__t;
 const inp=JSON.parse(fs.readFileSync(0,'utf8'));
-t.setData({shooting:[{name:'NPC',title:'T',got:11,total:27,viewed:0,blocked:0,reachable:20,active_title:'Part Two',active_ready:true,segs:[]}]});
+t.setData({shooting:[{name:'NPC',title:'T',got:11,total:27,viewed:0,blocked:0,reachable:20,active_title:'Part Two',active_ready:true,bond:true,segs:[]}]});
 t.setUi({view:'shooting',q:'',state:'',sort:'gap',realm:'',sub:''});
 t.renderShooting('');
 const stripRaw=h=>String(h).replace(/<span data-loc="raw">[\s\S]*?<\/span>/g,'');
@@ -184,7 +197,7 @@ const out={
   active:t.activeLine({active_title:'Part Two',active_ready:false,active_note:inp.note}),
   secHead,
 };
-console.log(JSON.stringify({out,cjk:Object.values(out).map(s=>/[\u4e00-\u9fff]/.test(stripRaw(s)))}));
+console.log(JSON.stringify({out,hasBond:/Bond animation/.test(els.memlist.innerHTML),cjk:Object.values(out).map(s=>/[\u4e00-\u9fff]/.test(stripRaw(s)))}));
 """
     proc = subprocess.run(
         ["node", "-e", harness, str(Path(__file__).parent / "view.js")],
@@ -194,6 +207,7 @@ console.log(JSON.stringify({out,cjk:Object.values(out).map(s=>/[\u4e00-\u9fff]/.
     assert proc.returncode == 0, proc.stderr
     data = json.loads(proc.stdout)
     assert data["cjk"] == [False, False, False, False], data["out"]
+    assert data["hasBond"] is True
     assert 'data-loc="raw">灵影</span>' in data["out"]["chips"]
     assert "Stamina 10" in data["out"]["chips"] and "Prereq: " in data["out"]["chips"]
     assert "Stamina 10" in data["out"]["next"] and "Prereq: " in data["out"]["next"]
