@@ -293,7 +293,44 @@ def _version_key(path, manifest):
     return numbers, version, stamp
 
 
+import threading as _threading
+
+# inspect_game 需解析目录下全部历史清单 JSON（单次约 400ms）。只要清单文件名与 mtime_ns/size
+# 签名不变，直接复用上次解析结果；返回浅拷贝避免 load_metadata 原地改写 fingerprint 污染缓存。
+_inspect_cache = {}
+_inspect_cache_lock = _threading.Lock()
+
+
+def _manifest_stat_sig(root):
+    try:
+        entries = []
+        for name in os.listdir(root):
+            if name.startswith("DefaultPackage_") and name.endswith(".json"):
+                st = os.stat(os.path.join(root, name))
+                entries.append((name, st.st_mtime_ns, st.st_size))
+        return tuple(sorted(entries))
+    except OSError:
+        return None
+
+
 def inspect_game(game_dir):
+    root = (os.path.join(game_dir, "WorldApart_Data", "StreamingAssets", "yoo", "DefaultPackage")
+            if game_dir else "")
+    sig = _manifest_stat_sig(root) if root else None
+    key = os.path.normcase(os.path.abspath(root)) if root else ""
+    if sig is not None:
+        with _inspect_cache_lock:
+            cached = _inspect_cache.get(key)
+            if cached is not None and cached[0] == sig:
+                return dict(cached[1])
+    result = _inspect_game_uncached(game_dir)
+    if sig is not None:
+        with _inspect_cache_lock:
+            _inspect_cache[key] = (sig, result)
+    return dict(result)
+
+
+def _inspect_game_uncached(game_dir):
     if not game_dir:
         raise ValueError("未记录游戏目录")
     root = os.path.join(game_dir, "WorldApart_Data", "StreamingAssets", "yoo", "DefaultPackage")

@@ -260,7 +260,7 @@ def make_zip(staging, version):
     files = []
     for base, _dirs, names in os.walk(APP_DIR):
         for name in names:
-            if name in PRIVATE_ARTIFACTS or name.endswith(".tmp"):
+            if name in PRIVATE_ARTIFACTS or name.endswith(".tmp") or (name.startswith("data_") and name.endswith(".js")):
                 continue
             path = os.path.join(base, name)
             files.append((os.path.relpath(path, APP_DIR).replace("\\", "/"), path))
