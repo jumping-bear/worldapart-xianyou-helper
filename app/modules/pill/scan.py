@@ -24,7 +24,7 @@ def scan_pill(obj, meta, mapdata):
         info = recipes.get(str(recipe_id)) or {}
         stats = _manual_field(entry, "herb_stats") or {}
         manual.append({
-            "id": recipe_id, "name": info.get("name") or ("丹方 %s" % recipe_id),
+            "id": recipe_id, "name": info.get("name") or "未识别丹方",
             "tier": info.get("tier") or 0, "element": info.get("element") or 0,
             "grade": _manual_field(entry, "best_grade") or 0,
             "craft": _manual_field(entry, "craft_count") or 0,

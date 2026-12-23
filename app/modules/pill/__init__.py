@@ -7,7 +7,7 @@ from .scan import enrich, meta, post, prepare, scan, summary
 
 KEY, LABEL = "pill", "炼丹"
 KEY, LABEL_EN = "pill", "Alchemy"
-ORDER, SELECT, SCHEMA = 80, "latest", 21  # 模块自有缓存版本，改数据结构时只递增这里
+ORDER, SELECT, SCHEMA = 80, "latest", 22  # 模块自有缓存版本，改数据结构时只递增这里
 SNAPSHOT = "pill_meta.json"
 TABLES = frozenset({
     "tbitem", "tbpillrecipe", "tbpillherb", "tbpillsecretportal", "tbpillfurnace",

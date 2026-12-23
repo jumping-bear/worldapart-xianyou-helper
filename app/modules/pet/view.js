@@ -11,6 +11,8 @@ let ui=Object.assign({},DEFAULTS,store.get(UI_KEY,{}));
 let DATA_REF=null;
 
 function save(){store.set(UI_KEY,ui)}
+// 游戏配置原文（灵技描述、物品/来源名等）按 i18n 约定保持游戏语言，豁免全局词替换以免拼出半中半英。
+function rawText(s,fb){return s?'<span data-loc="raw">'+esc(s)+'</span>':(fb||'')}
 function n(v){const x=Number(v);return Number.isFinite(x)?x:0}
 function tMeta(rows){return rows.meta||{}}
 function states(rows){return rows.states||{}}
@@ -72,7 +74,7 @@ function costLineHtml(cost){
  const have=n(cost.have),need=n(cost.need),base=n(cost.base_need||need);
  const cls=have>=need?'ok':'lack';
  const cut=base>need?` <span class="pet-dim">（原 ${base}）</span>`:'';
- return `<div class="pet-cost-item ${cls}"><span class="pet-cost-name">${esc(cost.name||'未识别物品')}</span><b>${have} / ${need}</b>${cut}</div>`;
+ return `<div class="pet-cost-item ${cls}"><span class="pet-cost-name">${rawText(cost.name,esc('未识别物品'))}</span><b>${have} / ${need}</b>${cut}</div>`;
 }
 
 function activeBlockHtml(st,isOwned){
@@ -84,8 +86,8 @@ function activeBlockHtml(st,isOwned){
   <div class="pet-sec-head"><span>主动灵技</span><small>随等阶自动升级 · 随行即生效</small></div>
   <div class="pet-skill-box${mCls}">
    <div class="pet-skill-name">${esc(a.name||'未识别技能')}${!isOwned?'<span class="pet-dim-inline">（初始预览）</span>':''}</div>
-   <div class="pet-skill-desc">${esc(a.desc||'暂无描述')}</div>
-   ${diffNext?`<div class="pet-next-preview">突破至${esc(st.next&&st.next.to_rank_name?st.next.to_rank_name:'下一等阶')}后：${esc(na.desc)}</div>`:''}
+   <div class="pet-skill-desc">${rawText(a.desc,esc('暂无描述'))}</div>
+   ${diffNext?`<div class="pet-next-preview"><span>突破至${esc(st.next&&st.next.to_rank_name?st.next.to_rank_name:'下一等阶')}后：</span>${rawText(na.desc)}</div>`:''}
   </div>
  </section>`;
 }
@@ -104,7 +106,7 @@ function passiveBlockHtml(st){
   else badge=`<span class="pet-badge">${esc(slot.open_label||'未解锁')}</span>`;
 
   const opts=(slot.options||[]).map((op,oi)=>{
-   const letter=oi===0?'甲':'乙';
+   const letter=oi===0?'A':'B';
    const selCls=op.selected?' selected':'';
    const matchCls=matchedNames.has(op.name)?' match':'';
    const lockCls=slot.unlocked?'':' preview';
@@ -112,14 +114,14 @@ function passiveBlockHtml(st){
      :(op.conflict?`<span class="pet-opt-tag dup" title="${esc(texts.already_equipped||'已装备')}：同名被动不能装在两个槽位">其它槽已装</span>`:'');
    return `<div class="pet-opt${selCls}${matchCls}${lockCls}">
      <div class="pet-opt-head"><span class="pet-opt-letter">${letter}</span><b>${esc(op.name)}</b>${tag}</div>
-     <div class="pet-opt-desc">${esc(op.desc||'')}</div>
+     <div class="pet-opt-desc">${rawText(op.desc)}</div>
    </div>`;
   }).join('');
 
   let hint='';
   if(!slot.unlocked){
    const fmt=texts.train_unlock_fmt||'突破至{0}，解锁本阶被动灵技及对应槽位。';
-   hint=`<div class="pet-slot-hint">${esc(fmt.replace('{0}',slot.rank_name))}（下方为二选一预览）</div>`;
+   hint=`<div class="pet-slot-hint">${esc(fmt.replace('{0}',slot.rank_name))}<span>（下方为二选一预览）</span></div>`;
   }else if(slot.can_reselect){
    hint=`<div class="pet-slot-hint ok-hint">${esc(texts.skill_switch_hint||'重选本阶被动不消耗材料')}</div>`;
   }else if(slot.can_choose){
@@ -132,7 +134,7 @@ function passiveBlockHtml(st){
   </div>`;
  });
  return `<section class="pet-sec">
-  <div class="pet-sec-head"><span>被动灵技</span><small>${esc(reviewHint)} 同名被动不可重复装备到多个槽。</small></div>
+  <div class="pet-sec-head"><span>被动灵技</span><small><span>${esc(reviewHint)}</span> <span>同名被动不可重复装备到多个槽。</span></small></div>
   ${cards||'<div class="pet-empty">暂无被动灵技配置。</div>'}
  </section>`;
 }
@@ -154,7 +156,7 @@ function detailHeaderHtml(st,subSuffix){
  }
  return `<div class="pet-detail-head">
   <div class="pet-detail-title"><b>${esc(st.name)}</b>${st.grade_label?gradeBadge(st):''}${elemBadge(st)}${flags.join('')}</div>
-  <div class="pet-detail-sub">${bits.join(' · ')}${subSuffix||''}</div>
+  <div class="pet-detail-sub">${bits.map(b=>`<span>${b}</span>`).join(' · ')}${subSuffix||''}</div>
  </div>`;
 }
 function stMetaTexts(){
@@ -177,7 +179,7 @@ function growDetailHtml(st){
    nextHtml=`<section class="pet-sec pet-train">
     <div class="pet-sec-head"><span>培养突破至 ${esc(next.to_rank_name)}</span>${next.all_enough?'<span class="pet-badge g-ok">材料已够，回游戏内培养</span>':'<span class="pet-badge g-warn">材料不足</span>'}</div>
     <div class="pet-costs">${itemsLines}</div>
-    ${routeSet.length?`<div class="pet-routes">材料来源：${esc(routeSet.join('、'))}</div>`:''}
+    ${routeSet.length?`<div class="pet-routes"><span>材料来源：</span>${rawText(routeSet.join('、'))}</div>`:''}
     ${next.waiver>0?`<div class="pet-slot-hint">灵犀渐通已激活：突破时 ${n(next.waiver)}% 概率免除突破道具（凝华露仍需消耗），上方按未触发减免展示。</div>`:''}
    </section>`;
   }else{
@@ -191,7 +193,7 @@ function growDetailHtml(st){
    <summary>结缘往事（${n(st.memory_count)} 条${st.memory_stats&&st.memory_stats.length?' · '+esc(st.memory_stats.join('，')):''}）</summary>
    <div class="pet-mem-body">
     <div class="pet-dim">与灵宠摸头、结契、升阶自动记入往事，也会写入 AI 记忆。未结契的灵兽同样能摸头领好感。</div>
-    ${(st.memories||[]).map(m=>`<div class="pet-mem-line">· ${esc(m.text)}</div>`).join('')}
+    ${(st.memories||[]).map(m=>`<div class="pet-mem-line" data-loc="raw">· ${esc(m.text)}</div>`).join('')}
    </div>
  </details>`:'';
 
@@ -221,7 +223,7 @@ function acqHtml(acq,c){
  if(a.buy&&a.buy.length){
   parts.push(`<div class="pet-acq-block">
    <div class="pet-acq-head">交易购买<span class="pet-dim">货架/交易面板可见</span></div>
-   ${a.buy.map(b=>`<div class="pet-acq-row"><span class="pet-acq-who">${esc(b.name)}<small>${esc(b.where||'')}</small></span><span class="pet-acq-val">${esc(b.mode_label)} · 存货 ${n(b.count)}${n(b.price)>0?` · 参考 ${n(b.price)} 灵石/个`:''}</span>${(b.cond_msgs||[]).map(m=>`<div class="pet-acq-cond">条件：${esc(m)}</div>`).join('')}</div>`).join('')}
+   ${a.buy.map(b=>`<div class="pet-acq-row"><span class="pet-acq-who">${esc(b.name)}<small>${esc(b.where||'')}</small></span><span class="pet-acq-val"><span>${esc(b.mode_label)}</span><span> · 存货 ${n(b.count)}${n(b.price)>0?` · 参考 ${n(b.price)} 灵石/个`:''}</span></span>${(b.cond_msgs||[]).map(m=>`<div class="pet-acq-cond">条件：${esc(m)}</div>`).join('')}</div>`).join('')}
    ${n(a.buy_total)>a.buy.length?`<div class="pet-acq-more">另有 ${n(a.buy_total)-a.buy.length} 位角色货架/交易中也有此物</div>`:''}
   </div>`);
  }
@@ -232,7 +234,7 @@ function acqHtml(acq,c){
    ${a.demand.map(d=>`<div class="pet-acq-row ${d.can_now?'ok':''}">
      <span class="pet-acq-who">${esc(d.name)}<small>${esc(d.where||'')}</small></span>
      <span class="pet-acq-val">好感 ${n(d.intimacy)} / 需 ${n(d.cost)}${d.status_code==='affinity'?`（差 ${n(d.gap)}）`:''} · 扣 ${n(d.cost)}</span>
-     <span class="pet-acq-state ${d.can_now?'ok':(d.status_code==='affinity'?'warn':'')}">${esc(labelMap[d.status_code]||'')}${d.can_now?`（扣后剩 ${n(d.after)}）`:''}${d.status_code==='layer'?`（需你达 ${esc(a.req_layer_label||'对应境界')}）`:''}${d.status_code==='no_uses'?`（${cycleTxt}剩 ${n(d.rem_uses)} 次）`:''}</span>
+     <span class="pet-acq-state ${d.can_now?'ok':(d.status_code==='affinity'?'warn':'')}"><span>${esc(labelMap[d.status_code]||'')}</span><span>${d.can_now?`（扣后剩 ${n(d.after)}）`:''}${d.status_code==='layer'?`（需你达 ${esc(a.req_layer_label||'对应境界')}）`:''}${d.status_code==='no_uses'?`（${cycleTxt}剩 ${n(d.rem_uses)} 次）`:''}</span></span>
    </div>`).join('')}
    ${n(a.demand_total)>a.demand.length?`<div class="pet-acq-more">另有 ${n(a.demand_total)-a.demand.length} 位角色身上有货（好感达 ${n(a.unit_cost)} 即可索要）</div>`:''}
   </div>`);
@@ -254,7 +256,7 @@ function acqHtml(acq,c){
   parts.push(`<div class="pet-acq-note">比武大会（天宗论剑）名次奖励每次可获 ${n(a.tournament_range[0])}~${n(a.tournament_range[1])} 枚${a.req_layer_label?`；索要则需你达 ${esc(a.req_layer_label)} 且好感 ≥${n(a.unit_cost)}`:''}。</div>`);
  }
  const routeText=c.routes&&c.routes.length?c.routes.join('、'):'';
- if(routeText)parts.push(`<div class="pet-routes">官方来源：${esc(routeText)}</div>`);
+ if(routeText)parts.push(`<div class="pet-routes"><span>官方来源：</span>${rawText(routeText)}</div>`);
  return parts.join('');
 }
 
@@ -275,15 +277,15 @@ function dexDetailHtml(st){
   const redNote=c.reduced?`<div class="pet-slot-hint ok-hint">已享御兽${cNode&&cNode.name?`「${esc(cNode.name)}」`:'天赋'}减免：${esc(c.item_name)}少耗 ${n(c.raw_need)-n(c.need)} 个（原需 ${n(c.raw_need)}）。</div>`:'';
   const locShort=st.cur_location?('当前：'+st.cur_location)
     :((st.init_spaces&&st.init_spaces.length)?('出没：'+st.init_spaces[0]):'位置：未识别地点');
-  detailSubSuffix=' · '+esc(locShort);
+  detailSubSuffix=' · <span>'+esc(locShort)+'</span>';
   const qs=(st.quests||[]).filter(q=>q.name);
-  const qsHtml=qs.length?`<div class="pet-quest-line">关联任务：${qs.map(q=>`<span class="pet-q-chip ${q.active?'act':(q.state==='已完成'?'done':'')}">${esc(q.name)}·${esc(q.state)}</span>`).join('')}</div>`:'';
+  const qsHtml=qs.length?`<div class="pet-quest-line">关联任务：${qs.map(q=>`<span class="pet-q-chip ${q.active?'act':(q.state==='已完成'?'done':'')}"><span>${esc(q.name)}</span><span> · ${esc(q.state)}</span></span>`).join('')}</div>`:'';
 
   contractHtml=`<section class="pet-sec pet-contract-box">
    <div class="pet-sec-head"><span>结契指引</span>${badgeMap[c.state]||''}</div>
    <div class="pet-costs contract">
     <div class="pet-cost-item ${c.enough?'ok':'lack'}">
-     <span class="pet-cost-name">${esc(c.item_name)}<small class="pet-dim-inline">${c.type_name?esc(c.type_name):''}</small></span>
+     <span class="pet-cost-name">${rawText(c.item_name)}<small class="pet-dim-inline">${c.type_name?esc(c.type_name):''}</small></span>
      <b>${n(c.have)} / ${n(c.need)}</b>
      ${c.state==='missing'?`<span class="pet-lack">还差 ${haveLack}</span>`:''}
     </div>
@@ -300,7 +302,7 @@ function dexDetailHtml(st){
  const memHtml=st.memory_count?`<details class="pet-mem">
    <summary>结缘往事（${n(st.memory_count)} 条）</summary>
    <div class="pet-mem-body">
-    ${(st.memories||[]).map(m=>`<div class="pet-mem-line">· ${esc(m.text)}</div>`).join('')}
+    ${(st.memories||[]).map(m=>`<div class="pet-mem-line" data-loc="raw">· ${esc(m.text)}</div>`).join('')}
    </div>
  </details>`:'';
   return `<div class="pet-detail-inner">
@@ -456,7 +458,7 @@ function dexBodyHtml(rows){
   else if(cs==='missing')tag='<span class="pet-tag-mini warn">缺信物</span>';
   else tag='<span class="pet-tag-mini">未开启</span>';
   const on=n(ui.dexSel)===n(st.id)?' on':'';
-  const effLine=effNames.length?`<div class="pet-row-hit">命中：${esc(effNames.slice(0,3).join('、'))}</div>`:'';
+  const effLine=effNames.length?`<div class="pet-row-hit"><span>命中：</span>${rawText(effNames.slice(0,3).join('、'))}</div>`:'';
   return `<div class="pet-row${on}" data-sel="${n(st.id)}" data-pane="dex">
     <div class="pet-row-top"><b>${esc(st.name)}</b>${st.grade_label?`<span class="pet-mini-grade ${st.grade===3?'g3':(st.grade===2?'g2':'g1')}">${esc(st.grade_label)}</span>`:''}<span class="pet-elem-txt">${esc(st.element_name)}</span>${tag}</div>
     <div class="pet-row-sub">${esc(st.contract.item_name)} ×${n(st.contract.need)}${st.owned?` · ${esc(st.rank_name)}`:` · 持 ${n(st.contract.have)}`}</div>
@@ -640,7 +642,7 @@ function talentViewHtml(rows){
   return `<div class="pet-tnode${nd.learned?' learned':(nd.pre_met?' can':'')}">
    <div class="pet-tnode-head"><b>${esc(nd.name||'未识别天赋')}</b>${stBadge}</div>
    <div class="pet-tnode-meta">消耗 ${n(nd.cost)} 点${preNames.length?` · 前置：${esc(preNames.join('、'))}`:' · 起始节点'}</div>
-   <div class="pet-tnode-desc">${esc(nd.desc||'')}</div>
+   <div class="pet-tnode-desc">${rawText(nd.desc)}</div>
    ${limTip}
   </div>`;
  }
@@ -700,7 +702,7 @@ function talentViewHtml(rows){
    <div class="pet-dispatch-head"><b>${esc(r.name)}</b><span class="pet-dim">编队 ${n(r.crew_min)}~${n(r.crew_max)} 只</span>${fullMark}</div>
    <div class="pet-dispatch-needs">${needsHtml||'<span class="pet-dim">无额外词条</span>'}</div>
    <div class="pet-dispatch-team">${teamTxt}</div>
-   ${showTxt?`<div class="pet-dispatch-reward">产出参考：${esc(showTxt)}${rareTxt?` · 稀有预览：${esc(rareTxt)}`:''}</div>`:''}
+   ${showTxt?`<div class="pet-dispatch-reward"><span>产出参考：</span>${rawText(showTxt)}${rareTxt?`<span> · 稀有预览：</span>${rawText(rareTxt)}`:''}</div>`:''}
   </div>`;
  }).join(''):'<div class="pet-empty">没有符合筛选的灵宠差事。</div>';
 
@@ -713,7 +715,7 @@ function talentViewHtml(rows){
    <div class="pet-sec-head"><span>灵宠派遣（飞舟台「灵宠」页签）</span></div>
    <div class="pet-dispatch-unlock">
     <div>${esc(dispatchUnlockText)}</div>
-    ${unlockedDesc?`<div class="pet-dim">官方说明：${esc(unlockedDesc)}</div>`:''}
+    ${unlockedDesc?`<div class="pet-dim"><span>官方说明：</span>${esc(unlockedDesc)}</div>`:''}
     <div class="pet-dim">${info.evoBonusNode?`稀有奖励「化形秘藏」需天赋「${esc(info.evoBonusNode.name)}」及化形灵宠参与：`:'化形秘藏：'}${nascentLocked?`当前版本${esc(evolvedName)}突破未开放，秘藏稀有奖励暂不可满额获取。`:'以当前化形灵宠数量结算。'}</div>
    </div>
    <div class="pet-dex-tools sub">
@@ -789,7 +791,7 @@ function lockedGuideHtml(rows){
  return `<div class="pet-locked-card">
   <div class="pet-locked-title">灵宠功能尚未开启</div>
   <div class="pet-locked-desc">开启方式：与第一只灵兽结契，或完成灵宠引导任务${u.quest_name?`「${esc(u.quest_name)}」`:''}${u.quest_location?`（前往 ${esc(u.quest_location)} 触发）`:''}。</div>
-  ${u.quest_objective?`<div class="pet-dim">任务目标：${esc(u.quest_objective)}（当前状态：${esc(u.quest_state||'未接取')}）</div>`:''}
+  ${u.quest_objective?`<div class="pet-dim"><span>任务目标：</span>${esc(u.quest_objective)}<span>（当前状态：${esc(u.quest_state||'未接取')}）</span></div>`:''}
   <div class="pet-locked-actions">
    <button type="button" class="pet-btn primary" data-act="goto-dex">先去结契图鉴看灵宠位置和信物</button>
   </div>

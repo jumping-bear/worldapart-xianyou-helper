@@ -392,7 +392,7 @@ def build(tables):
                     continue
                 seen.add(item_id)
                 info = referenced_items.get(str(item_id)) or item_info(item_id)
-                stone_rows.append({"id": item_id, "name": info.get("name") or ("璞石 %s" % item_id),
+                stone_rows.append({"id": item_id, "name": info.get("name") or "未识别物品",
                                    "quality": next((t["quality"] for t in templates if t["item_id"] == item_id), 0),
                                    "price": info.get("price") or 0})
             stone_rows.sort(key=lambda stone: (stone["quality"], stone["id"]))
@@ -401,7 +401,7 @@ def build(tables):
                                            _int(shelf.get("group"))))
         shops.append({
             "npc_id": npc_id,
-            "name": _text(base.get("npcName")) or ("掌柜 %s" % npc_id),
+            "name": _text(base.get("npcName")) or "未识别角色",
             "title": (path[-1] if path else "") or _text(base.get("npcTitle")) or "杂货铺",
             "npc_title": _text(base.get("npcTitle")),
             "city": city,

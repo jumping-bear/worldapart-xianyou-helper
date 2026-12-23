@@ -14,7 +14,7 @@ def _venues(tables):
         if not isinstance(row, dict) or row.get("id") is None:
             continue
         item = {key: _int(row.get(key)) for key in FIELDS}
-        item["name"] = _text(row.get("venue_name")) or ("拍卖行 %s" % row["id"])
+        item["name"] = _text(row.get("venue_name")) or "未识别拍卖行"
         out.append(item)
     out.sort(key=lambda v: (v["realm_id"], v["id"]))
     return out
@@ -29,7 +29,7 @@ def _chests(tables):
             "id": _int(row.get("id")),
             "realm_id": _int(row.get("realm_id")),
             "chest_type": _int(row.get("chest_type")),
-            "name": _text(row.get("chest_name")) or ("珍匣 %s" % row["id"]),
+            "name": _text(row.get("chest_name")) or "未识别珍匣",
             "cells": _int(row.get("cell_count")),
             "start_min": _int(row.get("start_price_min")),
             "start_max": _int(row.get("start_price_max")),
@@ -49,7 +49,7 @@ def _tactics(tables):
             continue
         out.append({
             "id": _int(row.get("id")),
-            "name": _text(row.get("tactic_name")) or ("策略 %s" % row["id"]),
+            "name": _text(row.get("tactic_name")) or "未识别策略",
             "desc": _text(row.get("tactic_desc")),
             "anger_min": _int(row.get("anger_add_min")),
             "anger_max": _int(row.get("anger_add_max")),
@@ -129,7 +129,7 @@ def _realms(tables):
     for row in _rows(tables["tbcultivaterealm"]):
         if not isinstance(row, dict) or row.get("id") is None:
             continue
-        name = _text(row.get("realm_name")) or ("境界%s" % row["id"])
+        name = _text(row.get("realm_name")) or "未知境界"
         realms[str(row["id"])] = name
         raw = row.get("phases") or []
         starts = [_int(v) for v in raw if _int(v)]

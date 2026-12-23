@@ -38,10 +38,10 @@ def scan_forge(obj, meta):
         name = info[0] if len(info) > 0 else ""
         quality = int(info[1] or 0) if len(info) > 1 else 0
         realm_id = int(info[2] or 0) if len(info) > 2 else 0
-        return name or ("物品 %s" % item_id), quality, realm_id
+        return name or "未识别物品", quality, realm_id
 
     def realm_name(realm_id):
-        return realms.get(str(realm_id)) or ("境界%s" % realm_id)
+        return realms.get(str(realm_id)) or "未识别境界"
 
     owned = {}
     for entry in bag_entries(player.get("bag")):
@@ -58,7 +58,7 @@ def scan_forge(obj, meta):
             continue
         element = int(info.get("element") or 0)
         material_rows.append({
-            "id": int(material_id), "name": info.get("name") or ("材料 %s" % material_id),
+            "id": int(material_id), "name": info.get("name") or "未识别物品",
             "element": element, "spirit": int(info.get("spirit") or 0),
             "quality": int(info.get("quality") or 0), "realm": int(info.get("realm") or 0),
             "count": count,
@@ -111,7 +111,7 @@ def scan_forge(obj, meta):
                 if not isinstance(affix, dict):
                     continue
                 config = affix_pool.get(str(affix.get("config_id"))) or {}
-                text = config.get("text") or ("词条 %s" % affix.get("config_id"))
+                text = config.get("text") or "未识别词条"
                 affixes.append({"text": text.replace("{0}", _forge_number(affix.get("value"))),
                                 "quality": int(config.get("quality") or 0), "pending": pending})
         artifact_pity = []

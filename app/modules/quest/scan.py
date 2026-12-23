@@ -6,25 +6,34 @@ import os
 DONE_STATES = (2, 3)
 DOING_STATES = (1, 6)
 
-# 展示层只保留玩家看得懂的六类状态；底层判定词一律不往外露。
+# 展示层状态对齐游戏官方终态：已完成/已提交归已完成，待提交、失败、放弃各自独立；
+# 「已错过」只用于永久不可再接的任务，不与「未触发（满足条件还能做）」混用。
 STATUS_DONE = "已完成"
 STATUS_DOING = "进行中"
+STATUS_SUBMITTED = "待提交"
+STATUS_FAILED = "已失败"
+STATUS_ABANDONED = "已放弃"
 STATUS_READY = "可接取"
 STATUS_OPENED = "已开启"
 STATUS_COND = "条件不足"
 STATUS_WAIT = "未触发（需满足条件）"
 STATUS_UNPICKED = "未选分支"
+STATUS_MISSED = "已错过"
 STATUS_LEGACY = "已废弃（旧版任务）"
 
 STATUS_KEYS = {
     STATUS_LEGACY: "legacy",
     STATUS_DONE: "done",
     STATUS_DOING: "doing",
+    STATUS_SUBMITTED: "submitted",
+    STATUS_FAILED: "failed",
+    STATUS_ABANDONED: "abandoned",
     STATUS_READY: "ready",
     STATUS_OPENED: "opened",
     STATUS_COND: "cond",
     STATUS_WAIT: "wait",
     STATUS_UNPICKED: "unpicked",
+    STATUS_MISSED: "missed",
 }
 
 
@@ -433,7 +442,7 @@ def scan(obj, meta_obj, state=None):
             "accepted": bool(item),
             "accept_time": _int(item.get("acceptTime")),
             "state": code,
-            "state_name": states.get(str(code)) or ("状态 %s" % code),
+            "state_name": states.get(str(code)) or "未知状态",
             "done": code in DONE_STATES,
             "doing": code in DOING_STATES,
             "same_name": quest.get("same_name") or [],
@@ -694,19 +703,27 @@ def scan(obj, meta_obj, state=None):
             and not row["done"] and not row["doing"])
         if row["done"]:
             label = STATUS_DONE
-        elif row["doing"]:
+        elif row["state"] == 6:
+            # 目标已完成、还没交付：游戏里现在就能交，不能混进“进行中”。
+            label = STATUS_SUBMITTED
+        elif row["state"] == 1:
             label = STATUS_DOING
         elif row["legacy"]:
             label = STATUS_LEGACY
         elif row["branch_missed"] or row["same_flow_done"] or exclusive_failed:
             label = STATUS_UNPICKED
+        elif row["unreachable"]:
+            # 委托人退隐 / 境界已过 / 前置已断（含已失败/放弃但已永久关闭的）：不能再说“满足条件就会出现”。
+            label = STATUS_MISSED
+        elif row["state"] == 4:
+            label = STATUS_FAILED
+        elif row["state"] == 5:
+            label = STATUS_ABANDONED
         elif row["prev"] and not row["prev_done"]:
             # 上一环没做完时，后面的属性/境界条件还没轮到，不能显示成“条件不足已解锁”。
             label = STATUS_WAIT
         elif row["cond_ok"] is False:
             label = STATUS_WAIT if row["trigger_text"] else STATUS_COND
-        elif row["unreachable"]:
-            label = STATUS_WAIT
         elif row["record_gap"]:
             label = STATUS_WAIT
         elif row["gate_pending"]:
@@ -714,8 +731,6 @@ def scan(obj, meta_obj, state=None):
         elif not row["gate_ready"]:
             label = STATUS_WAIT
         elif row["cond_text"] and row["cond_ok"] is not True:
-            label = STATUS_WAIT
-        elif row["accepted"] and row["state"] in (4, 5):
             label = STATUS_WAIT
         elif not row["accepted"] and row.get("option_gates"):
             # 对话/交互入口：门槛都满足就是“已开启”，只是还没在游戏里点那一下。
@@ -730,8 +745,14 @@ def scan(obj, meta_obj, state=None):
         row["status_cls"] = ("ok" if label in (STATUS_DONE, STATUS_READY)
                              else ("warn" if label in (STATUS_COND,) else ""))
 
-        if row["done"] or row["doing"]:
+        if row["done"] or label == STATUS_DOING:
             hint = ""
+        elif label == STATUS_SUBMITTED:
+            hint = "任务目标已完成，可交付领取奖励"
+        elif label == STATUS_FAILED:
+            hint = "任务已失败（若接取入口仍开放可尝试重接）"
+        elif label == STATUS_ABANDONED:
+            hint = "任务已放弃（若接取入口仍开放可尝试重接）"
         elif row["legacy"]:
             if row.get("legacy_entry"):
                 peers = [by_id[_int(x)] for x in (row.get("same_name") or [])
@@ -778,8 +799,6 @@ def scan(obj, meta_obj, state=None):
             hint = row["gate_hint"]
         elif row["trigger_text"]:
             hint = row["trigger_text"]
-        elif row["accepted"] and row["state"] in (4, 5):
-            hint = "任务已%s，回委托人处可以重接" % row["state_name"]
         elif row.get("acq_option") and (row.get("giver") or {}).get("name"):
             home = npc_homes.get(str(_int((row.get("giver") or {}).get("id")))) or ""
             hint = "%s与「%s」对话，选择「%s」接取" % (
@@ -798,8 +817,10 @@ def scan(obj, meta_obj, state=None):
             hint = "剧情推进到这里时自动出现"
         else:
             hint = "与委托人对话后出现"
-        if not row.get("acq_option") and not row.get("cond_text") and not row.get("trigger_text") \
-                and not row.get("gate_hint") and not row.get("prev") and row.get("desc"):
+        if row["status_key"] in ("wait", "cond", "ready", "opened") \
+                and not row.get("acq_option") and not row.get("cond_text") \
+                and not row.get("trigger_text") and not row.get("gate_hint") \
+                and not row.get("prev") and row.get("desc"):
             # 这些是配置里没有触发表达式的特殊支线（试炼/祭炼/介绍宗门），
             # 用任务说明代替机器味儿的“自动出现”，至少告诉玩家该做什么。
             hint = "说明：%s" % row["desc"][:80]
@@ -889,7 +910,7 @@ def scan(obj, meta_obj, state=None):
         side = bool(local) or bool(info.get("side"))
         return {
             "id": qid,
-            "name": local.get("name") or info.get("name") or ("任务 %s" % qid),
+            "name": local.get("name") or info.get("name") or "未识别任务",
             "type_name": ("支线" if local else (info.get("type_name") or "其他任务")),
             "side": side,
             "line": line_of.get(qid) or "",
@@ -999,27 +1020,44 @@ def scan(obj, meta_obj, state=None):
             node["open_text"] = "；".join(deduped)
         done = sum(1 for node in nodes if node["done"])
         unpicked = sum(1 for node in nodes if node["status_key"] == "unpicked")
-        reachable = [node for node in nodes if node["status_key"] != "unpicked"]
+        missed = sum(1 for node in nodes if node["status_key"] == "missed")
+        legacy_count = sum(1 for node in nodes if node["status_key"] == "legacy")
+        # 未选分支、已错过、旧版废弃都不是“还没做完”：永远做不满，不能计入可走环数分母。
+        closed = ("unpicked", "missed", "legacy")
+        reachable = [node for node in nodes if node["status_key"] not in closed]
         stones_left = sum(node["reward_stone"] for node in reachable if not node["done"])
-        next_node = next((node for node in nodes
-                          if not node["done"] and node["status_key"] in ("ready", "cond", "wait")), None)
-        # 未选分支不算漏做：只剩“选了另一条”的任务时，这条线应显示已完成。
-        remaining = [node for node in nodes
-                     if not node["done"] and node["status_key"] != "unpicked"]
-        if any(node["status_key"] == "doing" for node in nodes):
+        # 优先把玩家带到「现在就能交付」的节点，其次才是可接取/条件/未触发。
+        next_node = next((node for node in nodes if node["status_key"] == "submitted"), None) \
+            or next((node for node in nodes
+                     if not node["done"] and node["status_key"] in ("ready", "opened", "cond", "wait")), None)
+        remaining = [node for node in reachable if not node["done"]]
+        if any(node["status_key"] == "submitted" for node in nodes):
+            line_status, line_label = "submitted", "待提交"
+        elif any(node["status_key"] == "doing" for node in nodes):
             line_status, line_label = "doing", "进行中"
         elif any(node["status_key"] in ("ready", "opened") for node in nodes):
             line_status, line_label = "ready", ("已开启" if any(
                 node["status_key"] == "opened" for node in nodes) else "可接取")
-        elif not remaining:
-            line_status = "done"
-            line_label = "已完成（部分分支未选）" if any(
-                node["status_key"] == "unpicked" for node in nodes) else "已完成"
-        elif any(node["status_key"] in ("cond", "wait") for node in nodes):
+        elif any(node["status_key"] == "cond" for node in remaining):
             line_status, line_label = "cond", "未开启"
-        elif any(node["status_key"] == "legacy" for node in nodes):
-            # 整条线只剩旧版废弃任务：说明这一版内容已被新版本替代，不是玩家漏做。
-            line_status, line_label = "legacy", "已废弃"
+        elif any(node["status_key"] == "wait" for node in remaining):
+            line_status, line_label = "wait", "未开启"
+        elif any(node["status_key"] == "failed" for node in remaining):
+            line_status, line_label = "failed", "已失败"
+        elif any(node["status_key"] == "abandoned" for node in remaining):
+            line_status, line_label = "abandoned", "已放弃"
+        elif not remaining:
+            # 没有还能推进的环节：按实际终态归类，未选/错过只作次级标签，不污染主状态。
+            if done:
+                line_status, line_label = "done", "已完成"
+            elif unpicked:
+                line_status, line_label = "unpicked", "未选分支"
+            elif missed:
+                line_status, line_label = "missed", "已错过"
+            elif legacy_count:
+                line_status, line_label = "legacy", "已废弃"
+            else:
+                line_status, line_label = "wait", "未开启"
         else:
             line_status, line_label = "wait", "未开启"
         storylines.append({
@@ -1038,9 +1076,12 @@ def scan(obj, meta_obj, state=None):
             "size": len(ids),
             "done": done,
             "total": len(reachable),
+            "unpicked": unpicked,
+            "missed": missed,
+            "legacy": legacy_count,
             "stones_left": stones_left,
             "next": next_node["id"] if next_node else 0,
-            "doing": sum(1 for node in nodes if node["doing"]),
+            "doing": sum(1 for node in nodes if node["status_key"] == "doing"),
         })
 
     total = len(rows)
@@ -1048,14 +1089,17 @@ def scan(obj, meta_obj, state=None):
     stats = {
         "total": total,
         "done": sum(1 for r in rows if r["done"]),
-        "doing": sum(1 for r in rows if r["doing"]),
-        "todo": sum(1 for r in rows if not r["accepted"] and r["status_key"] != "legacy"),
-        "failed": sum(1 for r in rows if r["state"] == 4),
+        "doing": sum(1 for r in rows if r["status_key"] == "doing"),
+        "submitted": sum(1 for r in rows if r["status_key"] == "submitted"),
+        "todo": sum(1 for r in rows if r["status_key"] in ("ready", "opened", "cond", "wait")),
+        "failed": sum(1 for r in rows if r["status_key"] == "failed"),
+        "abandoned": sum(1 for r in rows if r["status_key"] == "abandoned"),
         "with_rewards": len(reward_rows),
         "rewards_done": sum(1 for r in reward_rows if r["done"]),
         "rewards_todo": sum(1 for r in reward_rows if not r["done"]),
         "stones_todo": sum(r["reward_stone"] for r in reward_rows
-                           if not r["done"] and r["status_key"] != "unpicked"),
+                           if not r["done"]
+                           and r["status_key"] not in ("unpicked", "missed", "legacy")),
         "stones_done": sum(r["reward_stone"] for r in reward_rows if r["done"]),
         "hidden": sum(1 for r in rows if r["hidden"]),
         "branch": sum(1 for r in rows if r["branch"]),
@@ -1067,7 +1111,8 @@ def scan(obj, meta_obj, state=None):
         "can_accept": sum(1 for r in rows if r["status_key"] == "ready"),
         "cond_fail": sum(1 for r in rows if r["status_key"] == "cond"),
         "waiting": sum(1 for r in rows if r["status_key"] == "wait"),
-        "missed": sum(1 for r in rows if r["status_key"] == "unpicked"),
+        "missed": sum(1 for r in rows if r["status_key"] == "missed"),
+        "unpicked": sum(1 for r in rows if r["status_key"] == "unpicked"),
         "legacy": sum(1 for r in rows if r["status_key"] == "legacy"),
         "player_layer": _int(layer),
         "player_realm": player_realm,
@@ -1099,6 +1144,8 @@ def enrich(module, meta_obj, state=None):
 
 def summary(module):
     stats = (module.get("rows") or {}).get("stats") or {}
-    return "支线：%d 个，已完成 %d 个，进行中 %d 个，未接取 %d 个；剧情线 %d 条" % (
-        stats.get("total", 0), stats.get("done", 0), stats.get("doing", 0),
-        stats.get("todo", 0), stats.get("storylines", 0))
+    return ("支线：%d 个，已完成 %d 个，进行中 %d 个，待提交 %d 个，"
+            "未完成 %d 个，已错过 %d 个；剧情线 %d 条" % (
+                stats.get("total", 0), stats.get("done", 0), stats.get("doing", 0),
+                stats.get("submitted", 0), stats.get("todo", 0),
+                stats.get("missed", 0), stats.get("storylines", 0)))

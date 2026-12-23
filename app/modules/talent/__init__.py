@@ -7,7 +7,7 @@ from .scan import enrich, meta, post, prepare, scan, summary
 
 KEY, LABEL = "talent", "NPC天赋"
 KEY, LABEL_EN = "talent", "NPC Talents"
-ORDER, SELECT, SCHEMA = 50, "latest", 23  # 模块自有缓存版本，改数据结构时只递增这里
+ORDER, SELECT, SCHEMA = 50, "latest", 25  # 模块自有缓存版本，改数据结构时只递增这里
 SNAPSHOT = "talent_meta.json"
 TABLES = frozenset({"tbnpcbasecfg", "tbspace", "tbnpctalent", "tbcultivaterealm"})
 

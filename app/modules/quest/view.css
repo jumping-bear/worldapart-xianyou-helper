@@ -66,11 +66,15 @@
 .sq-badge{flex:none;font-size:10px;line-height:1.6;padding:1px 6px;border-radius:6px;background:var(--surface-raised);color:var(--text-dim);white-space:nowrap}
 .sq-badge.b-done{background:var(--accent-bg);color:var(--ok-text)}
 .sq-badge.b-doing{background:var(--btn-hover);color:var(--info-strong)}
+.sq-badge.b-submitted{background:var(--gold-bg);color:var(--gold-warm)}
+.sq-badge.b-failed{background:var(--danger-bg);color:var(--danger-text)}
+.sq-badge.b-abandoned{background:var(--surface-raised);color:var(--ink)}
 .sq-badge.b-ready{background:var(--accent-bg);color:var(--ok-text)}
 .sq-badge.b-opened{background:var(--btn-hover);color:#9cc7e6}
 .sq-badge.b-cond{background:#3a2a17;color:var(--gold-warm)}
 .sq-badge.b-wait{background:var(--surface-raised);color:var(--ink)}
 .sq-badge.b-unpicked{background:var(--surface-raised);color:var(--purple)}
+.sq-badge.b-missed{background:var(--danger-bg-soft);color:var(--danger-text)}
 .sq-badge.b-legacy{background:var(--gold-bg);color:#cbb488}
 .sq-tag{flex:none;font-size:10px;line-height:1.6;padding:1px 6px;border-radius:6px;border:1px solid var(--info-line);background:var(--surface-soft);color:var(--ink);white-space:nowrap}
 .sq-tag.hid{border-color:#6b5a2e;background:var(--gold-bg);color:var(--gold-soft)}

@@ -44,24 +44,20 @@ def scan_bedroom(obj, meta):
         cfg = npc.get("npcCfgId")
         info = meta.get(cfg) or {}
         unlocked = bedroom.get("unlocked") or []
+        # 只展示快照中有配置互动的角色；不再用 unlocked 裸 ID 兜底出无中文名的部位
         actions = [a["id"] for a in (info.get("actions") or []) if a.get("id") is not None][:3]
         if not actions:
-            try:
-                actions = sorted(unlocked)[:3]
-            except TypeError:
-                actions = []
-        if not actions:
             continue
-        labels = {a["id"]: a.get("label") or a.get("slot") or str(a["id"])
+        labels = {a["id"]: a.get("label") or "未识别部位"
                   for a in (info.get("actions") or []) if a.get("id") is not None}
         completed = bedroom.get("completed_touch_feedbacks") or {}
         parts, total = [], 0
         for action in actions:
             got = sorted(v for v in (completed.get(action) or []) if isinstance(v, int) and 0 <= v <= 5)
             total += len(got)
-            parts.append({"id": action, "label": labels.get(action, str(action)), "got": got,
+            parts.append({"id": action, "label": labels.get(action, "未识别部位"), "got": got,
                           "miss": [i for i in range(6) if i not in got]})
-        rows.append({"cfg": cfg, "who": info.get("npcName") or ("#%s" % cfg),
+        rows.append({"cfg": cfg, "who": info.get("npcName") or "未识别角色",
                      "bed": info.get("bedroom") or "", "total": total, "parts": parts,
                      "resident": len(unlocked) >= 3, "avatar": _avatar_for(cfg)})
     rows.sort(key=lambda r: (-r["total"], str(r["who"])))
@@ -120,7 +116,7 @@ def merge_rows(rows_list):
                     continue
                 order.append(action_id)
                 item["labels"][action_id] = (part.get("label")
-                                             or item["labels"].get(action_id, str(action_id)))
+                                             or item["labels"].get(action_id, "未识别部位"))
                 item["got"].setdefault(action_id, set()).update(
                     value for value in (part.get("got") or [])
                     if isinstance(value, int) and 0 <= value <= 5)
@@ -132,9 +128,9 @@ def merge_rows(rows_list):
         for action_id in (item["order"] or sorted(item["got"])):
             got = sorted(item["got"].get(action_id, ()))
             total += len(got)
-            parts.append({"id": action_id, "label": item["labels"].get(action_id, str(action_id)),
+            parts.append({"id": action_id, "label": item["labels"].get(action_id, "未识别部位"),
                           "got": got, "miss": [i for i in range(6) if i not in got]})
-        out.append({"cfg": item["cfg"], "who": item["who"] or ("#%s" % item["cfg"]),
+        out.append({"cfg": item["cfg"], "who": item["who"] or "未识别角色",
                     "bed": item["bed"], "total": total, "parts": parts,
                     "resident": item["resident"], "avatar": item["avatar"]})
     out.sort(key=lambda row: (-row["total"], str(row["who"])))

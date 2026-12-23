@@ -1,9 +1,10 @@
 /* 支线：剧情线任务脊柱。默认按玩家进度排序，节点内联展开，不弹窗、不另开面板。 */
 (function(){
 const KEY='worldapart.quest.story.v4';
-const STATUS={done:'已完成',doing:'进行中',ready:'可接取',opened:'已开启',cond:'条件不足',wait:'未触发（需满足条件）',unpicked:'未选分支',legacy:'已废弃'};
-const FILTERS=[['all','全部'],['ready','可接取'],['opened','已开启'],['doing','进行中'],
-  ['wait','未触发'],['cond','条件不足'],['unverified','旧版任务'],['unpicked','未选分支'],['done','已完成']];
+const STATUS={done:'已完成',doing:'进行中',submitted:'待提交',failed:'已失败',abandoned:'已放弃',ready:'可接取',opened:'已开启',cond:'条件不足',wait:'未触发（需满足条件）',unpicked:'未选分支',missed:'已错过',legacy:'已废弃'};
+const FILTERS=[['all','全部'],['ready','可接取'],['opened','已开启'],['doing','进行中'],['submitted','待提交'],
+  ['wait','未触发'],['cond','条件不足'],['unverified','旧版任务'],['unpicked','未选分支'],
+  ['missed','已错过'],['failed','失败/放弃'],['done','已完成']];
 // 章节顺序与配色来自配置表（境界表），新增境界不用改代码
 const CHAP_TONE=(()=>{ try{ return DATA.modules.quest.rows.chapter_tones||{}; }catch(e){ return {}; } })();
 const CHAP_ORDER=(()=>{ try{ return DATA.modules.quest.rows.chapter_order||{}; }catch(e){ return {}; } })();
@@ -59,7 +60,7 @@ function initQuest(){
  const isStone=x=>x&&x.name==='灵石';
  // 未完成任务里的高品质奖励：支线首页优先展示这些，而不是“还能拿多少灵石”。
  const hiReward=x=>!isStone(x)&&(Number(x.quality)||0)>=HI_QUALITY_STRICT;
- const hiOfQuest=r=>r&&!r.done&&sk(r)!=='unpicked'?(r.rewards||[]).filter(hiReward):[];
+ const hiOfQuest=r=>r&&!r.done&&['unpicked','missed','legacy'].indexOf(sk(r))<0?(r.rewards||[]).filter(hiReward):[];
  const hiOfLine=line=>{
    const seen={},out=[];
    (line.quests||[]).forEach(id=>hiOfQuest(byId[id]).forEach(x=>{
@@ -75,7 +76,8 @@ function initQuest(){
  const query=()=>(state.q||'').trim().toLowerCase();
  const match=r=>!query()||hay(r).includes(query());
  const passStatus=r=>state.status==='all'
-   ||(state.status==='unverified'?!!(r.entry_unverified||r.legacy):sk(r)===state.status);
+   ||(state.status==='unverified'?!!(r.entry_unverified||r.legacy)
+     :(state.status==='failed'?['failed','abandoned'].indexOf(sk(r))>=0:sk(r)===state.status));
 
  function checkRow(c){
    const ok=c.ok===true,bad=c.ok===false;
@@ -252,7 +254,9 @@ function initQuest(){
    if(exclusive&&peerNodes.some(r=>r.done||r.doing))return '<span class="sq-tag unsel">未选</span>';
    const keys=nodes.map(sk);
    if(keys.some(k=>k==='ready'||k==='opened'))return '<span class="sq-tag">可接取</span>';
+   if(keys.some(k=>k==='submitted'))return '<span class="sq-tag">待提交</span>';
    if(keys.length&&keys.every(k=>k==='done'))return '<span class="sq-tag">已完成</span>';
+   if(keys.some(k=>k==='missed'))return '<span class="sq-tag unsel">不可再接</span>';
    return '';
  }
  function forkMeta(ids){
@@ -333,17 +337,22 @@ function initQuest(){
    return true;
  }
  function lineRank(line){
-   if(line.status_key==='doing')return 0;
+   if(line.status_key==='submitted')return 0;
+   if(line.status_key==='doing')return 0.5;
    if(line.status_key==='ready'){
      // 入口待确认的线排在真正可接取的线后面，但不能排到未开启之后。
      return lineNodes(line).some(r=>sk(r)==='ready'&&!r.entry_unverified)?1:1.5;
    }
    if(line.status_key==='cond'||line.status_key==='wait')return 2;
+   if(line.status_key==='failed'||line.status_key==='abandoned')return 6;
+   if(line.status_key==='unpicked')return 7;
+   if(line.status_key==='missed')return 7.2;
    if(line.status_key==='legacy')return 7.5;
    if(line.status_key==='done')return 9;
    const nodes=lineNodes(line);
-   if(!line.total)return nodes.every(r=>r.done)?9:8;
-   if(nodes.some(r=>!r.done&&r.doing))return 0;
+   if(!line.total)return nodes.some(r=>r.done)?9:8;
+   if(nodes.some(r=>!r.done&&sk(r)==='submitted'))return 0;
+   if(nodes.some(r=>!r.done&&sk(r)==='doing'))return 0.5;
    if(nodes.some(r=>!r.done&&sk(r)==='ready'))return 1;
    if(nodes.some(r=>!r.done&&sk(r)==='cond'))return 2;
    if(nodes.some(r=>!r.done&&sk(r)==='wait'))return 3;
@@ -380,15 +389,23 @@ function initQuest(){
    if(!body)return '';
    const stored=state.open[line.id];
    const nextRow=line.next?byId[line.next]:null;
-   const open=(state.q?true:(stored!==undefined?stored:(line.doing>0||(nextRow&&(nextRow.doing||sk(nextRow)==='ready')))));
+   const open=(state.q?true:(stored!==undefined?stored:(line.status_key==='submitted'||line.doing>0||(nextRow&&(nextRow.doing||sk(nextRow)==='ready')))));
    const npcs=(line.npc||[]).filter(n=>n&&line.name.indexOf(n)<0);
+   const subNotes=[];
+   if(line.status_key==='done'){
+     const tip=' title="这些不是没做完：未选的是互斥分支，已错过的是永久无法再接"';
+     if(line.unpicked)subNotes.push(`<span class="sq-tag"${tip}>另有 ${line.unpicked} 条分支未选</span>`);
+     if(line.missed)subNotes.push(`<span class="sq-tag"${tip}>${line.missed} 条已错过</span>`);
+     if(line.legacy)subNotes.push(`<span class="sq-tag"${tip}>${line.legacy} 条旧版</span>`);
+   }
    return `<details class="sq-line" data-line="${esc(line.id)}"${open?' open':''}>`+
      `<summary class="sq-line-h"><span class="sq-chap ${chapCls(line.chapter)}">${esc(line.chapter)}</span>`+
      (line.region?`<span class="sq-region">${esc(line.region)}</span>`:'')+
      `<span class="sq-lname">${esc(line.name)}</span>`+
      `<span class="sq-badge b-${esc(line.status_key||'wait')}">${esc(line.status_label||'')}</span>`+
+     subNotes.join('')+
      (npcs.length?`<span class="sq-npc">${esc(npcs.slice(0,3).join('、'))}</span>`:'')+
-     `<span class="sq-prog" title="已走环数 / 可走环数（不含未选分支）">${line.total?('已走 '+line.done+'/'+line.total):'已选另一条路'}</span>`+
+     `<span class="sq-prog" title="已走环数 / 可走环数（不含未选分支、已错过与旧版废弃）">${line.total?('已走 '+line.done+'/'+line.total):(line.status_key==='missed'?'无法再接':(line.status_key==='unpicked'?'已走其他分支':'—'))}</span>`+
      (()=>{const hi=hiOfLine(line);return hi.length?`<span class="sq-hiwrap" title="未完成支线里品质 ≥4 的奖励">${hi.slice(0,2).map(x=>hiChip(x)).join('')}${hi.length>2?`<span class="sq-hi-more">+${hi.length-2}</span>`:''}</span>`:''})()+
      `<span class="sq-caret">›</span></summary>`+
      `<div class="sq-spine">${body}</div></details>`;
@@ -450,7 +467,7 @@ function initQuest(){
  const hiPending=(()=>{const seen={};rows.forEach(r=>hiOfQuest(r).forEach(x=>{seen[x.name]=x}));
    return Object.keys(seen).map(k=>seen[k]).sort((a,b)=>(b.quality||0)-(a.quality||0));})();
  const cards=`<div class="cards">`+
-   `<div class="card"><div class="k">支线完成</div><div class="v">${stats.done||0} <span>/ ${stats.total||0}</span></div><div class="s">进行中 ${stats.doing||0}</div></div>`+
+   `<div class="card"><div class="k">支线完成</div><div class="v">${stats.done||0} <span>/ ${stats.total||0}</span></div><div class="s">进行中 ${stats.doing||0}${stats.submitted?(' · 待提交 '+stats.submitted):''}</div></div>`+
    `<div class="card"><div class="k">剧情线</div><div class="v">${stats.storylines||lines.length} <span>条</span></div><div class="s">按委托人 / 章节归拢</div></div>`+
    `<div class="card"><div class="k">未拿高品质</div><div class="v">${hiPending.length} <span>种</span></div><div class="s">${hiPending.length?('最值：'+esc(hiPending[0].name)):'暂无品质 ≥4 的奖励'}</div></div>`+
    `<div class="card"><div class="k">隐藏任务</div><div class="v">${stats.hidden||0} <span>个</span></div><div class="s">不会显示在游戏任务面板</div></div>`+
@@ -459,6 +476,7 @@ function initQuest(){
  const chipCount=v=>v==='all'?rows.length
    :(v==='unverified'?rows.filter(r=>(r.entry_unverified||r.legacy)&&!r.done).length
      :v==='ready'?rows.filter(r=>sk(r)==='ready'&&!r.entry_unverified).length
+     :v==='failed'?rows.filter(r=>['failed','abandoned'].indexOf(sk(r))>=0).length
      :rows.filter(r=>sk(r)===v).length);
  host.innerHTML=sourceHtml(m)+cards+
    `<div class="search-panel"><div class="search-fields" style="grid-template-columns:1fr"><label class="search-field"><span>找任务 / 剧情线 / 委托人 / 地点 / 奖励</span><input id="qs" placeholder="输入任务名、剧情线、委托人、地点或奖励"></label></div></div>`+

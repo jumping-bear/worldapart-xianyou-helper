@@ -39,7 +39,7 @@ def _cell(row, items, notes):
     return {
         "index": row.get("index"),
         "item_id": item_id,
-        "name": info.get("name") or ("物品 %s" % item_id if item_id else "空"),
+        "name": info.get("name") or ("未识别物品" if item_id else "空"),
         "type": info.get("type") or "",
         "quality": info.get("quality"),
         "count": _int(row.get("item_count"), 1),
@@ -57,7 +57,7 @@ def _chest(raw, config_id, chests, items, notes):
     cells = [_cell(cell, items, notes) for cell in (raw.get("cells") or []) if isinstance(cell, dict)]
     return {
         "config_id": config_id,
-        "name": config.get("name") or ("珍匣 %s" % config_id),
+        "name": config.get("name") or "未识别珍匣",
         "cells": _int(raw.get("total_cell_count")),
         "start_price": _int(raw.get("start_price")),
         "expected": _int(raw.get("expected_total_price")),
@@ -85,7 +85,7 @@ def _item(raw, meta, notes):
     return {
         "pool_entry_id": raw.get("pool_entry_id"),
         "item_id": item_id,
-        "name": (chest or {}).get("name") or info.get("name") or ("物品 %s" % item_id),
+        "name": (chest or {}).get("name") or info.get("name") or "未识别物品",
         "type": "珍匣" if chest else (info.get("type") or "未分类"),
         "quality": info.get("quality"),
         "quantity": _int(raw.get("quantity"), 1),
@@ -157,7 +157,7 @@ def scan_auction(obj, meta, state=None):
         try:
             venue_id, occurrence = int(venue_id), int(occurrence)
         except (TypeError, ValueError):
-            warnings.append("无法识别拍卖场次 %s" % key)
+            warnings.append("部分拍卖场次记录无法识别，已略过")
             continue
         venue = venues.get(str(venue_id))
         if venue is None:
@@ -178,7 +178,7 @@ def scan_auction(obj, meta, state=None):
         sessions.append({
             "key": str(key),
             "venue_id": venue_id,
-            "venue_name": venue.get("name") or ("拍卖行 %s" % venue_id),
+            "venue_name": venue.get("name") or "未识别拍卖行",
             "venue_realm": level,
             "occurrence": occurrence,
             "state": state,
@@ -200,7 +200,7 @@ def scan_auction(obj, meta, state=None):
             "name": pm.get("playerName") or "未命名",
             "layer": layer,
             "realm": player_realm,
-            "realm_name": (meta.get("realms") or {}).get(str(player_realm)) or ("境界%s" % player_realm),
+            "realm_name": (meta.get("realms") or {}).get(str(player_realm)) or "未知境界",
         },
         "sessions": sessions,
         "current": [s for s in sessions if s["state"] == "current"],

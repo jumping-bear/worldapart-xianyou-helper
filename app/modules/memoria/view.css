@@ -1,7 +1,27 @@
 /* 留影石（忆海回溯）：仅本模块选择器 */
-.mem-cards{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0 18px}
-.mem-cards .card{min-width:132px}
-.mem-cards .card .v small{display:block;font-size:11px;color:var(--text-faint);font-weight:400;margin-top:3px}
+.mem-filters.cg{grid-template-columns:minmax(170px,1fr) repeat(3,minmax(115px,.6fr))}
+.mem-cg-body{border-top:1px solid var(--border);padding:8px 14px 12px}
+.mem-cg-unit{padding:6px 0 4px;border-bottom:1px solid var(--border-subtle)}
+.mem-cg-unit:last-child{border-bottom:0}
+.mem-cg-node.on .mem-cg-title{color:var(--text)}
+.mem-cg-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;line-height:1.6}
+.mem-cg-title{color:var(--text-soft);font-size:12px;font-weight:600}
+.mem-cg-hint{color:var(--gold);font-size:11px}
+.mem-cg-desc{color:var(--text-muted);font-size:11px;line-height:1.6;margin-top:2px}
+.mem-cg-branches{margin:4px 0 2px 12px;padding-left:12px;border-left:2px solid var(--border-subtle)}
+.mem-cg-branch{padding:5px 0;border-bottom:1px dashed var(--border-subtle)}
+.mem-cg-branch:last-child{border-bottom:0}
+.mem-cg-bline{display:flex;align-items:center;gap:7px;flex-wrap:wrap;line-height:1.5}
+.mem-cg-opt{color:var(--purple);font-size:11px;font-weight:600;background:var(--purple-bg);border:1px solid var(--purple-border);border-radius:6px;padding:1px 7px}
+.mem-cg-btitle{color:var(--text-dim);font-size:11px}
+.mem-cg-bhint{color:var(--text-faint);font-size:11px;margin-top:2px}
+@media(max-width:850px){.mem-filters.cg{grid-template-columns:1fr 1fr}}
+@media(max-width:560px){.mem-filters.cg{grid-template-columns:1fr}}
+.mem-cards{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:12px 0 12px}
+.mem-cards .card{min-width:0;padding:10px 10px}
+.mem-cards .card .k{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mem-cards .card .v small{display:block;font-size:11px;color:var(--text-faint);font-weight:400;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:680px){.mem-cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .mem-click{cursor:pointer;transition:border-color .15s}
 .mem-click:hover{border-color:var(--accent)}
 .mem-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}

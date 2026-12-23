@@ -61,7 +61,7 @@
 .martial-note>summary{cursor:pointer;list-style:none;padding:9px 0;color:var(--text-muted);font-size:11px}
 .martial-note>summary::-webkit-details-marker{display:none}
 .martial-note>div{color:var(--text-faint);font-size:11px;line-height:1.9;padding:0 0 10px}
-.martial-filters{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:9px;background:var(--surface);border:1px solid var(--border-subtle);border-radius:12px;padding:12px 13px;margin:0 0 12px}
+.martial-filters{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:9px;background:var(--surface);border:1px solid var(--border-subtle);border-radius:12px;padding:12px 13px;margin:0 0 12px}
 .martial-field{display:flex;flex-direction:column;gap:5px;min-width:0}
 .martial-field.martial-wide{grid-column:span 2}
 .martial-field>span{color:var(--text-muted);font-size:11px}
@@ -114,7 +114,6 @@
 .martial-trait-cond{color:var(--text-faint);font-size:11px;font-weight:400}
 .martial-trait-desc{font-size:12px;color:var(--text-body);line-height:1.7}
 .martial-price{margin-left:auto;color:var(--text-muted);font-size:11px;font-variant-numeric:tabular-nums}
-.martial-mystery{background:#3a3226;color:var(--gold-strong)}
 .martial-state.on{background:var(--accent-bg);color:var(--ok-text)}
 .martial-state.learned{background:var(--border-subtle);color:#b9d9ff}
 .martial-state.bag{background:#3a3226;color:var(--gold-strong)}

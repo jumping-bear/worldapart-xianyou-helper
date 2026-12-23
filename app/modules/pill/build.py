@@ -384,14 +384,14 @@ def build_pill(tables):
     for row in _rows(tables["tbpillfurnace"]):
         if isinstance(row, dict) and row.get("id") is not None:
             furnaces.append({"id": _int(row["id"]), "name": _text(row.get("name"))
-                             or ("丹炉 %s" % row["id"])})
+                             or "未识别丹炉"})
     herbs = []
     for row in _rows(tables["tbpillherb"]):
         if not isinstance(row, dict) or row.get("id") is None:
             continue
         herbs.append({
             "id": _int(row["id"]),
-            "name": _text(row.get("name")) or ("药材 %s" % row["id"]),
+            "name": _text(row.get("name")) or "未识别物品",
             "tier": _int(row.get("tier")),
             "element": _int(row.get("element")),
             "item_id": _int(row.get("item_id")),
@@ -409,7 +409,7 @@ def build_pill(tables):
                                 "values": [_int(v) for v in (eff.get("values") or [])]})
         recipes.append({
             "id": _int(row["id"]),
-            "name": _text(row.get("name")) or ("丹方 %s" % row["id"]),
+            "name": _text(row.get("name")) or "未识别丹方",
             "tier": _int(row.get("tier")),
             "element": _int(row.get("element")),
             "item_id": _int(row.get("item_id")),
@@ -440,7 +440,7 @@ def build_pill(tables):
                     "count": _int(row.get("cost_count"))}
         portals.append({
             "id": _int(row["id"]),
-            "name": _text(row.get("name")) or ("遁点 %s" % row["id"]),
+            "name": _text(row.get("name")) or "未识别地点",
             "key": str(row.get("key") or ""),
             "realm": _int(row.get("destination_realm")),
             "furnace": _int(row.get("min_furnace")),

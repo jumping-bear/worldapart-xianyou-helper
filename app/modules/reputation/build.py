@@ -73,7 +73,7 @@ def _quest_index(tables, npcs):
         if action == "切磋" and not count:
             count = 1
         index[quest_id] = {
-            "name": _plain(row.get("name")) or ("委托 %s" % quest_id),
+            "name": _plain(row.get("name")) or "未识别任务",
             "objective": objective,
             "location": location,
             "target": target,
@@ -91,7 +91,7 @@ def _npc_names(tables):
     for row in _rows_of(tables, "tbnpcbasecfg"):
         npc_id = _int(row.get("id"))
         if npc_id:
-            names[npc_id] = _text(row.get("npcName")) or ("NPC %s" % npc_id)
+            names[npc_id] = _text(row.get("npcName")) or "未识别角色"
     return names
 
 
@@ -164,7 +164,7 @@ def build(tables):
         town_id = _int(row.get("id"))
         towns.append({
             "id": town_id,
-            "name": _plain(row.get("townName")) or ("城镇 %s" % town_id),
+            "name": _plain(row.get("townName")) or "未识别城镇",
             "desc": _plain(row.get("townDesc")),
             "order": _int(row.get("displayOrder")),
             "reputation_id": _int(row.get("townReputationId")),
@@ -244,7 +244,7 @@ def build(tables):
         pool_by_force.setdefault(force_id, []).append({
             "id": _int(row.get("id")),
             "quest": quest_id,
-            "name": quest.get("name") or ("委托 %s" % quest_id),
+            "name": quest.get("name") or "未识别任务",
             "objective": quest.get("objective", ""),
             "location": quest.get("location", ""),
             "target": quest.get("target", ""),

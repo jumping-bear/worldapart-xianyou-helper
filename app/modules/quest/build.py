@@ -112,7 +112,7 @@ def _dialogue_context(dialogue_id, sub_id, dialogue_index, npcs):
                 story = _plain(match.group(1))
                 break
     if not story:
-        story = "剧情对话 %s" % dialogue_id
+        story = "剧情对话"
     return {"story": story, "npc": npc_id, "npc_name": npc_name,
             "lines": lines, "siblings": siblings}
 
@@ -816,6 +816,21 @@ def _flow_accept_entries(node, require=0, out=None):
 _GROUP_CHAPTER_RE = re.compile(r"^(.{1,8}?)支线\s*[-－—]\s*(.+)$")
 
 
+def _is_code_group(group):
+    """taskGroup 是纯英文/数字内部代号（不含中文）时返回 True，不把代号直接当标题展示。"""
+    return bool(group) and not re.search(r"[\u4e00-\u9fff]", group)
+
+
+def _group_display_name(group, member_names):
+    """内部代号组名派生可读标题：优先链首任务名，其次组内任务名，不写死任何映射。"""
+    if not _is_code_group(group) and group:
+        return group
+    for name in member_names or []:
+        if name and re.search(r"[\u4e00-\u9fff]", name):
+            return name
+    return "未命名支线"
+
+
 def _split_group_name(group, region_names=None):
     """group 名拆成（标题、章节、地区）：`炼气支线-临州-宝鉴不如一见` →（宝鉴不如一见, 炼气, 临州）。"""
     chapter, rest = "支线", group
@@ -970,7 +985,7 @@ def _build_storylines(quests, edges, realms, region_names=None, chapter_order=No
         order = sorted(ids, key=lambda qid: (depth[qid], quests[qid]["chain_index"], qid))
         group = quests[order[0]]["group"]
         region = ""
-        if group:
+        if group and not _is_code_group(group):
             name, chapter, region = _split_group_name(group, region_names)
         else:
             name = _clean_chain_name(quests[order[0]]["chain_name"])
@@ -1109,7 +1124,7 @@ def build_quests(tables):
     type_names = {}
     for row in _rows(tables.get("tbquesttype")):
         if isinstance(row, dict) and row.get("id") is not None:
-            type_names[_int(row["id"])] = _text(row.get("text")) or ("类型 %s" % row["id"])
+            type_names[_int(row["id"])] = _text(row.get("text")) or "未识别类型"
     # 从 tbquesttype 动态识别“支线”类型；type=5 红尘由独立模块负责，显式排除。
     side_types = {_int(quest_type) for quest_type, label in type_names.items()
                   if "支线" in label and "红尘" not in label}
@@ -1136,7 +1151,7 @@ def build_quests(tables):
     for row in _rows(tables["tbnpcbasecfg"]):
         if isinstance(row, dict) and row.get("id") is not None:
             npcs[_int(row["id"])] = (_text(row.get("npcName")) or
-                                     _text(row.get("npcTitle")) or ("NPC %s" % row["id"]))
+                                     _text(row.get("npcTitle")) or "未识别角色")
     items = {}
     item_types = {}
     currency = set()
@@ -1377,7 +1392,7 @@ def build_quests(tables):
                        _int(info.get("quality")), count, count, "剧情")
         for npc_id, amount in flow_intimacy:
             if amount > 0:
-                add_reward(0, "%s亲密度" % npcs.get(npc_id, "NPC %s" % npc_id),
+                add_reward(0, "%s亲密度" % npcs.get(npc_id, "未识别角色"),
                            1, amount, amount, "好感")
 
         rewards = list(reward_slots.values())
@@ -1779,8 +1794,11 @@ def build_quests(tables):
         first = quests[min(ids)]
         if chain_id.startswith("v:"):
             name = first["name"]
-        elif first["group"]:
+        elif first["group"] and not _is_code_group(first["group"]):
             name = first["group"]
+        elif first["group"]:
+            root_name = (quests.get(chain_root(ids[0])) or {}).get("name")
+            name = _group_display_name(first["group"], [root_name] + [quests[q].get("name") for q in ids])
         elif len(ids) == 1:
             name = first["name"]
         else:
@@ -1945,13 +1963,17 @@ def build_quests(tables):
     result = sorted(quests.values(), key=lambda q: (chain_order.get(q["chain_id"], 0),
                                                    q["chain_index"], q["id"]))
     groups = {}
+    group_names = {}
     for quest in result:
         key = quest["group"] or "未分组"
         slot = groups.setdefault(key, {"name": key, "total": 0, "with_rewards": 0, "stones": 0})
+        group_names.setdefault(key, []).append(quest.get("name") or "")
         slot["total"] += 1
         if quest["rewards"]:
             slot["with_rewards"] += 1
         slot["stones"] += quest["reward_stone"]
+    for key, slot in groups.items():
+        slot["name"] = _group_display_name(key, group_names.get(key))
 
     # 同一段剧情流程接取的多个任务：多半是同源分支，只有一个会真正进入任务栏。
     flow_accepts, quest_flows = {}, {}

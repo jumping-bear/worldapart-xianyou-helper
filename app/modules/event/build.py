@@ -62,7 +62,7 @@ def _humanize_gate(text, realms, layer_phases):
     if not text:
         return text
     text = re.sub(r"(?:修炼阶段|境界)\s*(?:>=|≥|达到)\s*(\d+)",
-                  lambda m: "境界达到「%s」" % (realms.get(m.group(1)) or ("境界 %s" % m.group(1))),
+                  lambda m: "境界达到「%s」" % (realms.get(m.group(1)) or "未知境界"),
                   text)
     text = re.sub(r"(?:(?:修炼)?层数|修为)\s*(?:>=|≥|达到)\s*(\d+)",
                   lambda m: "修为达到「%s」" % (layer_phases.get(m.group(1)) or ("第 %s 层" % m.group(1))),
@@ -426,7 +426,7 @@ def _render_need(checks, attrs, items, currency):
     for (kind, key), (op, value) in sorted(best.items(), key=lambda item: (item[0][0], str(item[0][1]))):
         symbol = "≥" if op == ">=" else ">"
         if kind == "attr":
-            name = (attrs.get(str(key)) or {}).get("name") or ("属性%s" % key)
+            name = (attrs.get(str(key)) or {}).get("name") or "未识别属性"
             parts.append("%s%s%s" % (name, symbol, value))
         elif kind == "money":
             parts.append("灵石%s%s" % (symbol, value))
@@ -545,7 +545,7 @@ def _operand_text(node, attrs, quest_names=None):
     if name == "条件" and index in ("任务持有", "任务提交"):
         values = _expr_ints(args)
         quest_id = values[0] if values else 0
-        label = names.get(quest_id) or ("任务 %s" % quest_id)
+        label = names.get(quest_id) or "未识别任务"
         return {"text": ("已接取" if index == "任务持有" else "已提交") + "「%s」" % label}
     if index == "灵石" or name == "灵石":
         return {"text": "灵石", "money": True}
@@ -565,10 +565,10 @@ def _operand_text(node, attrs, quest_names=None):
     if name in ("任务持有", "任务提交", "任务进行中"):
         values = _expr_ints(args)
         quest_id = values[0] if values else 0
-        label = names.get(quest_id) or ("任务 %s" % quest_id)
+        label = names.get(quest_id) or "未识别任务"
         if name == "任务进行中":
             return {"text": "奇遇进行中「%s」" % label}
-        return {"text": "%s%s" % (name, quest_id)}
+        return {"text": "%s「%s」" % (name, label)}
     if name == "随机事件" and index:
         return {"text": "随机事件标记「%s」" % index}
     if name and index:
@@ -1211,7 +1211,7 @@ def _attach_followups(event, quests, outcomes, ending_rewards):
                 "name": name or (_plain(row.get("title")) or "后续委托"),
                 "stage_quest": stage_quest, "outcome_quest": outcome_quest,
                 "ending": _int(row.get("id")),
-                "title": _plain(row.get("title")) or ("结局 %s" % row.get("id")),
+                "title": _plain(row.get("title")) or "未记录结局",
                 "summary": _plain(row.get("summary")),
                 "detail": detail,
                 "wait_days": days, "trigger_path": trigger_path,
@@ -1288,7 +1288,7 @@ def build_event(tables):
             if isinstance(config, dict) and isinstance(config.get("maxExp"), (int, float)):
                 levels.append(_int(config["maxExp"]))
         attrs[str(_int(row["id"]))] = {
-            "name": _text(row.get("name")) or ("探索属性 %s" % row["id"]),
+            "name": _text(row.get("name")) or "未识别属性",
             "desc": _text(row.get("desc")), "levels": levels,
         }
 
@@ -1410,7 +1410,7 @@ def build_event(tables):
         sect = space_sect.get(_int(space_id))
         if sect:
             location["sect"] = sect
-            location["sect_name"] = sect_names.get(sect) or ("宗门 %s" % sect)
+            location["sect_name"] = sect_names.get(sect) or "未识别宗门"
         return location
 
     def direct_location(quest_id, stage_ids, text):
@@ -1440,9 +1440,9 @@ def build_event(tables):
                 return make_location(space_id, "", "inferred", "text")
         return None
 
-    names = {quest_id: _plain((quests.get(quest_id) or {}).get("name")) or ("奇遇 %s" % quest_id)
+    names = {quest_id: _plain((quests.get(quest_id) or {}).get("name")) or "未识别奇遇"
              for quest_id in events}
-    quest_names = {quest_id: _plain((row or {}).get("name")) or ("任务 %s" % quest_id)
+    quest_names = {quest_id: _plain((row or {}).get("name")) or "未识别任务"
                    for quest_id, row in quests.items()}
 
     # 前置任务“怎么拿到”：对话选项 / 场景交互 / 任务流程。
@@ -1586,7 +1586,7 @@ def build_event(tables):
                     else ["随主线 / 任务流程推进"]
             out.append({
                 "type": "quest", "quest": quest_id,
-                "name": quest_names.get(quest_id) or ("任务 %s" % quest_id),
+                "name": quest_names.get(quest_id) or "未识别任务",
                 "hidden": hidden,
                 "quest_type": quest_type,
                 "missing": quest_id not in quests,
@@ -1649,7 +1649,7 @@ def build_event(tables):
         sect_text = ""
         sect_tree = None
         if sect:
-            sect_name = (location or {}).get("sect_name") or ("宗门 %s" % sect)
+            sect_name = (location or {}).get("sect_name") or "未识别宗门"
             sect_text = "加入「%s」" % sect_name
             sect_tree = {"kind": "sect", "need": _int(sect)}
         cond_row = cond_rows.get(str(_int(quest.get("acqCondition")))) or {}
@@ -1689,17 +1689,17 @@ def build_event(tables):
         if _name == "任务触发" and call == "进入场景" and nums:
             info = spaces.get(str(_int(nums[0]))) or {}
             place = " / ".join([part for part in (info.get("path") or []) if part]) \
-                or info.get("name") or ("场景 %s" % _int(nums[0]))
+                or info.get("name") or "未识别地点"
             return _ret("enter_scene", "进入「%s」时自动触发" % place, "triggerExpr", None)
         if call == "任务提交" and nums:
-            labels = [quest_names.get(_int(value)) or ("任务 %s" % _int(value)) for value in nums]
+            labels = [quest_names.get(_int(value)) or "未识别任务" for value in nums]
             return _ret("quest", "完成「%s」后出现" % "」或「".join(labels), "triggerExpr",
                         {"mode": "any", "parts": [
                             {"kind": "quest", "quest": _int(value), "mode": "任务提交"}
                             for value in nums]})
         if call in ("修炼阶段达到", "境界达到") and nums:
             realm_id = str(_int(nums[0]))
-            return _ret("realm", "境界达到「%s」" % (realms.get(realm_id) or ("境界 %s" % realm_id)),
+            return _ret("realm", "境界达到「%s」" % (realms.get(realm_id) or "未知境界"),
                         "triggerExpr", {"kind": "realm", "need": _int(nums[0])})
         if call == "修炼层数达到" and nums:
             layer_id = str(_int(nums[0]))
@@ -1733,7 +1733,7 @@ def build_event(tables):
             return _ret("dialogue",
                         "%s与「%s」对话，选择「%s」接取" % (
                             ("在%s" % home) if home else "",
-                            npc_names.get(str(npc_id)) or ("NPC %s" % npc_id), option),
+                            npc_names.get(str(npc_id)) or "未识别角色", option),
                         "dialogue", None)
         if interact_open.get(quest_id):
             return _ret("interaction", interact_open[quest_id], "interaction",
@@ -1844,7 +1844,7 @@ def build_event(tables):
             path = _align_path(path, tree, attrs, items, currency)
             endings.append({
                 "id": _int(row.get("id")), "title": _plain(row.get("title"))
-                or ("结局 %s" % row.get("id")), "summary": _plain(row.get("summary")),
+                or "未记录结局", "summary": _plain(row.get("summary")),
                 "detail": _lines(row.get("detail_lines")), "grade": grade,
                 "grade_name": EVENT_GRADE_NAMES.get(grade, "第%s档" % grade),
                 "path": path,
@@ -1878,7 +1878,7 @@ def build_event(tables):
         event["location"] = location
         realm = _int(location.get("realm")) if location else 0
         event["realm"] = realm
-        event["realm_name"] = realms.get(str(realm)) or ("境界%s" % realm if realm else "未知境界")
+        event["realm_name"] = realms.get(str(realm)) or "未知境界"
         key = (location or {}).get("conf") or "unknown"
         stats[key] = stats.get(key, 0) + 1
         _attach_followups(event, quests,
@@ -1911,7 +1911,7 @@ def build_event(tables):
             "layer_phases": layer_phases, "layer_realms": layer_realms,
             "layer_numbers": layer_numbers,
             # 开启条件的判定明细要能叫出任务名，不能把「任务 11143」甩给玩家。
-            "quest_names": {str(quest_id): _plain(row.get("name")) or ("任务 %s" % quest_id)
+            "quest_names": {str(quest_id): _plain(row.get("name")) or "未识别任务"
                             for quest_id, row in quests.items()},
             "sect_names": {str(sect_id): name for sect_id, name in sect_names.items()},
             "grade_names": EVENT_GRADE_NAMES, "grade_hint": EVENT_GRADE_HINT,
