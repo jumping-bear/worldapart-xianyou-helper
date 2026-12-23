@@ -1575,7 +1575,7 @@ def build_quests(tables):
             "group": _text(row.get("taskGroup")),
             "chain": _int(row.get("quest_chain_id")),
             "type": _int(row.get("type")),
-            "type_name": type_names.get(_int(row.get("type"))) or "支线",
+            "type_name": (type_names.get(_int(row.get("type"))) or "支线").strip("[]"),
             "acq_source": _int(row.get("acqSource")),
             "acq_option": acq_option,
             "legacy_entry": legacy_entry,
@@ -2184,7 +2184,61 @@ def build_quests(tables):
             "type_name": (type_names.get(qtype) or "").strip("[]"),
             "side": qtype in side_types,
         }
+    # 外部前置（主线/委托/入宗）触发表：把支线前置指向的非支线任务也附上“去哪做”，避免只写任务名玩家找不到。
+    row_by_id = {_int(r.get("id")): r for r in all_rows if isinstance(r, dict) and r.get("id") is not None}
+    ext_ids = set()
+    for quest in quests.values():
+        for gid in (quest.get("gate") or {}).get("quests") or []:
+            if _int(gid) not in quests and _int(gid) > 0:
+                ext_ids.add(_int(gid))
+        ext_prev = _int(quest.get("prev_external"))
+        if ext_prev and ext_prev not in quests:
+            ext_ids.add(ext_prev)
+        for ref in _cond_task_refs((quest.get("acq_cond") or {}).get("tree")):
+            if ref.get("kind") == "quest_done" and str(ref.get("text") or "").startswith("完成"):
+                rid = _int(ref.get("quest"))
+                if rid and rid not in quests:
+                    ext_ids.add(rid)
+    external_prereqs = {}
+    for eid in sorted(ext_ids):
+        erow = row_by_id.get(eid)
+        if not erow:
+            continue
+        cond_row = conds.get(_int(erow.get("acqCondition")))
+        trig = ""
+        if cond_row:
+            tree_ext = _cond_tree(cond_row.get("condition"), npcs, full_quest_names,
+                                  attr_names, realms, eid, exclusive, layer_phases)
+            trig = _trigger_phrase(tree_ext, full_quest_names) or ""
+        if not trig:
+            gate_ext = _quest_gate(erow.get("triggerExpr"))
+            if gate_ext and (gate_ext.get("quests") or gate_ext.get("space") or gate_ext.get("npc")
+                             or gate_ext.get("layer") or gate_ext.get("event") == "接取条件满足"):
+                trig = (gate_ext.get("trigger_detail") or {}).get("label") or ""
+        opt_ext = _text(erow.get("acqOptionText")) or ""
+        parts_ext = []
+        if trig:
+            parts_ext.append(trig)
+        if opt_ext:
+            npc_name = npcs.get(_int(erow.get("acqNpcID"))) or ""
+            parts_ext.append(("找「%s」对话" % npc_name if npc_name else "对话") + "选择「%s」" % opt_ext)
+        how_ext = _clip("；".join(parts_ext), 120)
+        if not how_ext:
+            obj_descs = [_plain(o.get("description")) for o in (erow.get("objectives") or [])
+                         if isinstance(o, dict) and _plain(o.get("description"))]
+            target_txt = obj_descs[0] if obj_descs else _plain(erow.get("description"))
+            if _int(erow.get("acqSource")) == 2:
+                how_ext = _clip("随剧情/奇遇流程自动接取" + ("；目标：%s" % target_txt if target_txt else ""), 120)
+            else:
+                how_ext = _clip(_plain(erow.get("description")) or target_txt or "按对应任务流程接取", 120)
+        external_prereqs[str(eid)] = {
+            "name": _plain(erow.get("name")) or ("任务 %d" % eid),
+            "type_name": (type_names.get(_int(erow.get("type"))) or "其他").strip("[]"),
+            "how": how_ext,
+        }
+
     return {"schema": SCHEMA, "quests": result, "groups": sorted(groups.values(), key=lambda g: g["name"]),
+            "external_prereqs": external_prereqs,
             "chains": sorted(chains, key=lambda item: chain_order.get(item["id"], 0)),
             "storylines": storylines,
             "dup_names": dup_names,

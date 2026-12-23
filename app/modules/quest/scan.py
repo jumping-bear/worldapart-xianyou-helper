@@ -1069,6 +1069,7 @@ def scan(obj, meta_obj, state=None):
             row["same_name_info"] = info
 
     # 怎么触发 + 前置任务：让玩家不只知道“要完成 XXX”，还知道 XXX 是什么、在哪、能不能点过去。
+    ext_prereq_meta = meta_obj.get("external_prereqs") or {}
     def _ref(qid):
         qid = _int(qid)
         if not qid:
@@ -1076,16 +1077,19 @@ def scan(obj, meta_obj, state=None):
         local = by_id.get(qid) or {}
         info = quest_index.get(str(qid)) or {}
         side = bool(local) or bool(info.get("side"))
+        ext = ext_prereq_meta.get(str(qid)) or {}
+        ext_done = ctx["quests"].get(qid) in DONE_STATES
         return {
             "id": qid,
-            "name": local.get("name") or info.get("name") or "未识别任务",
-            "type_name": ("支线" if local else (info.get("type_name") or "其他任务")),
+            "name": local.get("name") or info.get("name") or ext.get("name") or "未识别任务",
+            "type_name": ("支线" if local else (ext.get("type_name") or info.get("type_name") or "其他任务")),
             "side": side,
             "line": line_of.get(qid) or "",
             "chapter": chapter_of.get(qid) or "",
-            "status_label": local.get("status_label") or ("不在本页" if not side else ""),
-            "status_key": local.get("status_key") or ("out" if not side else ""),
-            "done": bool(local.get("done")),
+            "status_label": local.get("status_label") or ("" if not side else ""),
+            "status_key": local.get("status_key") or ("" if not side else ""),
+            "done": bool(local.get("done")) if local else ext_done,
+            "how_text": ext.get("how") or "",
         }
 
     for row in rows:
@@ -1152,19 +1156,82 @@ def scan(obj, meta_obj, state=None):
             if ref:
                 ref["need_text"] = "先完成「%s」" % ref["name"]
                 ref["ok"] = False
+                seen.add(row["prev"])
                 refs.append(ref)
+        # 外部前置（如主线 triggerExpr 触发、prev_external）也要出现在前置按钮区，并附带触发方式说明。
+        gate_ids = list(((row.get("gate") or {}).get("quests") or [])) + [row.get("prev_external")]
+        for xq in gate_ids:
+            qid = _int(xq)
+            if qid and qid not in seen and ctx["quests"].get(qid) not in DONE_STATES:
+                ref = _ref(qid)
+                if ref and not ref["done"]:
+                    ref["need_text"] = "先完成「%s」" % ref["name"]
+                    ref["ok"] = False
+                    seen.add(qid)
+                    refs.append(ref)
         row["prereq"] = refs
 
+    # 系统内部任务（境界馈赠发奖载体、四法宝成契跟踪器）：不占普通支线列表/剧情线/完成率分母，
+    # 但境界馈赠本身对玩家有“去主城领破境馈赠”的实用价值，给出明确领取状态与原文说明。
+    for row in rows:
+        nm = row.get("name") or ""
+        is_gift = bool(row.get("hidden")) and nm.startswith("境界馈赠·")
+        is_tracker = bool(row.get("hidden")) and nm.endswith("成契") and not row.get("acq_option")
+        row["system_internal"] = bool(is_gift or is_tracker)
+        if is_gift:
+            gl = _int(row.get("gate_layer"))
+            cur_phase = layer_phase.get(str(_int(layer))) or ""
+            ready_gift = bool(gl and phase_order.get(cur_phase, -1)
+                              >= phase_order.get(str(gl), 10 ** 6))
+            row["custom_status"] = "已领取" if row["done"] else ("可前往主城领取" if ready_gift else "未达领取境界")
+            if row["done"]:
+                row["status_hint"] = "该阶段破境馈赠已领取"
+            elif ready_gift:
+                row["status_hint"] = "已到领取条件：" + (row.get("desc") or "前往任意一座主城领取破境馈赠")
+            else:
+                row["status_hint"] = "规则：" + (row.get("desc") or "达到该境界后前往任意一座主城领取破境馈赠")
+
+    retry_prefix, accept_prefix = "jiedan_sect_invite_retry_", "jiedan_sect_invitation_"
+    prepared_lines = []
+    for src in (meta_obj.get("storylines") or _fallback_storylines(rows)):
+        src_ids = [_int(value) for value in src.get("quests") or []]
+        grp = src.get("group") or ""
+        if grp.startswith(accept_prefix):
+            # 隐藏赴约承接任务并入对应宗门的邀约线，不再单独或遗漏展示。
+            continue
+        line_copy = dict(src)
+        if grp.startswith(retry_prefix):
+            suffix = grp[len(retry_prefix):]
+            partner = next((r for r in rows if (r.get("group") or "") == accept_prefix + suffix
+                            and r.get("hidden") and not r.get("system_internal")), None)
+            qids = list(dict.fromkeys(x for x in src_ids
+                                      if x in by_id and not by_id[x].get("system_internal")))
+            if partner and partner["id"] not in qids:
+                qids.append(partner["id"])
+            line_copy["quests"] = qids
+            line_copy["region"] = "五宗争贤"
+            line_copy["tip"] = (
+                "五宗争贤入宗后续（共 5 个宗门分支，你只需关注自己应约的那个宗门，其余 4 宗与你无关）："
+                "先完成「委托」里的「五宗争贤」并应下本宗之邀，再找本宗长老对话——走正常入宗试炼，"
+                "或选「按邀约入宗」走承接；完成入宗流程后触发本支线商谈赴约之事。")
+            line_copy["roots_label"] = "两种入宗推进方式（按你的进度触发其一，不是先后两步）"
+            line_copy["roots_sub"] = "上方写对话按邀约入宗承接，下方写加入宗门后的商谈支线，各看自己的条件"
+            line_copy["custom_open"] = "完成委托「五宗争贤」对应宗门邀约并推进本宗入宗流程后触发（5 宗择一）"
+        else:
+            line_copy["quests"] = [x for x in src_ids if x in by_id and not by_id[x].get("system_internal")]
+        prepared_lines.append(line_copy)
+
     storylines = []
-    for line in (meta_obj.get("storylines") or _fallback_storylines(rows)):
-        ids = [_int(value) for value in line.get("quests") or [] if _int(value) in by_id]
+    for line in prepared_lines:
+        ids = [_int(value) for value in line.get("quests") or [] if _int(value) in by_id
+               and not by_id[_int(value)].get("system_internal")]
         if not ids:
             continue
         nodes = [by_id[quest_id] for quest_id in ids]
         # 整条线的开启条件：交互点用交互点门槛，普通线用根任务（最浅一环）的接取说明。
         depths = line.get("depths") or {}
         root_node = min(nodes, key=lambda node: _int(depths.get(str(node["id"]))) or 1)
-        line_open = ((line.get("trigger") or {}).get("open")
+        line_open = (line.get("custom_open") or (line.get("trigger") or {}).get("open")
                      or root_node.get("trigger_line") or "")
         if root_node.get("legacy"):
             # 根任务是旧版废弃任务时，不能再把它那句“无接取门槛…对话接取”当成整条线的开启条件。
@@ -1234,6 +1301,9 @@ def scan(obj, meta_obj, state=None):
             "name": line.get("name") or nodes[0]["name"],
             "chapter": line.get("chapter") or "支线",
             "region": line.get("region") or "",
+            "tip": line.get("tip") or "",
+            "roots_label": line.get("roots_label") or "",
+            "roots_sub": line.get("roots_sub") or "",
             "group": line.get("group") or "",
             "status_key": line_status,
             "status_label": line_label,
@@ -1253,16 +1323,16 @@ def scan(obj, meta_obj, state=None):
             "doing": sum(1 for node in nodes if node["status_key"] == "doing"),
         })
 
-    total = len(rows)
-    reward_rows = [r for r in rows if r["rewards"]]
+    vis = [r for r in rows if not r.get("system_internal")]
+    reward_rows = [r for r in vis if r["rewards"]]
     stats = {
-        "total": total,
-        "done": sum(1 for r in rows if r["done"]),
-        "doing": sum(1 for r in rows if r["status_key"] == "doing"),
-        "submitted": sum(1 for r in rows if r["status_key"] == "submitted"),
-        "todo": sum(1 for r in rows if r["status_key"] in ("ready", "opened", "cond", "wait")),
-        "failed": sum(1 for r in rows if r["status_key"] == "failed"),
-        "abandoned": sum(1 for r in rows if r["status_key"] == "abandoned"),
+        "total": len(vis),
+        "done": sum(1 for r in vis if r["done"]),
+        "doing": sum(1 for r in vis if r["status_key"] == "doing"),
+        "submitted": sum(1 for r in vis if r["status_key"] == "submitted"),
+        "todo": sum(1 for r in vis if r["status_key"] in ("ready", "opened", "cond", "wait")),
+        "failed": sum(1 for r in vis if r["status_key"] == "failed"),
+        "abandoned": sum(1 for r in vis if r["status_key"] == "abandoned"),
         "with_rewards": len(reward_rows),
         "rewards_done": sum(1 for r in reward_rows if r["done"]),
         "rewards_todo": sum(1 for r in reward_rows if not r["done"]),
@@ -1270,19 +1340,19 @@ def scan(obj, meta_obj, state=None):
                            if not r["done"]
                            and r["status_key"] not in ("unpicked", "missed", "legacy")),
         "stones_done": sum(r["reward_stone"] for r in reward_rows if r["done"]),
-        "hidden": sum(1 for r in rows if r["hidden"]),
-        "branch": sum(1 for r in rows if r["branch"]),
+        "hidden": sum(1 for r in vis if r["hidden"]),
+        "branch": sum(1 for r in vis if r["branch"]),
         "branches": _int((meta_obj.get("stats") or {}).get("branches")),
         "chains": _int((meta_obj.get("stats") or {}).get("chains")),
         "storylines": len(storylines),
-        "unreachable": sum(1 for r in rows if not r["done"] and r["unreachable"]),
-        "unreachable_stones": sum(r["reward_stone"] for r in rows if not r["done"] and r["unreachable"]),
-        "can_accept": sum(1 for r in rows if r["status_key"] == "ready"),
-        "cond_fail": sum(1 for r in rows if r["status_key"] == "cond"),
-        "waiting": sum(1 for r in rows if r["status_key"] == "wait"),
-        "missed": sum(1 for r in rows if r["status_key"] == "missed"),
-        "unpicked": sum(1 for r in rows if r["status_key"] == "unpicked"),
-        "legacy": sum(1 for r in rows if r["status_key"] == "legacy"),
+        "unreachable": sum(1 for r in vis if not r["done"] and r["unreachable"]),
+        "unreachable_stones": sum(r["reward_stone"] for r in vis if not r["done"] and r["unreachable"]),
+        "can_accept": sum(1 for r in vis if r["status_key"] == "ready"),
+        "cond_fail": sum(1 for r in vis if r["status_key"] == "cond"),
+        "waiting": sum(1 for r in vis if r["status_key"] == "wait"),
+        "missed": sum(1 for r in vis if r["status_key"] == "missed"),
+        "unpicked": sum(1 for r in vis if r["status_key"] == "unpicked"),
+        "legacy": sum(1 for r in vis if r["status_key"] == "legacy"),
         "player_layer": _int(layer),
         "player_realm": player_realm,
         "player_realm_name": realms.get(str(player_realm)) or "",

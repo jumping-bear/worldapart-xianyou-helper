@@ -117,3 +117,61 @@ def test_external_and_cond_prerequisites_go_to_chain_dep_not_root():
     # 「任务已完成 或 灵石足够」是替代条件：即使两个都没满足也不能当成前置未解锁。
     r203 = rows[203]
     assert r203["dep_unmet"] == [] and r203["status_key"] == "cond"
+
+
+def test_gift_system_internal_excluded_from_storylines_with_real_claim_hint():
+    meta = _mini_meta()
+    meta["quests"] += [
+        {"id": 4444501, "name": "境界馈赠·炼气后期", "hidden": True, "acq_source": 2,
+         "gate": {"quests": [], "layer": 3, "trigger_detail": {"kind": "realm", "layer": 3}},
+         "desc": "修炼达到炼气后期后，前往任意一座主城领取一份破境馈赠。"},
+        {"id": 4444502, "name": "境界馈赠·筑基后期", "hidden": True, "acq_source": 2,
+         "gate": {"quests": [], "layer": 23, "trigger_detail": {"kind": "realm", "layer": 23}},
+         "desc": "修炼达到筑基后期后，前往任意一座主城领取一份破境馈赠。"},
+    ]
+    meta["storylines"] = [
+        {"id": "c:r4444501", "name": "境界馈赠·炼气后期", "chapter": "隐藏", "quests": [4444501], "depths": {}},
+        {"id": "c:r4444502", "name": "境界馈赠·筑基后期", "chapter": "隐藏", "quests": [4444502], "depths": {}},
+    ]
+    meta["layer_phase"]["23"] = "23"
+    meta["phase_names"]["23"] = "筑基后期"
+    meta["phase_order"]["23"] = 8
+    # 玩家炼气中期（layer=5 -> phase=2, order=1）：炼气后期门槛 layer=3 需给有效 phase_order
+    meta["phase_order"]["3"] = 3
+    obj = {"npcs": {}, "spaces": {}, "playerModel": {"combat": {"cultivate_layer_id": 5}},
+           "currentGameTime": {}}
+    out = _mod.scan(obj, meta, {})
+    rows = {r["id"]: r for r in out["rows"]}
+
+    g1 = rows[4444501]
+    assert g1["system_internal"] is True
+    assert g1["custom_status"] in ("未达领取境界", "可前往主城领取")
+    assert "主城" in g1["status_hint"] and "自动出现" not in g1["status_hint"]
+    assert all("境界馈赠" not in l["name"] for l in out["storylines"])
+    assert out["stats"]["total"] == len([r for r in out["rows"] if not r["system_internal"]])
+
+
+def test_external_prereq_shows_how_text_and_real_done_state():
+    meta = _mini_meta()
+    meta["quest_index"] = {
+        "99901": {"name": "玄一门荐书", "type": 1, "type_name": "主线", "side": False},
+    }
+    meta["external_prereqs"] = {
+        "99901": {"name": "玄一门荐书", "type_name": "主线", "how": "找「玄一门长老」对话选择「求荐」"},
+    }
+    meta["quests"] += [
+        {"id": 301, "name": "寄花小筑测试", "acq_source": 2, "prev": 0, "prev_external": 99901,
+         "gate": {"quests": [99901], "event": "任务提交"}, "acq_option": ""},
+    ]
+    obj = {"npcs": {}, "spaces": {}, "playerModel": {"combat": {"cultivate_layer_id": 5}},
+           "currentGameTime": {}}
+    r_un = {r["id"]: r for r in _mod.scan(obj, meta, {})["rows"]}[301]
+    assert any(p["name"] == "玄一门荐书" and p["type_name"] == "主线"
+               and "求荐" in p.get("how_text", "") and not p["done"] for p in r_un["prereq"])
+
+    # 玩家已提交主线 99901（state=3）后，外部前置不再出现在未完成前置中，dep_unmet 清空。
+    obj_done = dict(obj, playerModel={"combat": {"cultivate_layer_id": 5},
+                                     "questComponent": {"quests": {"99901": {"state": 3}}}})
+    r_done = {r["id"]: r for r in _mod.scan(obj_done, meta)["rows"]}[301]
+    assert r_done["dep_unmet"] == []
+    assert not any(p["id"] == 99901 for p in r_done["prereq"])

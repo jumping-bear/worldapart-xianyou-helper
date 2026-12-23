@@ -5,7 +5,7 @@ const KEY='worldapart.quest.story.v4';
 const STATUS={done:'已完成',doing:'进行中',submitted:'待提交',failed:'已失败',abandoned:'已放弃',ready:'可接取',opened:'已开启',cond:'条件不足',wait:'未触发（需满足条件）',unpicked:'未选分支',missed:'已错过',legacy:'已废弃'};
 const FILTERS=[['all','全部'],['ready','可接取'],['opened','已开启'],['doing','进行中'],['submitted','待提交'],
   ['wait','未触发'],['cond','条件不足'],['chain_wait','前置未解锁'],['unverified','旧版/待确认'],['unpicked','未选分支'],
-  ['missed','已错过'],['failed','失败/放弃'],['hiddenq','隐藏流程'],['done','已完成']];
+  ['missed','已错过'],['failed','失败/放弃'],['hiddenq','馈赠/内部'],['done','已完成']];
 // 章节顺序与配色来自配置表（境界表），新增境界不用改代码
 
 function initQuest(){
@@ -58,7 +58,7 @@ function initQuest(){
  const CHAP_TONE=m.rows?.chapter_tones||{}, CHAP_ORDER=m.rows?.chapter_order||{};
  const chapCls=c=>'c'+(CHAP_TONE[c]??0);
  const sk=r=>r.status_key||'wait';
- const statusText=r=>STATUS[sk(r)]||r.status_label||'';
+ const statusText=r=>r.custom_status||STATUS[sk(r)]||r.status_label||'';
   const locText=r=>{const l=r.location;if(!l)return r.place_text||r.spot||(r.hidden?'剧情中触发':'位置未定');
     const path=(l.path&&l.path.length)?l.path.join(' / '):l.name;return (r.spot?r.spot+' · ':'')+path};
   // 地名/交互点原文走 data-loc="raw"，兜底状态走 L，避免「在/地 + location」混拼。
@@ -111,8 +111,10 @@ function initQuest(){
  const match=r=>!query()||hay(r).includes(query());
  const matchStatus=(r,st)=>{
    const cur=st===undefined?state.status:st,k=sk(r),dep=(r.dep_unmet||[]).length>0,chainDep=!!(r.prev&&!r.prev_done)||dep;
-   // 对齐官方 QuestFilter：hidden=true 的内部任务不混进普通支线列表（可在「隐藏流程」或搜索中查看）。
-   if(r.hidden)return cur==='hiddenq'||(cur==='all'&&!!query());
+   // 纯系统内部任务（境界馈赠发奖载体、成契跟踪器）只在「馈赠/内部」出现；
+   // 有剧情意义的隐藏任务（未竟之约、赴约承接等）正常参与筛选并以虚线框标出。
+   if(r.system_internal)return cur==='hiddenq';
+   if(cur==='hiddenq')return false;
    if(cur==='all')return true;
    if(cur==='unverified')return !!(r.entry_unverified||r.legacy)&&!r.done;
    if(cur==='ready')return k==='ready'&&!r.entry_unverified;
@@ -185,8 +187,8 @@ function initQuest(){
           ? `<button class="sq-pre" data-jump="${p.id}" title="点这里跳到「${esc(p.name)}」${chap?'（'+esc(chap)+'）':''}${dup?' · 与当前任务同名，不是同一个任务':''}">
                ${chap?`<span class="sq-chap ${chapCls(chap)}" data-loc="raw">${esc(chap)}</span>`:''}
                <span data-loc="raw">${esc(p.name)}</span><em>${esc(p.status_label||L('未完成','Not completed'))}</em>${showLine?`<i data-loc="raw">${esc(p.line)}</i>`:''}</button>`
-          : `<span class="sq-pre out" title="该任务不在支线页">
-               <span data-loc="raw">${esc(p.name)}</span><em>${esc(p.type_name||L('其他任务','Other quest'))} · ${L('不在支线页','not on side quest page')}</em></span>`
+          : `<span class="sq-pre out" title="${esc(p.how_text?('该任务属于「'+p.type_name+'」，不在支线页；触发方式：'+p.how_text):'该任务不在支线页')}">
+               <span data-loc="raw">${esc(p.name)}</span><em>${esc(p.type_name||L('其他任务','Other quest'))} · ${p.done?L('已完成','Done'):L('未完成','Not completed')}</em>${p.how_text?`<i data-loc="raw">${esc(p.how_text)}</i>`:''}</span>`
      }).join('')+`</div></div>`:'');
  }
  // 同名任务：不同章节各有一个同名任务时，把“另一个是什么、在哪、什么状态”摆出来，避免认错。
@@ -353,15 +355,15 @@ function initQuest(){
  function lineNodes(line){return (line.quests||[]).map(id=>byId[id]).filter(Boolean)}
  function lineBody(line){
    const g=lineGraph(line),seen=new Set();
-   let out=triggerHtml(line);
+   let out=(line.tip?`<div class="sq-hint" style="margin:0 0 8px"><b>怎么触发</b>${esc(line.tip)}</div>`:'')+triggerHtml(line);
    if(g.roots.length>1){
      // 多个独立起点：各自成列，不再混在同一层里按顺序排。
      const peerNodes=[].concat.apply([],g.roots.map(id=>laneWalk(id,g)));
      const lanes=g.roots.slice().sort((a,b)=>laneRank(laneWalk(a,g))-laneRank(laneWalk(b,g)))
        .map(id=>laneHtml(line,id,g,{peerNodes:peerNodes,exclusive:false},seen)).filter(Boolean);
      if(lanes.length){
-        out+=`<div class="sq-fork roots"><div class="sq-fork-h">${L(g.roots.length+' 个独立起点',g.roots.length+' independent starting points')}`+
-          `<em>${L('每条路各自独立，不需要按顺序做','Each path is independent; no fixed order needed')}</em></div><div class="sq-lanes">${lanes.join('')}</div></div>`;
+        out+=`<div class="sq-fork roots"><div class="sq-fork-h">${line.roots_label?esc(line.roots_label):L(g.roots.length+' 个独立起点',g.roots.length+' independent starting points')}`+
+          `<em>${line.roots_sub?esc(line.roots_sub):L('每条路各自独立，不需要按顺序做','Each path is independent; no fixed order needed')}</em></div><div class="sq-lanes">${lanes.join('')}</div></div>`;
      }
    }else{
      let cur=g.roots[0],prefix='',fork='';
@@ -528,7 +530,7 @@ function initQuest(){
    `<div class="card"><div class="k">支线完成</div><div class="v">${stats.done||0} <span>/ ${stats.total||0}</span></div><div class="s">进行中 ${stats.doing||0}${stats.submitted?(' · 待提交 '+stats.submitted):''}</div></div>`+
    `<div class="card"><div class="k">剧情线</div><div class="v">${stats.storylines||lines.length} <span>条</span></div><div class="s">按委托人 / 章节归拢</div></div>`+
    `<div class="card"><div class="k">未拿高品质</div><div class="v">${hiPending.length} <span>种</span></div><div class="s">${hiPending.length?('最值：'+esc(hiPending[0].name)):'暂无品质 ≥4 的奖励'}</div></div>`+
-   `<div class="card"><div class="k">隐藏任务</div><div class="v">${stats.hidden||0} <span>个</span></div><div class="s">不会显示在游戏任务面板</div></div>`+
+    `<div class="card"><div class="k">隐藏任务</div><div class="v">${stats.hidden||0} <span>个</span></div><div class="s">隐藏结局与分支承接（虚线框标出）</div></div>`+
    `</div>`;
  const legend=`<div class="legend"><span>物品品质：</span>${QUALITY_NAMES.map((n,i)=>`<span><i style="background:var(--q${i})"></i>${n}</span>`).join('')}</div>`;
   const chipCount=v=>rows.filter(r=>matchStatus(r,v)).length;
