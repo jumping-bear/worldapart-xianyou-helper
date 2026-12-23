@@ -171,7 +171,7 @@ function initQuest(){
  }
  function howHtml(r){
    const h=r.how||{},pre=r.prereq||[];
-   if(!h.text&&!pre.length)return '';
+   if(!h.text&&!pre.length&&!r.completed_guides?.length)return '';
     const where=[];
     if(h.giver)where.push(`<span>${L('委托人：','Client: ')}</span><span data-loc="raw">${esc(h.giver)}</span>${h.giver_home?`<span>${L(' · 常驻地：',' · Home: ')}</span><span data-loc="raw">${esc(h.giver_home)}</span>`:''}`);
     if(h.place)where.push(`<span>${L('地点：','Location: ')}</span><span data-loc="raw">${esc(h.place)}</span>`);
@@ -189,7 +189,7 @@ function initQuest(){
                <span data-loc="raw">${esc(p.name)}</span><em>${esc(p.status_label||L('未完成','Not completed'))}</em>${showLine?`<i data-loc="raw">${esc(p.line)}</i>`:''}</button>`
           : `<span class="sq-pre out" title="${esc(p.how_text?('该任务属于「'+p.type_name+'」，不在支线页；触发方式：'+p.how_text):'该任务不在支线页')}">
                <span data-loc="raw">${esc(p.name)}</span><em>${esc(p.type_name||L('其他任务','Other quest'))} · ${p.done?L('已完成','Done'):L('未完成','Not completed')}</em>${p.how_text?`<i data-loc="raw">${esc(p.how_text)}</i>`:''}</span>`
-     }).join('')+`</div></div>`:'')+pre.filter(p=>p.upstream?.length).map(p=>
+     }).join('')+`</div></div>`:'')+pre.concat(r.completed_guides||[]).filter(p=>p.upstream?.length).map(p=>
        `<details class="sq-hint sq-commission"><summary style="cursor:pointer">${L('上游委托链','Upstream commissions')} · ${esc(p.name)} · ${p.upstream.length}</summary>`+
        p.upstream.map(step=>`<div class="sq-sec">${esc(step.name)} · ${step.done?L('已完成','Done'):L('未完成','Not completed')}</div>
          <div>${esc(step.how)}</div>${step.condition?`<div>${L('部分接取条件','Key conditions')} · ${esc(step.condition)}</div>`:''}
@@ -580,6 +580,7 @@ function initQuest(){
      state.view='delivery';state.q=deliveries[name.delivery].name;render();
      return progressUI.reveal($('qlist').querySelector('[data-delivery="'+Number(name.delivery)+'"]'),$('qs'));
    }
+   if(typeof name!=='string')return false;
    state.q=name;
    state.status='all';
    state.view='flat';

@@ -14,7 +14,7 @@ def test_delivery_args_and_bag():
     pair = ["list", {"elements": [val(2), val(3)]}]
     assert list(requirements(call("提交物品列表", pair, pair))) == [(True, 2, 2, 0), (True, 3, 3, 0)]
     deliveries = delivery_index({
-        "tbquesttype": [{"id": 9, "text": "[主线]"}],
+        "tbquesttype": [{"id": 9, "text": "[Main Story]"}],
         "tbquest": {"rows": [{"id": 7, "type": 9, "objectives": [{"submitFlowId": 2}]},
                              {"id": 8, "type": 9, "objectives": [{"activeFlowId": 3}]}]},
         "tbgameactionflow": [{"id": 2, "action": active},

@@ -1,4 +1,5 @@
 """按任务目标解析收集和提交，保留原始目标顺序。"""
+from app import tablekit
 from app.tablekit import _call_parts, _int, _plain, _table_rows
 from app.game_data.inventory import bag_slots, item_id
 
@@ -38,16 +39,18 @@ def delivery_index(tables):
     def index(key):
         return {_int(r["id"]): r for r in _table_rows(tables.get(key)) if isinstance(r, dict) and "id" in r}
 
+    en = tablekit.TEXT_LANGUAGE.startswith("en")
     types = index("tbquesttype")
     items, routes = index("tbitem"), index("tbsourceroute")
     npcs, flows = index("tbnpcbasecfg"), index("tbgameactionflow")
     quests = index("tbquest")
     result = {}
     for qid, q in quests.items():
-        label = _plain(types.get(q.get("type"), {}).get("text")).strip("[]")
-        if label not in ("主线", "支线", "Main Quest", "Side Quest"):
+        text = types.get(q.get("type"), {}).get("text")
+        label = _plain(text.get("zh-Hans") if isinstance(text, dict) else text).strip("[]")
+        if label not in ("主线", "支线", "Main Story", "Side Quest"):
             continue
-        main = label in ("主线", "Main Quest")
+        main = label in ("主线", "Main Story")
         targets = []
         _, trigger, args = _call_parts(q.get("triggerExpr") or {})
         prev = quests.get(_value(args[0]), {}) if trigger == "任务提交" and args else {}
@@ -61,8 +64,9 @@ def delivery_index(tables):
                     recipient = npc or obj.get("submitNpcID")
                     sources = [_plain(routes.get(r, {}).get("des")) for r in item.get("sourceRoutes") or []]
                     sources = [s for s in sources if s]
-                    if prev and (not sources or sources == ["任务获得"]):
-                        sources.append("前置「" + _plain(prev.get("name")) + "」" + _plain(prev.get("description")))
+                    if prev and (not sources or len(sources) == 1 and ("任务" in sources[0] or "quest" in sources[0].lower())):
+                        prefix = "Previous quest · " if en else "前置 · "
+                        sources.append(prefix + _plain(prev.get("name")) + " · " + _plain(prev.get("description")))
                     if (iid, count) not in found or submit:
                         found[iid, count] = dict(id=iid, count=count, submit=submit,
                             name=_plain(item.get("itemName")) or "未识别物品",

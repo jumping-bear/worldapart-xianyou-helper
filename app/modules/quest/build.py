@@ -2246,7 +2246,7 @@ def build_quests(tables):
 
     def commission(eid):
         row = row_by_id.get(eid) or {}
-        return "委托" in type_names.get(_int(row.get("type")), "")
+        return type_names.get(_int(row.get("type")), "").strip("[]") in ("委托", "Commission")
 
     def trace(eid):
         if not commission(eid) or eid in commission_parents:
@@ -2332,6 +2332,10 @@ def build_quests(tables):
             for item, lo, hi in direct:
                 name = items.get(item, {}).get("name") or "未识别物品"
                 rewards.append(name + " ×" + (str(lo) if lo == hi else f"{lo}–{hi}"))
+            if tablekit.TEXT_LANGUAGE.startswith("en"):
+                how_ext = ("Enter " + " / ".join(space.get("path") or [space["name"]])
+                           if space.get("name") else opt_ext or _plain(erow.get("description")))
+                summary = [full_quest_names[x] for x in commission_parents[eid] if x in full_quest_names]
             external_prereqs[str(eid)].update(
                 parents=commission_parents[eid], how=how_ext,
                 condition="、".join(dict.fromkeys(summary)),

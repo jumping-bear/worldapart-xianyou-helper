@@ -1168,6 +1168,8 @@ def scan(obj, meta_obj, state=None):
             row["prereq_any"] = True
             satisfied = [ref for ref in refs if ref.get("ok") is True]
             refs = satisfied or refs
+        # 已完成的委托保留攻略，但不再列入待办前置。
+        row["completed_guides"] = [ref for ref in refs if ref["done"] and ref.get("upstream")]
         refs = [ref for ref in refs if not ref["done"]]
         if row.get("prev") and row["prev"] not in seen and not row.get("prev_done"):
             ref = _ref(row["prev"])
