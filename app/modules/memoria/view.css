@@ -17,9 +17,11 @@
 .mem-cg-bhint{color:var(--text-faint);font-size:11px;margin-top:2px}
 @media(max-width:850px){.mem-filters.cg{grid-template-columns:1fr 1fr}}
 @media(max-width:560px){.mem-filters.cg{grid-template-columns:1fr}}
-.mem-cards{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0 18px}
-.mem-cards .card{min-width:132px}
-.mem-cards .card .v small{display:block;font-size:11px;color:var(--text-faint);font-weight:400;margin-top:3px}
+.mem-cards{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:12px 0 12px}
+.mem-cards .card{min-width:0;padding:10px 10px}
+.mem-cards .card .k{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mem-cards .card .v small{display:block;font-size:11px;color:var(--text-faint);font-weight:400;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:680px){.mem-cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .mem-click{cursor:pointer;transition:border-color .15s}
 .mem-click:hover{border-color:var(--accent)}
 .mem-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
