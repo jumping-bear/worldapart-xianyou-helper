@@ -33,8 +33,7 @@ COMMISSION_TASK_TYPES = {
 }
 COMMISSION_TASK_TYPE_FALLBACK = "委托"
 
-# 委托周期常量在 tbconstants 主表（不分片）。meta_update 对分片表只保留首个，
-# 可能拿到 tbconstants.* 分片而取不到这几项，此时回退到游戏实测值并记录来源。
+# 委托周期常量在 tbconstants 主表（不分片）。若主表缺失则回退到游戏实测值并记录来源。
 COMMISSION_CONSTANT_DEFAULTS = {
     "COMMISSION_TASK_REFRESH_DAYS": 30,
     "COMMISSION_TASK_MAX_ACCEPTED_PER_FORCE": 10,
@@ -58,7 +57,7 @@ def _npc_names(tables):
     for row in _rows_of(tables, "tbnpcbasecfg"):
         npc_id = _int(row.get("id"))
         if npc_id:
-            names[npc_id] = _text(row.get("npcName")) or ("NPC %s" % npc_id)
+            names[npc_id] = _text(row.get("npcName")) or "未识别角色"
     return names
 
 

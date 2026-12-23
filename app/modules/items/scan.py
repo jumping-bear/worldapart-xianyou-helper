@@ -127,7 +127,7 @@ def scan_items(obj, meta):
             intimacy = 0
         rows.append({
             "uid": str(uid), "cfg": cfg,
-            "who": info.get("name") or ("#%s" % cfg),
+            "who": info.get("name") or "未识别角色",
             "realm": info.get("realm") or "",
             "location": location, "region": space_info.get("region") or "",
             "location_path": " / ".join(path) or location,

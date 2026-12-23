@@ -8,13 +8,14 @@ from .scan import enrich, meta, post, prepare, scan, summary
 
 KEY, LABEL = "memoria", "留影石"
 KEY, LABEL_EN = "memoria", "Memoria"
-ORDER, SELECT, SCHEMA = 99, "latest", 3  # 模块自有缓存版本，改数据结构时只递增这里
+ORDER, SELECT, SCHEMA = 99, "latest", 4  # 模块自有缓存版本，改数据结构时只递增这里
 SNAPSHOT = "memoria_meta.json"
 EXTRA_SNAPSHOTS = {"memoria_avatars_meta.json": build_avatars}
 TABLES = frozenset({
     "tbmemoriaentry", "tbmemoriabondtype", "tbnpcbasecfg", "tbitem",
     "tbquest", "tbcultivaterealm", "tbnpcintimacy", "tbmonster", "tbtournament",
     "tbnpcinteractgameentry", "tbgameactionflow",
+    "tbmemoriaquestcgchain", "tbmemoriaquestcgnode", "tbstrconfig.memoria", "tbdialogue",
 })
 
 
@@ -25,6 +26,7 @@ def builtin_ok(data):
 
 def empty():
     return {"schema": DATA_SCHEMA, "entries": [], "cast": {}, "bond_types": {},
-            "names": {}, "stats": {"entries": 0, "shooting": 0, "bond": 0,
-                                   "adventure": 0, "bond_types": 0,
-                                   "shooting_reachable": 0, "shooting_blocked": 0}}
+            "names": {}, "quest_cg": {"labels": {}, "chains": []},
+            "stats": {"entries": 0, "shooting": 0, "bond": 0,
+                      "adventure": 0, "bond_types": 0, "quest_cg": 0,
+                      "shooting_reachable": 0, "shooting_blocked": 0}}
