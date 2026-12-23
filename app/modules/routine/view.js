@@ -155,7 +155,48 @@
       ${progressUI.link('realm', L('查看修为与突破条件', 'View requirements'))}</details>`;
   }
 
-  const deadline = item => item.days || item.refresh_in || Infinity;
+  const deadline = item => Math.min(item.days || Infinity, item.refresh_in || Infinity);
+
+  function nextCheck(actions, upcoming) {
+    const events = [
+      ...actions.map(x => [x.days, L('到期', 'ending')]),
+      ...actions.map(x => [x.refresh_in, L('刷新', 'reset')]),
+      ...upcoming.filter(x => !x.locked).map(x => [x.days, L('开启', 'opening')]),
+    ].filter(([days]) => Number.isSafeInteger(days) && days > 0);
+    if (!events.length) return '';
+    const days = Math.min(...events.map(e => e[0]));
+    const nearest = events.filter(e => e[0] === days);
+    const kinds = [...new Set(nearest.map(e => e[1]))].join(' / ');
+    const title = L(`检查 ${days} 天后 · ${nearest.length} 项${kinds}`,
+      `Check day +${days} · ${nearest.length} ${kinds}`);
+    return `<button type="button" class="rt-next" data-days="${days}">${esc(title)}</button>`;
+  }
+
+  function currentQuests(data) {
+    const {routine, quest} = data.modules;
+    if (!data.enabled.includes('quest') || !routine.src || routine.src !== quest?.src
+        || routine.stamp !== quest.stamp) return '';
+    const st = quest.rows || {};
+    const active = (st.rows || []).filter(x => !x.system_internal && x.name
+      && ['doing', 'submitted'].includes(x.status_key));
+    if (!active.length) return '';
+    const cards = active.sort((a,b) => Number(b.status_key === 'submitted') - Number(a.status_key === 'submitted'))
+      .map(row => {
+        const ready = row.status_key === 'submitted';
+        const status = ready ? L('待提交','Turn in') : L('进行中','Active');
+        const needs = (st.deliveries?.[row.id]?.targets || []).flatMap(t => t.needs || [])
+          .filter(n => n.id && n.count && n.have < n.count);
+        const note = needs.length && !ready
+          ? L('缺 ', 'Need ') + needs.map(n => n.name+' ×'+(n.count-n.have)).join(' / ')
+          : row.location?.name || '';
+        return `<li><span class="rt-state${ready?' rt-urgent':''}">${esc(status)}</span>
+          ${progressUI.link('quest',row.name,row.name)}${rawSpan(note)}</li>`;
+      });
+    const rest = cards.slice(FIRST_SCREEN);
+    return `<section class="rt-current"><h2>${esc(L('继续支线','Continue quests'))} · ${cards.length}</h2>
+      <ul>${cards.slice(0,FIRST_SCREEN).join('')}</ul>
+      ${rest.length?`<details><summary>${esc(L('其余支线','More quests'))} · ${rest.length}</summary><ul>${rest.join('')}</ul></details>`:''}</section>`;
+  }
   function bindPlan(panel, actions, upcoming) {
     const input = panel.querySelector('#rt-days');
     if (!input) return;
@@ -184,6 +225,11 @@
       output.innerHTML = notes.join('<span> ｜ </span>') || `<span>${esc(L('当前已列事项中没有到期、跨月刷新或开启的项目。',
         'No listed deadlines, monthly resets or openings in this period.'))}</span>`;
     }
+    const next = panel.querySelector('.rt-next');
+    if (next) next.onclick = () => {
+      input.value = next.dataset.days;
+      input.oninput();
+    };
     input.oninput = () => {
       store.set(key, input.validity.valid ? input.value : '');
       check();
@@ -261,10 +307,12 @@
       <p class="rt-status">${status.join('<span> · </span>')}</p>
       ${actions.length || next ? `<div class="rt-plan">
         <h2>${esc(L('推进时间前检查', 'Before advancing time'))}</h2>
+        ${nextCheck(actions, upcoming)}
         <label>${esc(L('计划推进', 'Advance'))} <input id="rt-days" type="number" min="1" step="1" placeholder="—"> ${esc(L('天', 'days'))}</label>
       </div><p id="rt-check" role="status" hidden></p>` : ''}
       ${actions.length ? `<div class="rt-grid">${actions.slice(0, visibleCount).map(action).join('')}</div>` : ''}
-      ${breakthrough(data)}
+      <div id="rt-current">${currentQuests(data)}</div>
+      <div id="rt-breakthrough">${breakthrough(data)}</div>
       <div id="xy-follow"></div>
       ${disclosure(L('持续增益与待结算', 'Buffs and pending rewards'), reminders.map(item =>
         row({...item, raw: item.topic || item.raw}, infoHtml(item.info))))}
@@ -282,6 +330,24 @@
     </div>`;
     bindPlan(panel, actions, upcoming);
     entities.home();
+    // 分片可能在首页之后到达。只更新对应区域，保留天数输入和已打开的折叠块。
+    if (typeof withModuleData === 'function' && data.chunkV) {
+      for (const [key, selector, build] of [['quest','#rt-current',currentQuests],
+                                            ['realm','#rt-breakthrough',breakthrough]]) {
+        if (!data.enabled.includes(key) || window.__XY_DATA_READY__?.(key)) continue;
+        const host = panel.querySelector(selector);
+        withModuleData(key, ok => {
+          if (!ok || !host?.isConnected || module !== data.modules.routine) return;
+          host.innerHTML = build(data);
+          if (key === 'realm') bindGoal(host);
+          entities.home();
+        });
+      }
+    }
+    bindGoal(panel);
+  }
+
+  function bindGoal(panel) {
     const goal = panel.querySelector('.rt-goal');
     if (goal) {
       goal.open = store.get('worldapart.goal.breakthrough', false) === true;

@@ -386,5 +386,24 @@ def test_view_english_loc_clean_and_config_raw():
     assert "议价" in zh and "城镇声望委托" in zh and "仙友赠礼" in zh
 
 
+def test_next_checkpoint_and_same_save_quests():
+    rows = {"available": True, "date": {"year": 1, "month": 2, "day": 3},
+            "actions": [{"name": "拍卖", "days": 9, "refresh_in": 4}],
+            "upcoming": [{"name": "未开启", "locked": True, "days": 1}]}
+    quest = {"src": "s1", "stamp": 1, "rows": {"rows": [
+        {"id": 2, "name": "采药", "status_key": "doing"},
+        {"id": 3, "name": "赴约", "status_key": "submitted"},
+        {"id": 4, "name": "内部任务", "system_internal": True, "status_key": "doing"}],
+        "deliveries": {"2": {"targets": [{"needs": [
+            {"id": 1, "name": "药草", "have": 1, "count": 3}]}]}}}}
+    def render():
+        return _render_view(rows, "zh", {"quest": quest}, ["quest"])["main"]
+    html = render()
+    assert 'data-days="4"' in html and "药草 ×2" in html
+    assert html.index("赴约") < html.index("采药") and "内部任务" not in html
+    quest["stamp"] = 2
+    assert "采药" not in render()
+
+
 if __name__ == "__main__":
     unittest.main()

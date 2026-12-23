@@ -135,3 +135,22 @@
 #routine .rt-plan label {color:var(--text-body)}
 #rt-days {width:78px;padding:4px 6px;text-align:center}
 #rt-check {color:var(--gold);margin:4px 0 10px;line-height:1.6}
+
+#routine .rt-plan {flex-wrap:wrap}
+#routine .rt-next {
+  background:var(--gold-bg);
+  color:var(--gold);
+  border:1px solid var(--gold-border);
+  border-radius:7px;
+  padding:5px 10px;
+  cursor:pointer;
+  font:inherit;
+  margin-right:auto;
+}
+#routine .rt-next:hover {border-color:var(--gold)}
+#routine .rt-current {margin-top:12px}
+#routine .rt-current ul {display:flex;flex-wrap:wrap;gap:6px 14px;margin:5px 0}
+#routine .rt-current li {display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--text-body)}
+#routine .rt-state {font-size:12px;color:var(--text-muted)}
+#routine .rt-state.rt-urgent {color:var(--gold)}
+#routine .rt-current summary {cursor:pointer;color:var(--text-body)}
