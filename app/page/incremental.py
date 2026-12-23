@@ -10,10 +10,11 @@ function applyPatch(patch){
    return !!home?.src&&home.src===source?.src&&home.stamp===source.stamp;
  }).join();
  const previousLinks=linked();
- for(const [key,changes] of Object.entries(patch.modules)){
-   DATA.modules[key]={...DATA.modules[key],...changes};
-   if(Object.keys(changes).some(field=>!['stamp','stamp_text'].includes(field)))dirty.add(key);
- }
+  for(const [key,changes] of Object.entries(patch.modules)){
+    DATA.modules[key]={...DATA.modules[key],...changes};
+    if(typeof window.__XY_ON_PATCH__==='function')window.__XY_ON_PATCH__(key,changes);
+    if(Object.keys(changes).some(field=>!['stamp','stamp_text'].includes(field)))dirty.add(key);
+  }
  DATA.character=patch.character;
  DATA.warnings=patch.warnings;
  if(previousLinks!==linked())dirty.add('routine');
@@ -34,7 +35,11 @@ function applyPatch(patch){
  renderPageSource();
  if(dirty.has(active)){
    renderTab(active);
-   if(!renderedTabs.has(active))return false;
+   if(!renderedTabs.has(active)){
+     // 极早到达的补丁落在尚未加载完成的页签上：数据就绪后会自动渲染，不做整页刷新。
+     if(window.__XY_DATA_READY__&&!window.__XY_DATA_READY__(active))return true;
+     return false;
+   }
    let input=editing?$(editing):null;
    if(!input&&inputIndex>=0){
      const all=panel.querySelectorAll('input');

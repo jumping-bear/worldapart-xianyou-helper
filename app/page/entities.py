@@ -35,7 +35,7 @@ const entities=(()=>{
  }
  function related(key){
    const from=DATA.modules[current.key], to=DATA.modules[key];
-   return DATA.enabled.includes(key)&&from&&to&&(from===to||from.src&&from.src===to.src&&from.stamp===to.stamp)?to:null;
+    return DATA.enabled.includes(key)&&from&&to&&(typeof window==='undefined'||typeof window.__XY_DATA_READY__!=='function'||window.__XY_DATA_READY__(key))&&(from===to||from.src&&from.src===to.src&&from.stamp===to.stamp)?to:null;
  }
  function facts(){
    const {key,name}=current;

@@ -163,7 +163,8 @@ def run_browser(paths):
             overflow_list = []
             for key in page.evaluate("() => DATA.enabled"):
                 page.evaluate("(k) => showTab(k)", key)
-                page.wait_for_timeout(40)
+                page.wait_for_function("(k) => renderedTabs.has(k)", arg=key, timeout=10000)
+                page.wait_for_timeout(10)
                 info = page.evaluate("""(k) => {
                     const panel = document.getElementById(k);
                     const text = panel ? (panel.innerText || '') : '';
@@ -186,7 +187,7 @@ def run_browser(paths):
             # 首屏搜索框 top（规范 8.1 目标 < 632，覆盖模式量取）
             for key in ("pill", "talent", "items"):
                 page.evaluate("(k) => showTab(k)", key)
-                page.wait_for_timeout(40)
+                page.wait_for_function("(k) => renderedTabs.has(k)", arg=key, timeout=10000)
                 tops = page.evaluate("""(k) => {
                     const panel = document.getElementById(k);
                     if (!panel) return [];
@@ -200,7 +201,7 @@ def run_browser(paths):
             if (width, height) == (960, 632):
                 for key in page.evaluate("() => DATA.enabled"):
                     page.evaluate("(k) => showTab(k)", key)
-                    page.wait_for_timeout(40)
+                    page.wait_for_function("(k) => renderedTabs.has(k)", arg=key, timeout=10000)
                     res = page.evaluate("""(k) => {
                         const panel = document.getElementById(k);
                         const inputs = Array.from(panel.querySelectorAll('input[type="search"],input[type="text"],input:not([type])'))
@@ -272,7 +273,7 @@ def run_browser(paths):
         _fit_overlay_viewport(page, 960, 632)
         for key in page.evaluate("() => DATA.enabled"):
             page.evaluate("(k) => showTab(k)", key)
-            page.wait_for_timeout(40)
+            page.wait_for_function("(k) => renderedTabs.has(k)", arg=key, timeout=10000)
             left = page.evaluate("""(k) => {
                 const panel = document.getElementById(k);
                 if (!panel) return {rendered: false, samples: []};

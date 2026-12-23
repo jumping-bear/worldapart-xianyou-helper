@@ -22,10 +22,17 @@ def _plugin_assets():
     return registry.assets_css(), registry.assets_js()
 
 
-def build_html(payload, version=""):
+def build_html(payload, version="", split_chunks=False):
     tabs = payload.get("tabs") or [{"key": key} for key in payload.get("enabled") or ()]
     lang = payload.get("lang") or "zh"
     data = dict(payload)
+    if split_chunks:
+        # 首屏只内嵌小元数据桩，完整模块对象放同目录 data_<key>.js，切到再加载。
+        data["modules"] = {
+            key: {f: row[f] for f in ("src", "stamp", "stamp_text") if isinstance(row, dict) and f in row}
+            for key, row in (payload.get("modules") or {}).items()
+        }
+        data["chunkV"] = version
     labels = dict(data.get("labels") or {})
     labels_en = dict(data.get("labels_en") or {})
     for item in tabs:
@@ -202,6 +209,9 @@ def _delta(payload, previous, version, shell):
                 character=payload.get("character"), warnings=payload.get("warnings") or [])
 
 
+_last_chunk_strings = {}
+
+
 def write_outputs(payload):
     canonical = _canonical_json(payload)
     css, js = _plugin_assets()
@@ -215,7 +225,23 @@ def write_outputs(payload):
     changed = version != previous or not os.path.exists(common.OUT_HTML)
     patch = _delta(payload, previous, version, shell) if changed or not _last_output else None
     if changed:
-        _atomic_text(common.OUT_HTML, build_html(payload, version))
+        out_dir = os.path.dirname(common.OUT_HTML)
+        modules = payload.get("modules") or {}
+        # 先写模块数据分片再换 HTML 和版本号：任何时刻页面读到的分片版本都不落后于补丁版本。
+        for key in (payload.get("enabled") or ()):
+            if key not in modules:
+                continue
+            safe_key = re.sub(r"[^0-9A-Za-z_-]", "", str(key))
+            chunk_text = ("window.__XY_CHUNKS__=window.__XY_CHUNKS__||{};window.__XY_CHUNKS__["
+                          + json.dumps(str(key), ensure_ascii=False) + "]="
+                          + json.dumps({"v": version, "data": modules[key]},
+                                       ensure_ascii=False, separators=(",", ":")) + ";\n")
+            chunk_path = os.path.join(out_dir, "data_%s.js" % safe_key)
+            if _last_chunk_strings.get(key) == chunk_text and os.path.exists(chunk_path):
+                continue
+            _atomic_text(chunk_path, chunk_text)
+            _last_chunk_strings[key] = chunk_text
+        _atomic_text(common.OUT_HTML, build_html(payload, version, split_chunks=True))
         path = os.path.join(os.path.dirname(common.OUT_VERSION), "仙友助手增量.js")
         try:
             _atomic_text(path, "window.XY_PATCH=" + json.dumps(patch, ensure_ascii=False, separators=(",", ":")) + ";")

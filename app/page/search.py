@@ -15,6 +15,7 @@ function searchResults(query){
     for(const [key,provider] of searchProviders){
       const module=DATA.modules[key];
       if(!module)continue;
+      if(typeof window!=='undefined'&&typeof window.__XY_DATA_READY__==='function'&&!window.__XY_DATA_READY__(key))continue;
       const names=new Set(provider(module));
       for(const name of names){
         if(typeof name==='string'&&name.trim())searchIndex.push({key,name,lower:name.toLowerCase()});

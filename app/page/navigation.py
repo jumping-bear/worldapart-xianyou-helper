@@ -47,12 +47,18 @@ function renderTabs(){
  toggle.onclick=()=>{
   picker.hidden=!picker.hidden;
   toggle.setAttribute('aria-expanded',String(!picker.hidden));
-  if(!picker.hidden)filter.focus();
+  if(!picker.hidden){
+   filter.focus();
+   if(typeof ensureAllChunks==='function')ensureAllChunks(()=>{searchIndex=null;});
+  }
  };
  filter.oninput=()=>{
   const query=filter.value.trim().toLowerCase();
   for(const choice of picker.querySelectorAll('.tab-choice')){
    choice.hidden=!choice.querySelector('.tab').textContent.toLowerCase().includes(query);
+  }
+  if(query&&typeof ensureAllChunks==='function'&&!__allChunksDone){
+   ensureAllChunks(()=>{searchIndex=null;if(!picker.hidden&&filter.value.trim())filter.oninput();});
   }
   const results=picker.querySelector('.xy-results');
   results.innerHTML=searchResults(query);
@@ -151,10 +157,65 @@ function invalidateTab(key,remember){
  }
  panel.replaceChildren();
 }
-function renderTab(key){
- if(renderedTabs.has(key))return;
+// 页签数据按需外置：首屏 HTML 只带 src/stamp 小桩，模块完整对象在同目录 data_<key>.js 中。
+window.__XY_READY__=window.__XY_READY__||new Set();
+window.__XY_CHUNKS__=window.__XY_CHUNKS__||{};
+const __chunkLoads={};
+function chunkDataReady(key){return !DATA.chunkV||window.__XY_READY__.has(key);}
+window.__XY_DATA_READY__=chunkDataReady;
+function withModuleData(key,done){
+ if(chunkDataReady(key)){done(true);return;}
+ const q=(__chunkLoads[key]=__chunkLoads[key]||[]);
+ q.push(done);
+ if(q.length>1)return;
+ let attempt=0;
+ const load=()=>{
+  const ver=window.PROGRESS_VERSION||DATA.chunkV||'';
+  const s=document.createElement('script');
+  s.src='data_'+encodeURIComponent(key)+'.js?v='+encodeURIComponent(ver||String(Date.now()));
+  s.onload=()=>{
+   const c=(window.__XY_CHUNKS__||{})[key];
+   if(window.__XY_CHUNKS__)delete window.__XY_CHUNKS__[key];
+   s.remove();
+   if(c&&c.v&&window.PROGRESS_VERSION&&c.v!==window.PROGRESS_VERSION&&attempt<2){attempt++;load();return;}
+   delete __chunkLoads[key];
+   const cbs=q.splice(0),ok=!!(c&&c.data&&typeof c.data==='object');
+   if(ok){DATA.modules[key]=c.data;window.__XY_READY__.add(key);}
+   cbs.forEach(fn=>fn(ok));
+  };
+  s.onerror=()=>{s.remove();delete __chunkLoads[key];const cbs=q.splice(0);cbs.forEach(fn=>fn(false));};
+  document.head.appendChild(s);
+ };
+ load();
+}
+let __allChunksDone=false,__allChunksLoading=false;
+const __allChunksCbs=[];
+function ensureAllChunks(cb){
+ if(__allChunksDone){cb();return;}
+ __allChunksCbs.push(cb);
+ if(__allChunksLoading)return;
+ const keys=Object.keys(DATA.chunkV?DATA.modules:{});
+ const missing=keys.filter(k=>!chunkDataReady(k));
+ if(!missing.length){__allChunksLoading=false;__allChunksDone=true;__allChunksCbs.splice(0).forEach(fn=>fn());return;}
+ __allChunksLoading=true;
+ let left=missing.length;
+ missing.forEach(k=>withModuleData(k,()=>{if(--left===0){__allChunksLoading=false;__allChunksDone=true;__allChunksCbs.splice(0).forEach(fn=>fn());}}));
+}
+function renderTab(key,done){
+ if(renderedTabs.has(key)){if(done)done(true);return;}
+ if(!chunkDataReady(key)){
+  withModuleData(key,function(ok){
+   if(ok)renderTab(key,done);
+   else{
+    const p=$(key);
+    if(p)p.innerHTML='<div class="empty">'+(LANG==='en'?'Module data file data_'+esc(key)+'.js is missing. Keep data_*.js files next to this HTML.':'找不到模块数据文件 data_'+esc(key)+'.js，请把它与 HTML 放在同一目录。')+'</div>';
+    if(done)done(false);
+   }
+  });
+  return;
+ }
  const view=(window.PROGRESS_VIEWS||{})[key];
- if(typeof view!=='function')return;
+ if(typeof view!=='function'){if(done)done(false);return;}
  renderedTabs.add(key);
  window.__xyRendering=true;
  try{
@@ -172,16 +233,35 @@ function renderTab(key){
    }
  }catch(e){renderedTabs.delete(key);console.error('模块 '+key+' 渲染失败',e)}
  setTimeout(function(){window.__xyRendering=false},30);
+ if(done)done(renderedTabs.has(key));
 }
 window.PROGRESS_RENDER_TAB=renderTab;
 window.PROGRESS_GOTO=function(key,needle){
  if(!key||!(DATA.enabled||[]).includes(key))return false;
  showTab(key);
  if(!needle)return true;
- var hook=window['PROGRESS_GOTO_'+key];
- if(typeof hook==='function'&&hook(needle))return true;
- progressUI.focus(document.getElementById(key));
+ renderTab(key,function(){
+  var hook=window['PROGRESS_GOTO_'+key];
+  if(typeof hook==='function'&&hook(needle))return;
+  progressUI.focus(document.getElementById(key));
+ });
  return true;
 };
 renderTab(active);
+// 首屏渲染后分批空闲预取其余模块数据到内存（不渲染 DOM），后续切页与全局搜索直接同步命中。
+if(DATA.chunkV){
+ const priority=['routine','realm','items','quest'];
+ const keys=Object.keys(DATA.modules||{}).sort((a,b)=>{
+  const pa=priority.includes(a)?priority.indexOf(a):99,pb=priority.includes(b)?priority.indexOf(b):99;
+  return pa-pb;
+ });
+ let idx=0;
+ const step=()=>{
+  const batch=keys.slice(idx,idx+3);idx+=3;
+  if(!batch.length)return;
+  let left=batch.length;
+  batch.forEach(k=>withModuleData(k,()=>{if(--left===0)setTimeout(step,50)}));
+ };
+ setTimeout(step,200);
+}
 """
