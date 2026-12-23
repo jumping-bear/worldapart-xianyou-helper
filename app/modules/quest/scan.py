@@ -1069,6 +1069,7 @@ def scan(obj, meta_obj, state=None):
             row["same_name_info"] = info
 
     # 怎么触发 + 前置任务：让玩家不只知道“要完成 XXX”，还知道 XXX 是什么、在哪、能不能点过去。
+    artifacts = meta_obj.get("artifacts") or {}
     ext_prereq_meta = meta_obj.get("external_prereqs") or {}
     def _ref(qid):
         qid = _int(qid)
@@ -1177,7 +1178,10 @@ def scan(obj, meta_obj, state=None):
         nm = row.get("name") or ""
         is_gift = bool(row.get("hidden")) and nm.startswith("境界馈赠·")
         is_tracker = bool(row.get("hidden")) and nm.endswith("成契") and not row.get("acq_option")
-        row["system_internal"] = bool(is_gift or is_tracker)
+        artifact_hint = (artifacts.get("internal") or {}).get(str(row["id"]))
+        row["system_internal"] = bool(is_gift or is_tracker or artifact_hint)
+        if artifact_hint:
+            row["status_hint"] = artifact_hint
         if is_gift:
             gl = _int(row.get("gate_layer"))
             cur_phase = layer_phase.get(str(_int(layer))) or ""
@@ -1200,6 +1204,8 @@ def scan(obj, meta_obj, state=None):
             # 隐藏赴约承接任务并入对应宗门的邀约线，不再单独或遗漏展示。
             continue
         line_copy = dict(src)
+        if set(src_ids).intersection(artifacts.get("selection", [])):
+            line_copy["tip"] = artifacts["tip"]
         if grp.startswith(retry_prefix):
             suffix = grp[len(retry_prefix):]
             partner = next((r for r in rows if (r.get("group") or "") == accept_prefix + suffix

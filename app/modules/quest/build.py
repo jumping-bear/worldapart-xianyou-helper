@@ -1200,6 +1200,37 @@ def _detect_retry_quests(quests, npcs, tables):
     return out
 
 
+def _artifact_guide(tables, items, realms):
+    internal, selections, choices, trials, effects = {}, set(), [], [], []
+    def label(item):
+        return items.get(_int(item), {}).get("name") or "未识别物品"
+
+    for cfg in _rows(tables.get("tbsignatureartifact")):
+        obtain = _int(cfg.get("obtain_quest_id"))
+        selection = _int(cfg.get("selection_quest_id"))
+        if cfg.get("story_selectable") and selection:
+            selections.add(selection)
+            choices.append(label(cfg["id"]))
+        elif obtain and not cfg.get("story_selectable"):
+            trials.append(label(cfg["id"]))
+            internal[str(obtain)] = "试炼记录，当前择主不可选，未查到其他接取入口"
+    for cfg in _rows(tables.get("tbsignatureartifactrefine")):
+        quest = _int(cfg.get("quest_id"))
+        if quest:
+            realm = realms.get(str(cfg.get("required_realm")))
+            effect = _text(cfg.get("name")) or "未识别天赋"
+            title = label(cfg["artifact_id"]) + "「" + effect + "」"
+            effects.append(title + ("（需达到" + realm + "）" if realm else ""))
+            internal[str(quest)] = "祭炼进度，需装备对应本命法宝并满足境界和任务条件"
+    guide = ["择定本命时可从" + "、".join(choices) + "中选一件。"] if choices else []
+    guide.append("装备后打开本命法宝详情，查看祭炼条件，达成后点对应效果激活。")
+    if trials:
+        guide.append("、".join(trials) + "的试炼不在此次择主中，尚未查到其他接取入口。")
+    if effects:
+        guide.append("、".join(effects) + "还需完成对应祭炼任务，无需为推进择主剧情等待这些任务。")
+    return {"internal": internal, "selection": sorted(selections), "tip": "".join(guide)}
+
+
 def build_quests(tables):
     """支线任务只读元数据：任务、奖励、前置链路、地点与互斥分支。"""
     quest_table = tables["tbquest"]
@@ -2238,6 +2269,7 @@ def build_quests(tables):
         }
 
     return {"schema": SCHEMA, "quests": result, "groups": sorted(groups.values(), key=lambda g: g["name"]),
+            "artifacts": _artifact_guide(tables, items, realms),
             "external_prereqs": external_prereqs,
             "chains": sorted(chains, key=lambda item: chain_order.get(item["id"], 0)),
             "storylines": storylines,
