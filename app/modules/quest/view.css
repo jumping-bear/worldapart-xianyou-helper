@@ -85,13 +85,14 @@
 .sq-tag.risk{border-color:#7a4a2a;background:var(--gold-bg);color:var(--gold-warm)}
 .sq-rwline{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
 .sq-rw{font-size:10px;line-height:1.6;padding:1px 5px;border-radius:6px;background:var(--tier-bg,var(--surface-soft));border:1px solid var(--tier-bd,var(--border-subtle));color:var(--tier-fg,var(--text-soft));white-space:nowrap}
+.sq-rwlist .sq-rw{white-space:normal;overflow-wrap:anywhere;max-width:100%}
 .sq-rw.more{color:var(--text-faint)}
 .sq-rw i{font-style:normal;color:var(--text-faint);margin-left:4px}
 .sq-loc{font-size:11px;color:var(--text-muted);min-width:0;overflow-wrap:anywhere}
 .sq-one{flex-basis:100%;color:var(--text-dim);font-size:11px;line-height:1.6;overflow-wrap:anywhere}
 .sq-opts-inline{flex-basis:100%;display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
 .sq-opt-tag{display:inline-flex;gap:5px;align-items:baseline;font-size:10px;line-height:1.6;padding:1px 6px;border-radius:6px;border:1px solid var(--info-border);background:var(--surface-soft);color:var(--info-text);max-width:100%;overflow-wrap:anywhere}
-.sq-opt-tag em{font-style:normal;color:#d5a86c;white-space:nowrap}
+.sq-opt-tag em{font-style:normal;color:#d5a86c;white-space:normal;overflow-wrap:anywhere;min-width:0}
 .sq-opt-tag.ok{border-color:var(--accent);background:var(--ok-bg);color:#9fe0b8}
 .sq-opt-tag.no{border-color:var(--danger-line);background:var(--gold-bg);color:var(--warn-text)}
 .sq-opt-tag.more{color:var(--text-faint)}
@@ -127,7 +128,7 @@
 .sq-opt-h{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline}
 .sq-optn{font-weight:600;color:var(--text);font-size:12px;overflow-wrap:anywhere}
 .sq-dotsep{color:var(--btn-border-hover);font-size:11px}
-.sq-need{color:var(--gold-strong);font-size:11px}
+.sq-need{color:var(--gold-strong);font-size:11px;overflow-wrap:anywhere;min-width:0}
 .sq-cur{margin-left:auto;font-size:11px;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
 .sq-cur.ok{color:#7fd18f}.sq-cur.bad{color:#ff9a6b}
 .sq-note{color:#b39a5b;font-size:11px;line-height:1.7;margin-top:4px}
@@ -202,7 +203,7 @@
 
 /* 怎么触发 / 前置任务 / 可点击引用（2.1 返工第三轮） */
 .sq-how{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:2px 0 8px}
-.sq-howtag{font-size:11px;line-height:1.7;padding:2px 8px;border-radius:6px;border:1px solid var(--info-line);background:var(--surface-soft);color:var(--info-strong);white-space:nowrap}
+.sq-howtag{font-size:11px;line-height:1.7;padding:2px 8px;border-radius:6px;border:1px solid var(--info-line);background:var(--surface-soft);color:var(--info-strong);white-space:normal;overflow-wrap:anywhere;max-width:100%}
 .sq-howtag.auto{border-color:var(--ok-border);background:var(--ok-bg);color:#a8dfb4}
 .sq-howtag.npc{border-color:#4a3c5c;background:var(--surface);color:var(--purple)}
 .sq-howmeta{font-size:12px;color:var(--ink);overflow-wrap:anywhere}

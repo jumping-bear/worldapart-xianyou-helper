@@ -78,8 +78,21 @@ def build_talent(tables):
         })
     if not talents:
         raise ValueError("NPC 天赋配置为空")
+    # 随机池组 -> 候选天赋 id 列表：110/182 个天赋只出现在随机池、不在固定槽位，
+    # 导出后尚未 roll 出随机槽的 NPC 也能按池反查候选（旧快照缺 pools 时自动降级）。
+    pools = {}
+    for row in _rows(tables.get("tbnpctalentrandompool")):
+        if not isinstance(row, dict):
+            continue
+        group, talent_id = row.get("pool_group_id"), row.get("talent_id")
+        if group is None or talent_id is None:
+            continue
+        bucket = pools.setdefault(str(group), [])
+        if talent_id not in bucket:
+            bucket.append(talent_id)
     return {"schema": SCHEMA, "talents": talents, "npcs": npcs, "spaces": spaces,
-            "realms": realms, "realm_capacity": realm_capacity, "phases": phases}
+            "realms": realms, "realm_capacity": realm_capacity, "phases": phases,
+            "pools": pools}
 
 
 # 插件统一入口

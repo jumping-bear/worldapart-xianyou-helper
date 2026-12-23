@@ -22,8 +22,10 @@ function itemTitle(t){
  if(!t)return '';
  return esc([t.desc,t.detail].filter(Boolean).join(' ｜ '));
 }
-function qualityLabel(q){return q==null||q===''?'未知品质':qName(q)}
-function itemRateOf(o){return o.v.ok&&o.t.steal?o.t.steal.rate:-1}
+function qualityLabel(q){if(q==null||q==='')return '未知品质';const n=qName(q);return n||String(q)}
+function rawAttr(value,fallback){return value&&value!==fallback?' data-loc="raw"':''}
+function unknownItem(iid){return {id:String(iid),name:'未识别物品',quality:null,type:'',type_id:0,demand:false,demand_cost:0,tags:[],desc:'',effect:''}}
+function itemRateOf(o){return o.v.ok&&o.t.steal?(o.v.rate!=null?o.v.rate:o.t.steal.rate):-1}
 function itemSortOwners(owners){
  const list=owners.slice();
  list.sort((a,b)=>{
@@ -52,16 +54,20 @@ function itemOwnersHtml(iid){
   const badge=o.v.ok?'<span class="badge steal">可偷</span>':'<span class="badge nosteal">'+esc(o.v.label)+'</span>';
   let rate='';
   if(o.v.ok&&o.t.steal){
-   rate='<span class="steal-ok">'+o.t.steal.rate+'%<span class="ratebar"><i style="width:'+Math.max(0,Math.min(100,o.t.steal.rate))+'%"></i></span></span>';
-   if(o.t.steal.kill)rate+='<span class="badge deadly">致命</span>';
-  }
-  const inPool=(o.row.demand||[]).some(id=>String(id)===String(iid));
-  const giftAble=(o.row.gift||[]).some(id=>String(id)===String(iid));
-  const demandBadge=!inPool?'':(o.t.demand?'<span class="badge demand">索要 -'+esc(o.t.demand_cost||0)+' 好感</span>':'<span class="badge demand-absent">不可索要</span>');
-  const giftBadge=giftAble?'<span class="badge gift">可赠</span>':'';
-  const goneBadge=o.row.gone?'<span class="badge gone">已不在世</span>':'';
-  const relBadges=(o.row.roles||[]).map(r=>'<span class="badge rel">'+esc(r)+'</span>').join('');
-  return '<details class="npc owner" data-uid="'+esc(o.row.uid)+'" data-item="'+esc(iid)+'"><summary><span class="who">'+hi(o.row.who,state.npcQ)+'</span>'+(o.row.realm?'<span class="badge">'+esc(o.row.realm)+'</span>':'')+relBadges+goneBadge+badge+demandBadge+giftBadge+'<span class="badge">×'+esc(o.count)+'</span>'+rate+'<span class="location">'+esc(o.row.location_path||o.row.location||'未知地点')+'</span>'+stealDetailHtml(o.v.ok?o.t.steal:null)+'</summary><div class="slots"></div></details>';
+   const rateTip='成功率 '+o.v.rate+'%（基础率 '+o.v.baseRate+'%，含层差修正，未计幸运/天赋/QTE 加成）';
+   rate='<span class="steal-ok" title="'+esc(rateTip)+'">'+o.v.rate+'%<span class="ratebar"><i style="width:'+Math.max(0,Math.min(100,o.v.rate))+'%"></i></span></span>';
+    if(o.t.steal.kill)rate+='<span class="badge deadly">致命</span>';
+   }
+   const di=(o.row.demand_info||{})[String(iid)]||null;
+   const inPool=(o.row.demand||[]).some(id=>String(id)===String(iid));
+   const giftAble=(o.row.gift||[]).some(id=>String(id)===String(iid));
+   let demandBadge='';
+   if(di)demandBadge=di.can?'<span class="badge demand" title="'+esc(demandTipText(o.row,di,o.t))+'">索要 -'+esc(di.cost)+'</span>':'<span class="badge demand-absent" title="'+esc(demandTipText(o.row,di,o.t))+'">'+esc(di.why||'不可索要')+'</span>';
+   else if(inPool)demandBadge=o.t.demand?'<span class="badge demand">索要 -'+esc(o.t.demand_cost||0)+' 好感</span>':'<span class="badge demand-absent">不可索要</span>';
+   const giftBadge=giftAble?'<span class="badge gift" title="AI 聊天时可赠予你">可赠</span>':'';
+   const goneBadge=o.row.gone?'<span class="badge gone">已不在世</span>':'';
+   const relBadges=(o.row.roles||[]).map(r=>'<span class="badge rel">'+esc(r)+'</span>').join('');
+   return '<details class="npc owner" data-uid="'+esc(o.row.uid)+'" data-item="'+esc(iid)+'"><summary><span class="who"'+rawAttr(o.row.who,'未识别角色')+'>'+hi(o.row.who,state.npcQ)+'</span>'+(o.row.realm?'<span class="badge"'+rawAttr(o.row.realm,'')+'>'+esc(o.row.realm)+'</span>':'')+relBadges+goneBadge+badge+demandBadge+giftBadge+'<span class="badge">×'+esc(o.count)+'</span>'+rate+'<span class="location">'+esc(o.row.location_path||o.row.location||'未知地点')+'</span>'+stealDetailHtml(o.v.ok?o.t.steal:null)+'</summary><div class="slots"></div></details>';
  }).join('');
  const blocked=all.filter(o=>!o.v.ok).length;
  const labels={rate:'按成功率从高到低',count:'按持有数量从多到少',name:'按 NPC 名称排序'};
@@ -77,11 +83,44 @@ function itemIndex(){
  if(!itemCache||itemCache.m!==m)itemCache={m:m,cat:Object.fromEntries((m.catalog||[]).map(t=>[String(t.id),t])),rows:new Map(m.rows.map(r=>[r.uid,r]))};
  return itemCache;
 }
+function exTypeHas(list,tid){
+ const n=Number(tid);for(const x of list||[])if(Number(x)===n)return true;return false;
+}
+function layerRealmId(layers,layer){
+ if(layer==null)return 0;return Number(((layers||{})[String(layer)]||{}).realm||0);
+}
 function itemVerdict(row,t){
- if(row.gone)return{ok:false,label:'已不在世'};
- if(!row.can_steal)return{ok:false,label:'NPC 不可偷'};
- if(!t.steal)return{ok:false,label:'物品不可偷'};
- return{ok:true,label:'可偷'};
+ const m=DATA.modules.items||{},rules=m.rules||{};
+ const steal=t.steal||null,baseRate=steal?Number(steal.rate||0):0;
+ let rate=baseRate;
+ const rates=rules.steal_layer_rates;
+ if(row.player_layer!=null&&row.npc_layer!=null&&rates){
+  const diff=Number(row.player_layer)-Number(row.npc_layer);
+  if(diff<0){const f=-diff>=10?rates.gap10:(-diff>=5?rates.gap5:rates.normal);rate=Math.max(0,Math.min(100,Math.round((baseRate/100+diff*Number(f||0))*100)));}
+ }
+ const fail=label=>({ok:false,label:label,rate:rate,baseRate:baseRate});
+ if(row.gone)return fail('已不在世');
+ if(!row.can_steal)return fail('NPC 不可偷');
+ if(!steal||exTypeHas(rules.steal_excluded_types,t.type_id))return fail('物品不可偷');
+ if(row.steal_stock&&Number(row.steal_stock[String(t.id)]||0)<=0)return fail('无可偷存量');
+ if(row.steal_rem!=null&&Number(row.steal_rem)<=0)return fail('本月偷窃次数已用完');
+ const limit=rules.steal_sub_level_limit,layers=rules.layers||{};
+ const pr=layerRealmId(layers,row.player_layer),nr=layerRealmId(layers,row.npc_layer);
+ if(limit!=null&&pr&&nr){
+  const lim=Math.max(0,Number(limit)||0),pl=Number(row.player_layer),nl=Number(row.npc_layer);
+  if(nr>pr||(nr===pr&&nl-pl>lim))return fail('目标境界过高，无法偷窃');
+ }
+ if(pr&&Number(t.realm_id||0)>pr)return fail('此物品境界远超于你，无法偷取');
+ return{ok:true,label:'可偷',rate:rate,baseRate:baseRate};
+}
+function demandTipText(row,di,t){
+ const parts=[];
+ if(di.cost!=null)parts.push('单件折算好感消耗 '+di.cost+'（基础 '+Number(t.demand_cost||0)+'，随大境界与天赋折扣折算）');
+ if(row.intimacy!=null)parts.push('对方当前好感 '+row.intimacy);
+ const stock=(row.demand_stock||{})[String(t.id)];if(stock!=null)parts.push('可索要库存 '+stock);
+ if(row.demand_rem!=null)parts.push('本月剩余索要次数 '+row.demand_rem+(row.demand_limit?' / '+row.demand_limit:''));
+ parts.push(di.can?'满足条件必得（非随机）':(di.why||'当前不可索要'));
+ return parts.join(' · ');
 }
 function itemRate(group){
  const rates=group.owners.filter(o=>o.v.ok&&o.t.steal).map(o=>o.t.steal.rate);
@@ -111,81 +150,86 @@ function npcItemsHtml(uid,focus){
  if(!row)return '';
  const cat=idx.cat;
  const focusId=focus!==undefined&&focus!==null?String(focus):'';
- const demandSet=new Set((row.demand||[]).map(id=>String(id)));
+ const demandSet=new Set((row.demand_pool||row.demand||[]).map(id=>String(id)));
  const giftSet=new Set((row.gift||[]).map(id=>String(id)));
  const entries=new Map();
- for(const pair of row.items||[]){
-  const key=String(pair[0]);
-  const t=cat[key]||{name:'未识别物品',quality:null,type:''};
-  const count=pair[1]||1;
-  if(entries.has(key))entries.get(key).count+=count;
-  else entries.set(key,{t:t,count:count});
- }
- for(const key of demandSet){
-  if(entries.has(key))continue;
-  entries.set(key,{t:cat[key]||{name:'未识别物品',quality:null,type:''},count:0});
- }
- const list=[];
- for(const [key,o] of entries){
-  const v=itemVerdict(row,o.t);
-  const inTemplate=demandSet.has(key)&&!!o.t.demand;
-  list.push({
-   key:key,t:o.t,count:o.count,v:v,
-   demand:inTemplate&&o.count>0,demandPool:demandSet.has(key),
-   gift:giftSet.has(key)
-  });
- }
- const rankOf=o=>o.gift?0:(o.v.ok?1:(o.demand?2:3));
- list.sort((a,b)=>rankOf(a)-rankOf(b)||Number(b.t.quality||0)-Number(a.t.quality||0)||String(a.t.name).localeCompare(String(b.t.name),'zh-CN'));
- const st={steal:0,demand:0,gift:0};
- for(const o of list){if(o.v.ok)st.steal++;if(o.demand)st.demand++;if(o.gift)st.gift++}
- const gm=DATA.modules.items||{},cycle=gm.gift_cycle_days||0,total=gm.gift_total_count||0,per=gm.gift_per_npc_count||0;
- const tips=[];
- if(row.gone)tips.push('他已不在世（寿元已尽或已退隐），偷取、索要、聊天都不会生效，下面只是存档里留下的物品记录。');
- const both=list.filter(o=>o.gift&&o.demand).length;
- if(both)tips.push('有 <b>'+both+'</b> 件既能等他主动赠予、也能花好感索要，优先等赠礼更省。');
- if(st.gift){
-  if(row.gift_left>0)tips.push('本轮赠礼还可要 <b>'+esc(row.gift_left)+'</b> 次（单 NPC 整轮 '+per+' 次，已用 '+esc(row.gift_used||0)+'），是否给要看这次聊得让不让他愿意亲近。');
-  else tips.push('本轮赠礼次数已用完（'+per+' 次），这些只能靠索要或偷取。');
- }else if(cycle){
-  tips.push('他身上暂时没有能进入 AI 赠礼池的物品（赠礼池 ∩ 他的背包，已排除货架货）。');
- }
- const chanBtn=(key,label,num)=>'<button type="button" class="ni-chip'+(npcChannel===key?' on':'')+'" data-ch="'+key+'">'+label+' '+num+'</button>';
- const bar='<div class="ni-bar">'
-  +'<span class="ni-title">他身上的 '+list.length+' 件</span>'
-  +(row.roles||[]).map(r=>'<span class="badge rel">'+esc(r)+'</span>').join('')
-  +(row.intimacy!=null?'<span class="ni-k">好感 <b>'+esc(row.intimacy)+'</b>'+(intimacyName(row)?'（'+esc(intimacyName(row))+'）':'')+'</span>':'')
-  +'<span class="ni-sep"></span>'
-  +'<button type="button" class="ni-chip'+(npcChannel===''?' on':'')+'" data-ch="">全部</button>'
-  +(st.steal?chanBtn('steal','能偷',st.steal):'')
-  +(st.gift?chanBtn('gift','可赠',st.gift):'')
-  +(st.demand?chanBtn('demand','可索要',st.demand):'')
-  +'<details class="ni-rule"><summary>判定规则</summary><div class="ni-rule-body">'
-   +'<div><b>偷</b>：只在对方「可被偷」且物品本身可偷时成立，行内数字是成功率；把鼠标停在数字上可看每件的「一次最多 / 善恶值 / 好感」消耗，带 ⚠ 表示失手会触发击杀。</div>'
-   +'<div><b>索要</b>：来自这个 NPC 的索要模板，一次扣固定好感，与他的境界无关；模板里若有他此刻背包没有的物品会标「缺」。</div>'
-   +'<div><b>赠礼</b>：来自 AI 聊天赠礼池与他的背包的交集（已排除货架货）'+(cycle?'，'+cycle+' 游戏日一轮、整轮 '+total+' 次、单 NPC '+per+' 次':'')+'；属于聊天时的随机赠予，不是必得。</div>'
-  +'</div></details></div>';
- const shown=list.filter(npcChanOk);
- const limit=NPC_PAGE_SIZE*(npcPage[uid]||1);
- const visible=shown.slice(0,limit),rest=shown.length-visible.length;
- const rows=visible.map(o=>{
-  const cur=focusId&&o.key===focusId;
-  const desc=o.t.effect?'<span class="ni-desc">'+esc(o.t.effect)+'</span>':'';
-  const name='<span class="ni-name" title="'+itemTitle(o.t)+'">'+elHtml(o.t)+'<span class="talent-name '+fqClass(o.t.quality)+'">'+esc(o.t.name)+'</span>'+tagHtml(o.t)+desc+(cur?'<span class="badge steal">当前</span>':'')+'</span>';
-  const count='<span class="ni-n">'+(o.count>0?'×'+esc(o.count):'<i class="nil">缺</i>')+'</span>';
-  const type='<span class="ni-type">'+esc(o.t.type||'未分类')+'</span>';
-  let steal;
-  if(o.v.ok){
-   const r=o.t.steal;
-   const tip='成功率 '+r.rate+'% · 一次最多 '+r.count+' 个 · 善恶值 '+r.alignment+' · 好感 '+r.intimacy+(r.kill?' · 失手触发击杀':'');
-   steal='<span class="ni-c steal ok" title="'+esc(tip)+'">'+r.rate+'%'+(r.kill?'<i class="warn">⚠</i>':'')+'</span>';
-  }else{
-   steal='<span class="ni-c off" title="'+esc(o.v.label)+'">—</span>';
+  for(const pair of row.items||[]){
+   const key=String(pair[0]);
+   const t=cat[key]||unknownItem(key);
+   const count=pair[1]||0;
+   if(entries.has(key))entries.get(key).count+=count;
+   else entries.set(key,{t:t,count:count});
   }
-  let demand;
-  if(o.demand)demand='<span class="ni-c demand" title="一次消耗 '+esc(o.t.demand_cost||0)+' 好感">-'+esc(o.t.demand_cost||0)+'</span>';
-  else if(o.demandPool&&o.count<=0)demand='<span class="ni-c off" title="在他的索要模板里，但他身上没有这件">缺</span>';
-  else demand='<span class="ni-c off">—</span>';
+  for(const key of demandSet){
+   if(entries.has(key))continue;
+   entries.set(key,{t:cat[key]||unknownItem(key),count:0});
+  }
+  const list=[];
+  for(const [key,o] of entries){
+   const v=itemVerdict(row,o.t),di=(row.demand_info||{})[key]||null;
+   const fallbackD=demandSet.has(key)&&o.count>0&&!!o.t.demand;
+   list.push({
+    key:key,t:o.t,count:o.count,v:v,
+    demand:di?!!di.can:fallbackD,demandPool:demandSet.has(key)||(!!o.t.demand&&!!di),
+    demandWhy:di?(di.why||''):'',
+    gift:giftSet.has(key)
+   });
+  }
+  const rankOf=o=>o.gift?0:(o.v.ok?1:(o.demand?2:3));
+  list.sort((a,b)=>rankOf(a)-rankOf(b)||Number(b.t.quality||0)-Number(a.t.quality||0)||String(a.t.name).localeCompare(String(b.t.name),'zh-CN'));
+  const st={steal:0,demand:0,gift:0};
+  for(const o of list){if(o.v.ok)st.steal++;if(o.demand)st.demand++;if(o.gift)st.gift++}
+  const gm=DATA.modules.items||{},cycle=gm.gift_cycle_days||0,total=gm.gift_total_count||0,per=gm.gift_per_npc_count||0;
+  const tips=[];
+  if(row.steal_rem!=null)tips.push('本月剩余偷窃次数：<b>'+esc(row.steal_rem)+'</b>'+(row.steal_limit?' / '+esc(row.steal_limit):'')+'。');
+  if(row.gone)tips.push('他已不在世（寿元已尽或已退隐），偷取、索要、聊天都不会生效，下面只是存档里留下的物品记录。');
+  const both=list.filter(o=>o.gift&&o.demand).length;
+  if(both)tips.push('有 <b>'+both+'</b> 件既能等他聊天赠予、也能花好感索要，可先聊赠礼再考虑索要。');
+  if(st.gift){
+   if(row.gift_left>0)tips.push('本轮还能从他这里获赠 <b>'+esc(row.gift_left)+'</b> 次（单 NPC 上限 '+per+' 次、已用 '+esc(row.gift_used||0)+'；全 NPC 共享池剩 '+esc(row.gift_total_left)+'/'+esc(total)+'），是否给要看聊天随机判定。');
+   else if(row.gift_left===0)tips.push(row.gift_total_left===0?'本轮全 NPC 聊天赠礼共享次数已用完（共 '+total+' 次）。':'此人的本轮赠礼次数已用完（单 NPC 上限 '+per+' 次）。');
+  }else if(cycle){
+   tips.push('他身上暂时没有符合聊天赠礼条件的物品（需好感 > 0、持有赠礼池内的可赠库存，且不是正在出售的货架货）。');
+  }
+  const chanBtn=(key,label,num)=>'<button type="button" class="ni-chip'+(npcChannel===key?' on':'')+'" data-ch="'+key+'">'+label+' '+num+'</button>';
+  const bar='<div class="ni-bar">'
+   +'<span class="ni-title">他身上的 '+list.length+' 件</span>'
+   +(row.roles||[]).map(r=>'<span class="badge rel">'+esc(r)+'</span>').join('')
+   +(row.intimacy!=null?'<span class="ni-k">好感 <b>'+esc(row.intimacy)+'</b>'+(intimacyName(row)?'（'+esc(intimacyName(row))+'）':'')+'</span>':'')
+   +(row.steal_rem!=null&&row.steal_limit?'<span class="ni-k">本月偷剩 <b>'+esc(row.steal_rem)+'</b>/'+esc(row.steal_limit)+'</span>':'')
+   +(row.demand_rem!=null&&row.demand_limit?'<span class="ni-k">本月索剩 <b>'+esc(row.demand_rem)+'</b>/'+esc(row.demand_limit)+'</span>':'')
+   +'<span class="ni-sep"></span>'
+   +'<button type="button" class="ni-chip'+(npcChannel===''?' on':'')+'" data-ch="">全部</button>'
+   +(st.steal?chanBtn('steal','能偷',st.steal):'')
+   +(st.gift?chanBtn('gift','可赠',st.gift):'')
+   +(st.demand?chanBtn('demand','可索要',st.demand):'')
+   +'<details class="ni-rule"><summary>判定规则</summary><div class="ni-rule-body">'
+    +'<div><b>偷</b>：需对方可被偷、物品非禁用类型且有未装备存量、满足双方层差与物品境界限制，并且本月偷窃次数未用完；行内百分比为基础率加层差修正（未计幸运、天赋与 QTE 加成），⚠ 表示失手触发击杀。</div>'
+    +'<div><b>索要</b>：没有随机成功率——是对方专门的可索要库存、非禁用类型/灵石，你的境界达标，且对方当前好感足够支付折算后消耗时必得；条件不满足会直接标出原因。</div>'
+    +'<div><b>赠礼</b>：需好感 &gt; 0，取自他背包里可赠库存与当前境界档赠礼池的交集（排除在卖货架商品与背包隐藏类物品）'+(cycle?'，'+cycle+' 游戏日一轮、全 NPC 共享 '+total+' 次、单 NPC 上限 '+per+' 次':'')+'；属于聊天时的随机赠予，不是必得，次数数据缺失时留空。</div>'
+   +'</div></details></div>';
+  const shown=list.filter(npcChanOk);
+  const limit=NPC_PAGE_SIZE*(npcPage[uid]||1);
+  const visible=shown.slice(0,limit),rest=shown.length-visible.length;
+  const rows=visible.map(o=>{
+   const cur=focusId&&o.key===focusId;
+   const desc=o.t.effect?'<span class="ni-desc" data-loc="raw">'+esc(o.t.effect)+'</span>':'';
+   const name='<span class="ni-name" title="'+itemTitle(o.t)+'">'+elHtml(o.t)+'<span class="talent-name '+fqClass(o.t.quality)+'"'+rawAttr(o.t.name,'未识别物品')+'>'+esc(o.t.name)+'</span>'+tagHtml(o.t)+desc+(cur?'<span class="badge steal">当前</span>':'')+'</span>';
+   const count='<span class="ni-n">'+(o.count>0?'×'+esc(o.count):'<i class="nil">缺</i>')+'</span>';
+   const type='<span class="ni-type"'+(o.t.type?' data-loc="raw"':'')+'>'+esc(o.t.type||'未分类')+'</span>';
+   let steal;
+   if(o.v.ok){
+    const r=o.t.steal;
+    const tip='预估成功率 '+o.v.rate+'%（基础率 '+r.rate+'%，含层差修正，未计幸运/天赋/QTE） · 一次最多 '+r.count+' 个 · 善恶值 '+r.alignment+' · 好感 '+r.intimacy+(r.kill?' · 失手触发击杀':'');
+    steal='<span class="ni-c steal ok" title="'+esc(tip)+'">'+o.v.rate+'%'+(r.kill?'<i class="warn">⚠</i>':'')+'</span>';
+   }else{
+    steal='<span class="ni-c off" title="'+esc(o.v.label)+'">—</span>';
+   }
+   let demand;
+   const di=(row.demand_info||{})[o.key]||null;
+   if(o.demand)demand='<span class="ni-c demand" title="'+esc(di?demandTipText(row,di,o.t):'满足条件必得')+'">-'+(di&&di.cost!=null?esc(di.cost):esc(o.t.demand_cost||0))+'</span>';
+   else if(o.demandPool)demand='<span class="ni-c off" title="'+esc(di?demandTipText(row,di,o.t):'当前不可索要')+'">'+esc(o.demandWhy||'不可索要')+'</span>';
+   else demand='<span class="ni-c off">—</span>';
   const gift=o.gift?'<span class="ni-c gift">可赠</span>':'<span class="ni-c off">—</span>';
   return '<div class="ni-row'+(cur?' focus':'')+'">'+name+count+type+steal+demand+gift+'</div>';
  }).join('');
@@ -218,27 +262,55 @@ function itemPass(iid,t,row,v,q){
  if(itemFilters.quality&&itemFilters.quality!=='__unknown__'&&String(t.quality??'')!==itemFilters.quality)return false;
  if(itemFilters.steal==='1'&&!v.ok)return false;
  if(itemFilters.steal==='0'&&v.ok)return false;
- if(itemFilters.demand==='1'&&!((row.demand||[]).some(id=>String(id)===iid)&&t.demand))return false;
+ if(itemFilters.demand==='1'){
+  const di=(row.demand_info||{})[iid];
+  const canD=di?!!di.can:((row.demand||[]).some(id=>String(id)===iid)&&t.demand);
+  if(!canD)return false;
+ }
  if(itemFilters.gift==='1'&&!(row.gift||[]).some(id=>String(id)===iid))return false;
  return true;
 }
 function hasItemFilters(){return !!(itemFilters.q||itemFilters.type||itemFilters.quality||itemFilters.steal||itemFilters.demand||itemFilters.gift)}
+function renderEffectPath(){
+ const box=$('ieffect');if(!box)return;
+ const m=DATA.modules.items,idx=itemIndex();
+ const npcQ=String(itemFilters.npc||'').trim().toLowerCase(),counts=new Map(),seenPair=new Set();
+ for(const row of m.rows){
+  if(!npcPass(row,npcQ))continue;
+  for(const pair of row.items||[]){
+   const iid=String(pair[0]),t=idx.cat[iid]||unknownItem(iid);
+   const key=row.uid+'|'+iid;if(seenPair.has(key))continue;
+   const v=itemVerdict(row,t);if(!itemPass(iid,t,row,v,''))continue;
+   seenPair.add(key);
+   for(const rawTag of t.tags||[]){
+    const tag=String(rawTag||'').trim();
+    if(!tag||tag.length>8||/\s/.test(tag))continue;
+    counts.set(tag,(counts.get(tag)||0)+1);
+   }
+  }
+ }
+ // 功效词命中数实时从当前筛选（除功效词本身外）统计，0 命中不渲染。
+ const top=[...counts.entries()].filter(kv=>kv[1]>0).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'zh-CN')).slice(0,8);
+ if(!top.length){box.innerHTML='';box.style.display='none';return}
+ box.style.display='flex';
+ const cur=String(itemFilters.q||'').trim().toLowerCase();
+ box.innerHTML='<span class="meta">按功效/用途：</span>'+top.map(([tag,n])=>'<button type="button" class="effect-chip'+(cur===tag.toLowerCase()?' on':'')+'" data-etag="'+esc(tag)+'">'+esc(tag)+' '+n+'</button>').join('');
+}
 function renderItems(){
  itemPage={};
  const m=DATA.modules.items,idx=itemIndex();
- const q=itemFilters.q.trim().toLowerCase(),npcQ=itemFilters.npc.trim().toLowerCase();
+ const q=String(itemFilters.q||'').trim().toLowerCase(),npcQ=String(itemFilters.npc||'').trim().toLowerCase();
  const groups={},npcSet=new Set();let pairCount=0;
  for(const row of m.rows){
   if(!npcPass(row,npcQ))continue;
   for(const pair of row.items||[]){
-   const iid=String(pair[0]),t=idx.cat[iid];
-   if(!t)continue;
+   const iid=String(pair[0]),t=idx.cat[iid]||unknownItem(iid);
    const v=itemVerdict(row,t);
    if(!itemPass(iid,t,row,v,q))continue;
    if(!groups[iid])groups[iid]={t:t,owners:[],stealable:0,total:0};
    groups[iid].owners.push({row:row,t:t,count:pair[1]||1,v:v});
    groups[iid].total+=pair[1]||1;
-   if(v.ok){groups[iid].stealable++;const rate=t.steal?t.steal.rate:0;if(rate>(groups[iid].bestRate||0))groups[iid].bestRate=rate;}
+   if(v.ok){groups[iid].stealable++;if(v.rate>(groups[iid].bestRate||0))groups[iid].bestRate=v.rate;}
    npcSet.add(row.uid);pairCount++;
   }
  }
@@ -258,8 +330,8 @@ function renderItems(){
  const cards=order.map(key=>{
   const b=buckets[key];
   const inner=b.groups.map(group=>{
-   const stat='可偷 '+group.stealable+' 处'+(group.bestRate?' · 最高 '+group.bestRate+'%':'')+' · 共 '+group.total+' 个';
-   return '<details class="item-group" data-item="'+esc(group.t.id)+'"><summary class="item-head" title="'+itemTitle(group.t)+'"><span class="item-arrow">›</span><span class="item-title '+fqClass(group.t.quality)+'">'+hi(group.t.name,q)+'</span>'+elHtml(group.t)+tagHtml(group.t)+'<span class="badge">'+esc(group.t.type||'未分类')+'</span><span class="badge">'+esc(qualityLabel(group.t.quality))+'</span><span class="item-stat">'+stat+'</span></summary>'+entities.button('items',group.t.name,LANG==='en'?'Details':'查看关联')+'<div class="owners"></div></details>';
+   const stat='可偷 '+group.stealable+' 处'+(group.bestRate?' · 最高约 '+group.bestRate+'%':'')+' · 共 '+group.total+' 个';
+   return '<details class="item-group" data-item="'+esc(group.t.id)+'"><summary class="item-head" title="'+itemTitle(group.t)+'"><span class="item-arrow">›</span><span class="item-title '+fqClass(group.t.quality)+'"'+rawAttr(group.t.name,'未识别物品')+'>'+hi(group.t.name,q)+'</span>'+elHtml(group.t)+tagHtml(group.t)+'<span class="badge"'+(group.t.type?' data-loc="raw"':'')+'>'+esc(group.t.type||'未分类')+'</span><span class="badge">'+esc(qualityLabel(group.t.quality))+'</span><span class="item-stat">'+stat+'</span></summary>'+entities.button('items',group.t.name,LANG==='en'?'Details':'查看关联')+'<div class="owners"></div></details>';
   }).join('');
   return '<details class="qsec" open><summary><span class="qsec-arrow">›</span><span class="qsec-title '+fqClass(b.q)+'">'+esc(qualityLabel(b.q))+'</span><span class="badge">'+b.items+' 种</span><span class="qsec-meta">可偷 '+b.stealable+' 处 · 共 '+b.total+' 个</span></summary><div class="qsec-body">'+inner+'</div></details>';
  });
@@ -271,22 +343,21 @@ function renderNpcs(){
  itemPage={};
  npcPage={};
  const m=DATA.modules.items,idx=itemIndex();
- const npcQ=itemFilters.npc.trim().toLowerCase(),q=itemFilters.q.trim().toLowerCase();
+ const npcQ=String(itemFilters.npc||'').trim().toLowerCase(),q=String(itemFilters.q||'').trim().toLowerCase();
  const itemFilterOn=hasItemFilters();
  const npcs={};
  for(const row of m.rows){
   if(!npcPass(row,npcQ))continue;
   let matched=0,stealable=0;
   for(const pair of row.items||[]){
-   const iid=String(pair[0]),t=idx.cat[iid];
-   if(!t)continue;
+   const iid=String(pair[0]),t=idx.cat[iid]||unknownItem(iid);
    const v=itemVerdict(row,t);
    if(!itemPass(iid,t,row,v,q))continue;
    matched++;
    if(v.ok)stealable++;
   }
   if(itemFilterOn&&!matched)continue;
-  const demandable=(row.demand||[]).filter(did=>{const dt=idx.cat[String(did)];return dt&&dt.demand}).length;
+  const demandable=row.demand_info?Object.values(row.demand_info).filter(d=>d&&d.can).length:(row.demand||[]).filter(did=>{const dt=idx.cat[String(did)];return dt&&dt.demand}).length;
   const giftable=(row.gift||[]).length;
   npcs[row.uid]={row:row,total:(row.items||[]).length,matched:matched,stealable:stealable,demandable:demandable,giftable:giftable};
  }
@@ -295,15 +366,16 @@ function renderNpcs(){
   const held=itemFilterOn?'符合 '+g.matched+' / 共 '+g.total+' 件':'共 '+g.total+' 件';
   const goneBadge=g.row.gone?'<span class="badge gone">已不在世</span>':'';
   const relBadges=(g.row.roles||[]).map(r=>'<span class="badge rel">'+esc(r)+'</span>').join('');
-  return '<details class="item-group npc-card'+(g.row.gone?' is-gone':'')+'" data-uid="'+esc(g.row.uid)+'"><summary class="item-head"><span class="item-arrow">›</span><span class="item-title">'+hi(g.row.who,npcQ)+'</span>'+(g.row.realm?'<span class="badge">'+esc(g.row.realm)+'</span>':'')+relBadges+goneBadge+'<span class="badge steal">可偷 '+g.stealable+' 件</span>'+(g.demandable?'<span class="badge demand">可索要 '+g.demandable+' 件</span>':'')+(g.giftable?'<span class="badge gift">可赠 '+g.giftable+' 件</span>':'')+'<span class="item-stat">'+held+' · '+esc(g.row.location_path||g.row.location||'未知地点')+'</span></summary><div class="slots"></div></details>';
+  return '<details class="item-group npc-card'+(g.row.gone?' is-gone':'')+'" data-uid="'+esc(g.row.uid)+'"><summary class="item-head"><span class="item-arrow">›</span><span class="item-title"'+rawAttr(g.row.who,'未识别角色')+'>'+hi(g.row.who,npcQ)+'</span>'+(g.row.realm?'<span class="badge"'+rawAttr(g.row.realm,'')+'>'+esc(g.row.realm)+'</span>':'')+relBadges+goneBadge+'<span class="badge steal">可偷 '+g.stealable+' 件</span>'+(g.demandable?'<span class="badge demand">可索要 '+g.demandable+' 件</span>':'')+(g.giftable?'<span class="badge gift">可赠 '+g.giftable+' 件</span>':'')+'<span class="item-stat">'+held+' · '+esc(g.row.location_path||g.row.location||'未知地点')+'</span></summary><div class="slots"></div></details>';
  });
  itemRenderState={groups:{},q:q,npcQ:npcQ};
  $('iresult').textContent='筛选结果：'+list.length+' 位 NPC，共 '+list.reduce((s,g)=>s+g.total,0)+' 件物品（按 NPC 查看完整清单）';
  $('ilist').innerHTML=cards.length?cards.join(''):'<div class="empty">没有符合条件的 NPC</div>';
 }
-function renderList(){if(itemView==='npc')renderNpcs();else renderItems()}
+function renderList(){renderEffectPath();if(itemView==='npc')renderNpcs();else renderItems()}
 function initItems(){
  const m=DATA.modules.items;if(!m)return;
+ itemFilters.q=String(itemFilters.q||'');itemFilters.npc=String(itemFilters.npc||'');
  const catalog=m.catalog||[],regions=uniq(m.rows.map(r=>r.region||'未知区域'));
  const types=uniq(catalog.map(t=>t.type||'未分类'));
  const opts=(values,kind)=>'<option value="">全部'+kind+'</option>'+values.map(v=>{
@@ -384,10 +456,14 @@ function initItems(){
   .qsec-arrow{color:#6f7787;font-size:16px;transition:.15s;display:inline-block}
   .qsec[open]>summary .qsec-arrow{transform:rotate(90deg)}
   .qsec-title{font-size:15px;font-weight:650}
-  .qsec-meta{margin-left:auto;color:#778292;font-size:11px;font-weight:400}
+   .effect-chips{display:none;align-items:center;flex-wrap:nowrap;overflow:hidden;gap:6px;margin:-2px 0 10px;font-size:11px;color:#8b93a1;white-space:nowrap}
+   .effect-chip{flex:0 0 auto;background:#1b222c;border:1px solid #35404f;border-radius:999px;color:#9aa3b2;padding:2px 9px;font-size:11px;cursor:pointer;font-family:inherit}
+   .effect-chip:hover{background:#25303d;color:#cfd6e2}
+   .effect-chip.on{background:#263b34;border-color:#3d735b;color:#c9f5dd}
+   .qsec-meta{margin-left:auto;color:#778292;font-size:11px;font-weight:400}
   .qsec-body{padding:4px 12px 12px}
   @media(max-width:850px){.filter-bar.items{grid-template-columns:repeat(2,minmax(0,1fr)) auto}}
-  @media(max-width:720px){.ni-row{grid-template-columns:minmax(0,1fr) 36px 54px 56px 46px;gap:6px;padding:6px 6px}.ni-row .ni-type{display:none}.ni-name .badge{display:none}.ni-name .itag{display:none}.ni-rule{margin-left:0;width:100%}.ni-sep{display:none}}
+     @media(max-width:720px){.ni-row{grid-template-columns:minmax(0,1fr) 36px 54px 64px 52px;gap:6px;padding:6px 6px}.ni-row .ni-type{display:none}.ni-name .badge{display:none}.ni-name .itag{display:none}.ni-rule{margin-left:0;width:100%}.ni-sep{display:none}}
   @media(max-width:560px){.filter-bar.items{grid-template-columns:1fr}.filter-bar.items .filter-actions{grid-column:span 1}.qsec-body{padding:4px 8px 8px}}
   </style>
   <div class="search-panel">
@@ -397,9 +473,10 @@ function initItems(){
    </div>
    <div class="search-fields">
     <label class="search-field"><span>找物品</span><input id="iq" placeholder="不知道名字也行：搜物品名、功效或类型，例如 回复气血 / 药材" value="${esc(itemFilters.q)}"></label>
-    <label class="search-field"><span>找 NPC（可选）</span><input id="inpc" placeholder="输入 NPC 名称，与物品条件叠加" value="${esc(itemFilters.npc)}"></label>
+     <label class="search-field"><span>找 NPC（可选）</span><input id="inpc" placeholder="输入 NPC 名称，与物品条件叠加" value="${esc(itemFilters.npc)}"></label>
+    </div>
+    <div id="ieffect" class="effect-chips"></div>
    </div>
-  </div>
   <div class="filter-bar items">
    <label class="filter-field"><span>在世状态</span><select id="ialive"><option value="1">只看在世（可交互）</option><option value="">全部（含已不在世）</option><option value="0">只看已不在世</option></select></label>
    <label class="filter-field"><span>关系</span><select id="irel"><option value="">全部关系</option><option value="1">只看有交情</option><option value="0">只看没交情</option></select></label>
@@ -411,7 +488,7 @@ function initItems(){
    <label><span>区域</span><select id="iregion">${opts(regions,'区域')}</select></label>
    <label><span>具体位置</span><select id="ilocation"></select></label>
    <label><span>偷窃</span><select id="isteal"><option value="">全部持有者</option><option value="1">只看可偷</option><option value="0">只看不可偷</option></select></label>
-   <label><span>索要</span><select id="idemand"><option value="">全部物品</option><option value="1">只看可索要</option></select></label>
+    <label><span>索要</span><select id="idemand"><option value="">全部物品</option><option value="1">只看当前可索要</option></select></label>
    <label><span>赠礼</span><select id="igift"><option value="">全部物品</option><option value="1">只看可赠</option></select></label>
   </div></details>
   <div id="iresult" class="result-info"></div><div id="ilist"></div>`;
@@ -441,7 +518,7 @@ function initItems(){
   node.addEventListener(node.tagName==='INPUT'?'input':'change',()=>{itemFilters[key]=node.value;saveAndRender()});
  }
  $('iregion').addEventListener('change',()=>{itemFilters.region=$('iregion').value;updateItemLocations();saveAndRender()});
- $('iclear').addEventListener('click',()=>{itemFilters=Object.assign({},ITEM_DEFAULTS);store.set(ITEM_KEY,itemFilters);initItems()});
+  $('iclear').addEventListener('click',()=>{itemFilters=Object.assign({},ITEM_DEFAULTS);store.set(ITEM_KEY,itemFilters);store.set('worldapart.item.view.v1',itemView);initItems()});
  applyView();renderList();
 }
 function fillOpenItem(event){
@@ -479,6 +556,14 @@ function refreshItemOwners(iid){
 }
 document.addEventListener('click',event=>{
  if(!event.target.closest('#items'))return;
+ const etag=event.target.closest('[data-etag]');
+ if(etag){
+  const tag=etag.dataset.etag||'';
+  itemFilters.q=(String(itemFilters.q||'').trim().toLowerCase()===tag.toLowerCase())?'':tag;
+  const input=$('iq');if(input)input.value=itemFilters.q;
+  store.set(ITEM_KEY,itemFilters);renderList();
+  return;
+ }
  const chip=event.target.closest('[data-ch]');
  if(chip){
   const ch=chip.dataset.ch;
@@ -510,18 +595,22 @@ document.addEventListener('click',event=>{
  }
 });
 window.PROGRESS_VIEWS=window.PROGRESS_VIEWS||{};
-registerSearch('items',module=>{
- const held=new Set();
- for(const npc of module.rows||[])for(const pair of npc.items||[])held.add(String(pair[0]));
- return (module.catalog||[]).filter(item=>held.has(String(item.id))).map(item=>item.name);
-});
-window.PROGRESS_GOTO_items=function(name){
- itemView='item';
- itemFilters={...ITEM_DEFAULTS,q:name,alive:''};
- initItems();
- const card=[...document.querySelectorAll('#items .item-group')].find(node=>
-   itemRenderState.groups[node.dataset.item]?.t.name===name);
- return progressUI.reveal(card,$('iq'));
+ registerSearch('items',module=>{
+  const held=new Set();
+  for(const npc of module.rows||[])for(const pair of npc.items||[])held.add(String(pair[0]));
+  return (module.catalog||[]).filter(item=>held.has(String(item.id))&&item.name&&item.name!=='未识别物品').map(item=>item.name);
+ });
+ window.PROGRESS_GOTO_items=function(name){
+  name=String(name||'');
+  itemView='item';store.set('worldapart.item.view.v1',itemView);
+  itemFilters=Object.assign({},ITEM_DEFAULTS,{q:name,alive:''});
+  store.set(ITEM_KEY,itemFilters);
+  initItems();
+  const card=[...document.querySelectorAll('#items .item-group')].find(node=>{
+   const g=itemRenderState.groups[node.dataset.item];return !!(g&&g.t.name===name);
+  });
+  if(card){const box=card.querySelector('.owners');if(box){box.dataset.filled='1';box.innerHTML=itemOwnersHtml(String(card.dataset.item));}}
+  return progressUI.reveal(card,$('iq'));
 };
 window.PROGRESS_VIEWS['items']=initItems;
 })();

@@ -55,6 +55,7 @@ color:var(--text);font-size:13px}
   box-shadow:inset 0 1px 0 rgba(255,255,255,.02)}
 .hongchen-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding-bottom:11px;border-bottom:1px solid var(--border-raised)}
+.hongchen-panel-head>div{min-width:0;flex:1}
 .hongchen-panel-head b{color:var(--hc-text-strong);font-size:14px;font-weight:600}
 .hongchen-panel-sum{display:inline-block;margin-left:8px;color:var(--text-faint);font-size:11px}
 .hongchen-panel-place{display:inline-block;margin-left:9px;padding:2px 9px;border-radius:20px;vertical-align:middle;
@@ -252,10 +253,13 @@ color:var(--text);font-size:13px}
 .hongchen-hitag{flex:none;margin-left:auto;font-size:10px;line-height:1.5;padding:0 5px;border-radius:6px;
  color:var(--tier-fg,var(--hc-gold-soft));background:var(--tier-bg,var(--gold-bg));border:1px solid transparent}
 .hongchen-status{font-size:10px;padding:1px 6px;border-radius:6px;background:var(--surface-raised);color:var(--text-dim);white-space:nowrap}
-.s-done .hongchen-status{background:var(--accent-bg);color:var(--hc-green-light)}.s-doing .hongchen-status{background:var(--btn-hover);color:var(--hc-blue-light)}
-.s-ready .hongchen-status{background:#3b3220;color:var(--hc-gold-soft)}.s-unpicked .hongchen-status{background:var(--surface-raised);color:var(--hc-purple-light)}
-.s-locked .hongchen-status{background:var(--danger-bg);color:#d8a06d}.s-notstarted .hongchen-status{background:var(--surface-raised);color:var(--text-dim)}
-.s-skipped .hongchen-status{background:var(--surface-track);color:var(--text-dim)}
+.hongchen-root .s-done .hongchen-status{background:var(--accent-bg);color:var(--hc-green-light)}
+.hongchen-root .s-doing .hongchen-status{background:var(--btn-hover);color:var(--hc-blue-light)}
+.hongchen-root .s-ready .hongchen-status{background:#3b3220;color:var(--hc-gold-soft)}
+.hongchen-root .s-unpicked .hongchen-status{background:var(--surface-raised);color:var(--hc-purple-light)}
+.hongchen-root .s-locked .hongchen-status{background:var(--danger-bg);color:#d8a06d}
+.hongchen-root .s-notstarted .hongchen-status{background:var(--surface-raised);color:var(--text-dim)}
+.hongchen-root .s-skipped .hongchen-status{background:var(--surface-track);color:var(--text-dim)}
 .hongchen-nname{font-size:13px;font-weight:600;color:var(--text);margin:4px 0 2px;line-height:1.35}
 .hongchen-ringtag{flex:none;font-size:10px;line-height:1.5;color:var(--text-muted);background:var(--surface-soft);border:1px solid var(--border-subtle);border-radius:6px;padding:0 4px}
 .hongchen-node.ring-flash{outline:2px solid var(--hc-gold);outline-offset:1px;background:var(--gold-bg)}
@@ -270,7 +274,7 @@ color:var(--text);font-size:13px}
 .hongchen-node-opts{display:flex;flex-direction:column;gap:2px;margin-top:5px;padding:4px 6px;background:var(--surface-alt);border:1px solid var(--border-raised);border-radius:6px}
 .hongchen-node-opt{display:flex;gap:6px;align-items:baseline;font-size:10px;line-height:1.45;color:var(--info-text);overflow-wrap:anywhere}
 .hongchen-node-opt span{flex:1;min-width:0}
-.hongchen-node-opt em{flex:none;font-style:normal;font-size:10px;color:#d5a86c}
+.hongchen-node-opt em{flex:0 1 auto;min-width:0;text-align:right;overflow-wrap:anywhere;font-style:normal;font-size:10px;color:#d5a86c}
 .hongchen-node-opt.ok span{color:#9edcb6}
 .hongchen-node-opt.no span{color:var(--warn-text)}
 .hongchen-node-opt.more{color:var(--text-faint);font-size:10px}
@@ -323,6 +327,8 @@ color:var(--text);font-size:13px}
 .hongchen-rw{font-size:11px;line-height:1.6;padding:1px 7px;border-radius:6px;white-space:nowrap;
  color:var(--tier-fg,var(--text-soft));background:var(--tier-bg,var(--surface-soft));border:1px solid var(--border-subtle)}
 .hongchen-rw.more,.hongchen-rw.attr{color:var(--text-muted);background:var(--surface-soft)}
+.hongchen-nrewards{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;min-width:0}
+.hongchen-inspect{overflow-wrap:anywhere}
 .hongchen-hint{margin-top:12px;font-size:11px;color:var(--text-faint);text-align:center}
 .hongchen-empty{background:var(--surface);border:1px dashed var(--border-subtle);border-radius:12px;padding:28px;text-align:center;color:var(--text-muted);font-size:13px;margin-top:14px}
 

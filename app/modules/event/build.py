@@ -10,6 +10,7 @@ from meta_update import (
     _text, build_realms, build_spaces,
 )
 from app import acquire
+from app.tablekit import merge_constants
 from app.game_data.cultivation import layer_maps as _layer_maps
 
 
@@ -20,13 +21,21 @@ EVENT_GRADE_HINT = "上品结局的平均奖励优于中品，中品优于下品
 # 渲染成「拥有 灵石」而不是「拥有物品 50000 数量」。
 _ITEM_NAMES = {}
 _CURRENCY = set()
+_REALMS = {}
+_LAYER_PHASES = {}
+_LAYER_NUMS = {}
 
 
 _OP_NAMES = {
     ">=": ">=", "大于等于": ">=", ">": ">", "大于": ">",
     "<": "<", "小于": "<", "<=": "<=", "小于等于": "<=",
-    "==": "==", "等于": "==", "!=": "!=",
+    "==": "==", "等于": "==", "=": "==", "!=": "!=",
 }
+_LOGIC_AND = {"&&", "and", "且"}
+_LOGIC_OR = {"||", "or", "或"}
+_LOGIC_NOT = {"!", "not", "非"}
+_OP_INVERT = {">=": "<", ">": "<=", "<=": ">", "<": ">=", "==": "!=", "!=": "=="}
+_OP_MIRROR = {">=": "<=", ">": "<", "<=": ">=", "<": ">"}
 
 
 def _humanize_gate(text, realms, layer_phases):
@@ -156,27 +165,74 @@ def _quest_refs(node):
     return refs
 
 
-def _flag_refs(node):
-    """随机事件剧情标记（非任务），例如「祭坛可进入」。"""
+def _prereq_quest_refs(node, under_or=False, negated=False):
+    """收集 [(任务id, 状态名, 是否被非包裹, 是否在或分支下, 调用节点)]。"""
+    out = []
+    if isinstance(node, list):
+        for item in node:
+            out.extend(_prereq_quest_refs(item, under_or, negated))
+        return out
+    if not isinstance(node, dict):
+        return out
+    call, index, args = _call_parts(node)
+    args = acquire._norm_args(args)
+    if call in _LOGIC_NOT or index in _LOGIC_NOT:
+        for arg in args:
+            out.extend(_prereq_quest_refs(arg, under_or, not negated))
+        return out
+    if call in _LOGIC_AND or index in _LOGIC_AND:
+        for arg in args:
+            out.extend(_prereq_quest_refs(arg, under_or, negated))
+        return out
+    if call in _LOGIC_OR or index in _LOGIC_OR:
+        for arg in args:
+            out.extend(_prereq_quest_refs(arg, True, negated))
+        return out
+    state = None
+    if call == "条件" and index in _QUEST_STATE_CALLS:
+        state = index
+    elif call in _QUEST_STATE_CALLS:
+        state = call
+    elif call == "任务触发" and index in _QUEST_STATE_CALLS:
+        state = index
+    if state:
+        for value in _const_args(args):
+            if isinstance(value, int):
+                out.append((_int(value), state, negated, under_or, node))
+        return out
+    for key in ("func", "arguments", "target", "index", "args"):
+        value = node.get(key)
+        if value is not None:
+            out.extend(_prereq_quest_refs(value, under_or, negated))
+    return out
+
+
+def _flag_refs(node, negated=False):
+    """正向的随机事件剧情标记（非任务），例如「祭坛可进入」；被「非」包裹的不算正向前置。"""
     flags, seen = [], set()
 
-    def visit(current):
+    def visit(current, neg):
         if isinstance(current, list):
             for item in current:
-                visit(item)
+                visit(item, neg)
             return
         if not isinstance(current, dict):
             return
-        call, index, _args = _call_parts(current)
-        if call == "随机事件" and index and index not in seen:
+        call, index, args = _call_parts(current)
+        args = acquire._norm_args(args)
+        if call in _LOGIC_NOT or index in _LOGIC_NOT:
+            for arg in args:
+                visit(arg, not neg)
+            return
+        if not neg and call == "随机事件" and index and index not in seen:
             seen.add(index)
             flags.append(index)
         for key in ("func", "arguments", "target", "index", "args"):
             value = current.get(key)
             if value is not None:
-                visit(value)
+                visit(value, neg)
 
-    visit(node)
+    visit(node, negated)
     return flags
 
 
@@ -406,7 +462,7 @@ def _render_need(checks, attrs, items, currency):
             if key in currency:
                 parts.append("灵石%s%s" % (symbol, value))
             else:
-                name = (items.get(str(key)) or {}).get("name") or ("物品%s" % key)
+                name = (items.get(str(key)) or {}).get("name") or "未识别物品"
                 parts.append("%s%s%s" % (name, symbol, value))
     return "需" + " 且 ".join(parts) if parts else ""
 
@@ -495,52 +551,67 @@ def _align_path(path, tree, attrs, items, currency):
     return [_align_path_step(step, records, attrs, items, currency) for step in (path or [])]
 
 
+def _node_args(node, args):
+    if not args and isinstance(node, dict):
+        args = node.get("arguments") or []
+    return acquire._norm_args(args)
+
+
 def _operand_text(node, attrs, quest_names=None):
-    """把条件左/右值渲染成人话，并保留可用于判定的属性 id。"""
+    """把条件左/右值渲染成人话，并保留可用于判定的属性/物品/任务标识。"""
     name, index, args = _call_parts(node)
+    args = _node_args(node, args)
     names = quest_names or {}
+    owner, field_key = acquire._left_key(node)
+    if owner == "玩家" and field_key:
+        if field_key == "灵石":
+            return {"text": "灵石", "money": True}
+        if field_key in ("达到修炼层数", "修炼层数"):
+            return {"text": "修为", "layer": True}
+        if field_key in ("修炼阶段", "境界"):
+            return {"text": "境界", "realm": True}
+        if field_key == "宗门":
+            return {"text": "宗门"}
     if name == "玩家" and index == "检定探索属性等级":
         values = _const_args(args) or _expr_ints(args)
         attr_id = values[0] if values else 0
         info = attrs.get(str(attr_id)) or {}
-        return {"text": (info.get("name") or "探索属性") + "等级", "attr": attr_id,
+        return {"text": (info.get("name") or "未识别属性") + "检定", "check_attr": attr_id,
                 "need_level": values[1] if len(values) > 1 else None}
     if name == "玩家" and index == "探索属性等级":
-        values = _expr_ints(args)
+        values = _const_args(args) or _expr_ints(args)
         attr_id = values[0] if values else 0
         info = attrs.get(str(attr_id)) or {}
-        return {"text": (info.get("name") or "探索属性") + "等级", "attr": attr_id}
+        return {"text": (info.get("name") or "未识别属性") + "等级", "attr": attr_id}
     if name == "玩家" and index in ("达到修炼层数", "修炼层数"):
         return {"text": "修为"}
     if name == "玩家" and index in ("修炼阶段", "境界"):
         return {"text": "境界"}
-    if name == "条件" and index in ("任务持有", "任务提交"):
-        values = _expr_ints(args)
-        quest_id = values[0] if values else 0
-        label = names.get(quest_id) or "未识别任务"
-        return {"text": ("已接取" if index == "任务持有" else "已提交") + "「%s」" % label}
+    if name == "条件" and index in _QUEST_STATE_CALLS:
+        values = _const_args(args) or _expr_ints(args)
+        qid = _int(values[0]) if values else 0
+        qname = names.get(qid) or names.get(str(qid)) or "未识别任务"
+        return {"text": _quest_check_text(index, qname), "q": qid, "qmode": index, "qname": qname}
     if index == "灵石" or name == "灵石":
         return {"text": "灵石", "money": True}
     if name == "拥有物品数量":
-        values = _expr_ints(args)
+        values = _const_args(args) or _expr_ints(args)
         if values:
             item_id = _int(values[0])
             if item_id in _CURRENCY:
                 return {"text": "灵石", "money": True}
-            name = _ITEM_NAMES.get(item_id) or "物品"
-            return {"text": "拥有 %s" % name, "item": item_id}
+            item_name = _ITEM_NAMES.get(item_id) or "未识别物品"
+            return {"text": "拥有 %s" % item_name, "item": item_id}
     value = _const_value(node)
     if isinstance(value, bool):
         return {"text": "是" if value else "否", "value": value}
     if isinstance(value, (int, float, str)):
         return {"text": str(value), "value": value}
-    if name in ("任务持有", "任务提交", "任务进行中"):
-        values = _expr_ints(args)
-        quest_id = values[0] if values else 0
-        label = names.get(quest_id) or "未识别任务"
-        if name == "任务进行中":
-            return {"text": "奇遇进行中「%s」" % label}
-        return {"text": "%s「%s」" % (name, label)}
+    if name in _QUEST_STATE_CALLS:
+        values = _const_args(args) or _expr_ints(args)
+        qid = _int(values[0]) if values else 0
+        qname = names.get(qid) or names.get(str(qid)) or "未识别任务"
+        return {"text": _quest_check_text(name, qname), "q": qid, "qmode": name, "qname": qname}
     if name == "随机事件" and index:
         return {"text": "随机事件标记「%s」" % index}
     if name and index:
@@ -550,69 +621,119 @@ def _operand_text(node, attrs, quest_names=None):
     return {"text": "条件"}
 
 
-def _condition(node, attrs, quest_names=None):
+def _quest_check_text(mode, name):
+    if mode == "任务提交":
+        return "完成「%s」" % name
+    if mode == "任务持有":
+        return "已接取「%s」" % name
+    if mode == "任务进行中":
+        return "「%s」正在进行" % name
+    if mode == "任务接取":
+        return "曾接取「%s」" % name
+    return name
+
+
+def _negate_condition(sub):
+    sub = sub or {}
+    text = sub.get("text") or "条件"
+    checks = sub.get("checks") or []
+    if len(checks) == 1:
+        check = dict(checks[0])
+        if check.get("t") in ("quest", "check"):
+            check["neg"] = not check.get("neg", False)
+            if check.get("t") == "quest":
+                check["txt"] = "非（%s）" % (check.get("txt") or text)
+            return {"text": "非（%s）" % text, "checks": [check], "exact": False if check["t"] == "check" else True}
+        check["op"] = _OP_INVERT.get(check.get("op"), check.get("op"))
+        return {"text": "非（%s）" % text, "checks": [check], "exact": True}
+    return {"text": "非（%s）" % text, "checks": [], "exact": False}
+
+
+def _condition(node, attrs, quest_names=None, quest_checks=False):
     """把条件表达式转成可读文本，并在可靠时附带可判定的检查项。"""
     name, index, args = _call_parts(node)
-    if name == "玩家" and index in ("达到修炼层数", "修炼层数"):
-        values = _const_args(args) or _expr_ints(args)
-        if values:
-            return {"text": "修为 >= %s" % _int(values[-1]), "checks": [], "exact": False}
-    if name == "玩家" and index in ("修炼阶段", "境界"):
-        values = _const_args(args) or _expr_ints(args)
-        if values:
-            return {"text": "境界 >= %s" % _int(values[-1]), "checks": [], "exact": False}
-    if name in ("&&", "and", "||", "or"):
-        parts = [_condition(arg, attrs, quest_names) for arg in args]
+    args = _node_args(node, args)
+    and_op = name if name in _LOGIC_AND else (index if index in _LOGIC_AND else None)
+    or_op = name if name in _LOGIC_OR else (index if index in _LOGIC_OR else None)
+    not_op = name in _LOGIC_NOT or index in _LOGIC_NOT
+    op_name = name if name in _OP_NAMES else (index if index in _OP_NAMES else None)
+    if and_op or or_op:
+        parts = [_condition(arg, attrs, quest_names, quest_checks) for arg in args]
+        joiner = " 且 " if and_op else " 或 "
+        if or_op:
+            return {"text": joiner.join(part.get("text") or "条件" for part in parts),
+                    "checks": [], "exact": False}
         checks, exact = [], True
         for part in parts:
             checks.extend(part.get("checks") or [])
             exact = exact and part.get("exact")
-        if name in ("||", "or"):
-            checks, exact = [], False
-        joiner = " 且 " if name in ("&&", "and") else " 或 "
         return {"text": joiner.join(part.get("text") or "条件" for part in parts),
                 "checks": checks, "exact": exact}
-    if name in ("!", "not"):
-        sub = _condition(args[0], attrs, quest_names) if args else {}
-        checks = sub.get("checks") or []
-        if len(checks) == 1:
-            check = dict(checks[0])
-            check["op"] = {">=": "<", ">": "<=", "<=": ">", "<": ">=", "==": "!=",
-                           "!=": "=="}.get(check.get("op"), check.get("op"))
-            return {"text": "非（%s）" % (sub.get("text") or "条件"),
-                    "checks": [check], "exact": True}
-        return {"text": "非（%s）" % (sub.get("text") or "条件"),
-                "checks": [], "exact": False}
-    if name in _OP_NAMES:
+    if not_op:
+        return _negate_condition(_condition(args[0], attrs, quest_names, quest_checks)
+                                 if args else {})
+    if index == "检定探索属性等级" or name == "检定探索属性等级":
+        values = _const_args(args) or _expr_ints(args)
+        attr_id = _int(values[0]) if values else 0
+        need_level = _int(values[1]) if len(values) > 1 else None
+        info = (attrs or {}).get(str(attr_id)) or {}
+        attr_name = info.get("name") or "未识别属性"
+        if attr_id and need_level is not None:
+            # ISIL: 检定探索属性等级 → CheckInteractAttributeLevel → AttrCheckService.Check，
+            # 按等级差算成功率抽 0-99 随机数并按 siteKey 缓存，不是 level>=need 必过。
+            return {"text": "%s检定（要求 Lv%s）" % (attr_name, need_level),
+                    "checks": [{"t": "check", "a": attr_id, "v": need_level, "n": attr_name}],
+                    "exact": False}
+        return {"text": "%s检定" % attr_name, "checks": [], "exact": False}
+    if name == "玩家" and index in ("达到修炼层数", "修炼层数"):
+        values = _const_args(args) or _expr_ints(args)
+        if values:
+            lid = str(_int(values[-1]))
+            ph = _LAYER_PHASES.get(lid)
+            loc = _LAYER_NUMS.get(lid) or _int(values[-1])
+            label = "「%s」（第 %s 层）" % (ph, loc) if ph else "第 %s 层" % loc
+            return {"text": "修为达到%s" % label, "checks": [], "exact": False}
+    if name == "玩家" and index in ("修炼阶段", "境界"):
+        values = _const_args(args) or _expr_ints(args)
+        if values:
+            rname = _REALMS.get(str(_int(values[-1]))) or "未知境界"
+            return {"text": "境界达到「%s」" % rname, "checks": [], "exact": False}
+    if op_name:
         left = _operand_text(args[0], attrs, quest_names) if args else {"text": "?"}
         right = _operand_text(args[1], attrs, quest_names) if len(args) > 1 else {"text": "?"}
-        op = _OP_NAMES[name]
+        op = _OP_NAMES[op_name]
+        left_ok = left.get("attr") or left.get("money") or left.get("item")
+        right_ok = right.get("attr") or right.get("money") or right.get("item")
+        if not left_ok and right_ok:
+            left, right = right, left
+            op = _OP_MIRROR.get(op, op)
+            text_op = op
+        else:
+            text_op = op
         checks, exact = [], False
-        if left.get("attr") and right.get("value") is not None:
-            checks = [{"t": "attr", "a": left["attr"], "op": op, "v": right["value"]}]
-            exact = True
-        elif left.get("money") and right.get("value") is not None:
-            checks = [{"t": "money", "op": op, "v": right["value"]}]
-            exact = True
-        elif left.get("item") and right.get("value") is not None:
-            checks = [{"t": "item", "i": left["item"], "op": op, "v": right["value"]}]
-            exact = True
-        return {"text": "%s %s %s" % (left.get("text"), op, right.get("text")),
+        if right.get("value") is not None:
+            if left.get("attr"):
+                checks = [{"t": "attr", "a": left["attr"], "op": op, "v": right["value"]}]
+                exact = True
+            elif left.get("money"):
+                checks = [{"t": "money", "op": op, "v": right["value"]}]
+                exact = True
+            elif left.get("item"):
+                checks = [{"t": "item", "i": left["item"], "op": op, "v": right["value"],
+                           "n": _ITEM_NAMES.get(left["item"]) or "未识别物品"}]
+                exact = True
+        return {"text": "%s %s %s" % (left.get("text"), text_op, right.get("text")),
                 "checks": checks, "exact": exact}
     if name in ("随机事件", "玩家") and index in ("扣除灵石", "选项扣除灵石"):
         values = _const_args(args) or _expr_ints(args)
         amount = values[-1] if values else 0
         return {"text": "灵石 >= %s" % amount,
                 "checks": [{"t": "money", "op": ">=", "v": amount}], "exact": True}
-    if name == "玩家" and index == "检定探索属性等级":
-        operand = _operand_text(node, attrs, quest_names)
-        need = operand.get("need_level")
-        if operand.get("attr") and isinstance(need, int):
-            return {"text": "%s >= %s" % (operand.get("text"), need),
-                    "checks": [{"t": "attr", "a": operand["attr"], "op": ">=", "v": need}],
-                    "exact": True}
-        return {"text": operand.get("text") or "属性检定", "checks": [], "exact": False}
     operand = _operand_text(node, attrs, quest_names)
+    if quest_checks and operand.get("q") and operand.get("qmode") in _QUEST_STATE_CALLS:
+        check = {"t": "quest", "q": operand["q"], "mode": operand["qmode"],
+                 "n": operand.get("qname") or "未识别任务", "txt": operand.get("text") or ""}
+        return {"text": operand["text"], "checks": [check], "exact": True}
     if operand.get("text") != "条件":
         return {"text": operand["text"], "checks": [], "exact": False}
     if name == "属性检定":
@@ -703,8 +824,8 @@ def _option_actions(expr, flows, attrs, quest_names=None):
             tag, payload = node
             if tag == "conditional":
                 condition = _condition(payload.get("condition"), attrs, quest_names)
-                resolve(payload.get("trueExpression"), conds + [dict(condition, need=True)], depth + 1, seen, sink)
-                resolve(payload.get("falseExpression"), conds + [dict(condition, need=False)], depth + 1, seen, sink)
+                resolve(payload.get("trueExpression"), conds + [dict(condition)], depth + 1, seen, sink)
+                resolve(payload.get("falseExpression"), conds + [_negate_condition(condition)], depth + 1, seen, sink)
                 return
             resolve(payload, conds, depth + 1, seen, sink)
             return
@@ -836,7 +957,7 @@ def _compact_linear(nodes):
     return nodes
 
 
-def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=160):
+def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=160, cond_exprs=None):
     """从奇遇入口对话展开选项树；结局作为叶节点。"""
     keys = sorted(key for key in dialogues if key[0] == quest_id)
     if not keys:
@@ -888,10 +1009,13 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
             continue
         node = {"text": node_text(key[0], key), "options": []}
 
-        def add(option_text, effects, actions):
+        def add(option_text, effects, actions, gate_cond=None, hide_on_fail=False):
             entries, seen_sigs = [], set()
             for action in actions:
-                entry = {"t": option_text, "eff": effects, "conds": action.get("conds") or []}
+                conds = ([gate_cond] if gate_cond else []) + list(action.get("conds") or [])
+                entry = {"t": option_text, "eff": effects, "conds": conds}
+                if gate_cond and hide_on_fail:
+                    entry["hide_on_fail"] = True
                 tail_ids, tail_endings = [], []
 
                 def collect_tail(items):
@@ -943,32 +1067,64 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
                     endings.add(action["id"])
                 else:
                     entry["to"] = ""
-                signature = (entry.get("t"), entry.get("to"), tuple(entry.get("after") or []))
+                signature = (entry.get("t"), entry.get("to"), tuple(entry.get("after") or []),
+                             json.dumps(entry.get("conds") or [], ensure_ascii=False, sort_keys=True))
                 if signature in seen_sigs:
                     continue
                 seen_sigs.add(signature)
                 entries.append(entry)
-            # 同一选项的成功/失败、随机流程会解析成多条动作：文案相同就合成一条，
-            # 结局取并集；目标不同则标记“结果随机”，避免树里出现多个一模一样的选项。
+            # 同一选项解析出多条分支（条件成立/不成立、随机流程）时合并显示文案，
+            # 其余分支的跳转目标与条件全部保留在 alts，不能因合并而丢分支或丢结局。
             if not option_text:
                 node["options"].extend(entries)
                 return
-            merged, order = {}, []
+            groups, order = {}, []
             for entry in entries:
                 key = entry.get("t")
-                if key not in merged:
-                    merged[key] = dict(entry)
+                if key not in groups:
+                    groups[key] = []
                     order.append(key)
-                    continue
-                slot = merged[key]
-                if not slot.get("after") and entry.get("after"):
-                    slot["after"] = entry["after"]
-                elif entry.get("after"):
-                    slot["after"] = list(dict.fromkeys(
-                        list(slot.get("after") or []) + list(entry["after"])))
-                if entry.get("to") != slot.get("to"):
-                    slot["multi"] = True
-            node["options"].extend(merged[key] for key in order)
+                groups[key].append(entry)
+            for key in order:
+                grp = groups[key]
+                main_idx = next((i for i, e in enumerate(grp) if not e.get("conds")), 0)
+                main = dict(grp[main_idx])
+                main_sig = json.dumps([main.get("to") or "", main.get("after") or [],
+                                       main.get("conds") or []], ensure_ascii=False, sort_keys=True)
+                cond_sigs = {json.dumps(e.get("conds") or [], ensure_ascii=False, sort_keys=True)
+                             for e in grp}
+                target_pairs = {(main.get("to") or "", tuple(main.get("after") or []))}
+                alts, seen_alt = [], set()
+                for i, other in enumerate(grp):
+                    if i == main_idx:
+                        continue
+                    pair = (other.get("to") or "", tuple(other.get("after") or []))
+                    target_pairs.add(pair)
+                    rec = {"conds": other.get("conds") or [], "to": other.get("to") or "",
+                           "after": other.get("after") or []}
+                    rec_sig = json.dumps([rec["to"], rec["after"], rec["conds"]],
+                                         ensure_ascii=False, sort_keys=True)
+                    if rec_sig == main_sig or rec_sig in seen_alt:
+                        continue
+                    seen_alt.add(rec_sig)
+                    alts.append(rec)
+                if alts:
+                    main["alts"] = alts
+                    if not main.get("conds") and len(alts) == 1:
+                        notes = []
+                        for cond in alts[0].get("conds") or []:
+                            for check in cond.get("checks") or []:
+                                if check.get("t") == "attr":
+                                    info = attrs.get(str(check.get("a"))) or {}
+                                    aname = info.get("name") or "未识别属性"
+                                    label = "%s %s %s" % (aname, check.get("op"), check.get("v"))
+                                    if label not in notes:
+                                        notes.append(label)
+                        if notes:
+                            main["note"] = "满足 %s 时另有结果" % " 且 ".join(notes)
+                if len(target_pairs) > 1 and len(cond_sigs) == 1:
+                    main["multi"] = True
+                node["options"].append(main)
 
         for option in row.get("options") or []:
             if not isinstance(option, dict):
@@ -977,12 +1133,33 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
             # 配置里的「【医术4级 ✓】」是写死的旧标注，容易和实时条件冲突；
             # 去掉方括号后缀，统一由前端按真实门槛显示 ✓/✗。
             label = re.sub(r"\s*【[^】]*】\s*$", "", label).strip() or label
+            # tbdialogue.optionCondition 才是游戏 InitOptionList / CanChoose 检查的选项条件
+            # （optionExpr 里的 conditional 只是点击后的分支路由）。
+            gate_cond, hide_on_fail = None, False
+            oc_id = _int(option.get("optionCondition"))
+            oc_expr = (cond_exprs or {}).get(oc_id) if oc_id else None
+            if oc_expr is not None and not _self_check(oc_expr, quest_id):
+                gc = _condition(oc_expr, attrs, quest_names, quest_checks=True)
+                gate_text = _gate_text(oc_expr, attrs, quest_names, _REALMS,
+                                       _LAYER_PHASES, _LAYER_NUMS, quest_id)
+                if gate_text:
+                    gc["text"] = gate_text
+                if gc.get("text") and gc["text"] != "条件":
+                    gc["from_gate"] = True
+                    gate_cond = gc
+                    # InitOptionList ISIL：条件不满足且 optionCondFailType==2 时显示但置灰，
+                    # 其它值（1）不加入列表（隐藏）。
+                    hide_on_fail = _int(option.get("optionCondFailType"), 1) != 2
             effects = _option_effects(option.get("optionExpr"), attrs)
             actions = _option_actions(option.get("optionExpr"), flows, attrs, quest_names)
             if actions:
-                add(label, effects, actions)
+                add(label, effects, actions, gate_cond, hide_on_fail)
             else:
-                node["options"].append({"t": label, "eff": effects, "conds": [], "to": ""})
+                entry = {"t": label, "eff": effects,
+                         "conds": [gate_cond] if gate_cond else [], "to": ""}
+                if gate_cond and hide_on_fail:
+                    entry["hide_on_fail"] = True
+                node["options"].append(entry)
         add("", [], _option_actions(row.get("actionOnEnd"), flows, attrs, quest_names))
         next_plot = _int(row.get("nextPlotId"))
         if next_plot:
@@ -995,7 +1172,7 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
         # 也不影响能不能选；全部过滤掉，避免把自检当成门槛展示。
         for option in node["options"]:
             option["conds"] = [cond for cond in (option.get("conds") or [])
-                               if not _internal_only_cond(cond)]
+                               if cond.get("from_gate") or not _internal_only_cond(cond)]
         # 同文案的“条件成功 / 条件不足”两段剧情，在游戏里始终只显示一个选项：
         # 条件只决定走哪段结果，不是“能不能选”。这里合成一条，条件改成结果提示。
         by_label = {}
@@ -1101,7 +1278,7 @@ def _ending_requirements(tree):
             branches = [(option.get("to") or "", option.get("after") or [], base)]
             for alt in option.get("alts") or []:
                 branches.append((alt.get("to") or "", alt.get("after") or [],
-                                 base + list(alt.get("conds") or [])))
+                                 list(acc) + list(alt.get("conds") or [])))
             for target, after, conds in branches:
                 target = str(target)
                 if target.startswith("e:"):
@@ -1255,19 +1432,30 @@ def build_event(tables):
     for row in _rows(tables["tbinteractattribute"]):
         if not isinstance(row, dict) or row.get("id") is None:
             continue
-        levels = []
+        levels, level_realms = [], []
         for config in row.get("levelConfigs") or []:
-            if isinstance(config, dict) and isinstance(config.get("maxExp"), (int, float)):
-                levels.append(_int(config["maxExp"]))
+            if not isinstance(config, dict) or not isinstance(config.get("maxExp"), (int, float)):
+                continue
+            max_exp = _int(config.get("maxExp"))
+            level_realms.append(_int(config.get("realmId")))
+            if max_exp > 0:
+                levels.append(max_exp)
         attrs[str(_int(row["id"]))] = {
             "name": _text(row.get("name")) or "未识别属性",
             "desc": _text(row.get("desc")), "levels": levels,
+            "level_realms": level_realms,
         }
 
     drops = {str(_int(r.get("id"))): r for r in _rows(tables["tbrewarddrop"]) if isinstance(r, dict)}
     spaces = build_spaces(tables)
     realms = build_realms(tables)
     layer_phases, layer_realms, layer_numbers = _layer_maps(tables, realms)
+    _REALMS.clear()
+    _REALMS.update({str(k): v for k, v in realms.items()})
+    _LAYER_PHASES.clear()
+    _LAYER_PHASES.update({str(k): v for k, v in layer_phases.items()})
+    _LAYER_NUMS.clear()
+    _LAYER_NUMS.update({str(k): v for k, v in layer_numbers.items()})
     npc_names = {}
     for row in _rows(tables.get("tbnpcbasecfg")):
         if isinstance(row, dict) and row.get("id") is not None:
@@ -1343,6 +1531,11 @@ def build_event(tables):
     for row in _rows(tables["tbspaceactiveevent"]):
         if isinstance(row, dict) and row.get("id") is not None:
             active_spaces.setdefault(_int(row.get("id")), []).append(_int(row.get("spaceId")))
+
+    cond_exprs = {}
+    for key, row in cond_rows.items():
+        if isinstance(row, dict) and row.get("condition") is not None:
+            cond_exprs[_int(key)] = acquire.resolve_aliases(row.get("condition"), cond_aliases)
 
     # 部分奇遇所在场景要加入对应宗门才能进（如镇岳宗·灵矿场）。
     # 门槛写在「前往场景」交互动作的开放条件里，不在事件自身的开启条件中。
@@ -1491,7 +1684,9 @@ def build_event(tables):
                 scene_name = scene.get("name") or ""
                 unlock = ""
                 if ui.get("unlockConditionExpr"):
-                    unlock = _gate_text(ui.get("unlockConditionExpr"), attrs, quest_names,
+                    unlock_expr = acquire.resolve_aliases(
+                        ui.get("unlockConditionExpr"), cond_aliases)
+                    unlock = _gate_text(unlock_expr, attrs, quest_names,
                                         realms, layer_phases, layer_numbers, quest_id)
                 text = ("在%s触发「%s」" % (scene_name, action_text)) if scene_name \
                     else ("触发「%s」" % action_text)
@@ -1523,11 +1718,15 @@ def build_event(tables):
                                          "text": text})
 
     def prereq_items(nodes, self_id=0, self_name=""):
-        """把开启条件里引用到的任务/剧情标记整理成玩家可读的前置说明。"""
+        """把开启条件里正向引用的任务/剧情标记整理成前置说明；OR 分支项标 or_branch。"""
         quest_modes, flags = {}, []
+        quest_trees, quest_required = {}, {}
         head = self_name.split("·", 1)[0].strip() if "·" in self_name else ""
         for node in nodes:
-            for quest_id, state, _negated in _quest_refs(node):
+            for quest_id, state, negated, under_or, cnode in _prereq_quest_refs(node):
+                # 被「非」包裹的是排除条件（例如未接取某兄弟分支），不是要玩家去完成的前置。
+                if negated:
+                    continue
                 if self_id and quest_id == _int(self_id):
                     continue
                 row = quests.get(quest_id) or {}
@@ -1537,6 +1736,12 @@ def build_event(tables):
                     if not head or (quest_names.get(quest_id) or "") != head:
                         continue
                 quest_modes.setdefault(quest_id, set()).add(state)
+                if not under_or:
+                    quest_required[quest_id] = True
+                tree = acquire.collect(cnode, {"quest_names": quest_names, "attrs": attrs}, self_id)
+                slot = quest_trees.setdefault(quest_id, [])
+                if tree and tree not in slot:
+                    slot.append(tree)
             for flag in _flag_refs(node):
                 if flag not in flags:
                     flags.append(flag)
@@ -1556,6 +1761,9 @@ def build_event(tables):
                 obtain = ["获取方式待确认（当前配置没有识别到接取入口）"] \
                     if hidden or quest_type == 3 or quest_id not in quests \
                     else ["随主线 / 任务流程推进"]
+            trees = quest_trees.get(quest_id) or []
+            check_tree = trees[0] if len(trees) == 1 else (
+                {"mode": "any", "parts": trees} if trees else None)
             out.append({
                 "type": "quest", "quest": quest_id,
                 "name": quest_names.get(quest_id) or "未识别任务",
@@ -1563,6 +1771,8 @@ def build_event(tables):
                 "quest_type": quest_type,
                 "missing": quest_id not in quests,
                 "modes": sorted(quest_modes[quest_id]),
+                "or_branch": not quest_required.get(quest_id, False),
+                "check_tree": check_tree,
                 "obtain": obtain,
                 "alternatives": alternatives,
             })
@@ -1595,7 +1805,7 @@ def build_event(tables):
                 if text:
                     unlock_parts.append(text)
                 tree = acquire.collect(unlock, {"quest_names": quest_names, "realms": realms,
-                                                "layer_phases": layer_phases,
+                                                "layer_phases": layer_phases, "attrs": attrs,
                                                 "layer_local": layer_numbers})
                 if tree:
                     unlock_trees.append(tree)
@@ -1606,7 +1816,7 @@ def build_event(tables):
             text = acquire.combine(" 且 ".join(unlock_parts), action_text)
             if text:
                 interact_open[quest_id] = acquire.combine(interact_open.get(quest_id), text)
-            action_tree = acquire.collect(node, {"quest_names": quest_names,
+            action_tree = acquire.collect(node, {"quest_names": quest_names, "attrs": attrs,
                                                  "realms": realms, "layer_phases": layer_phases,
                                                  "layer_local": layer_numbers,
                                                  "ignore_family": True}, quest_id)
@@ -1631,7 +1841,7 @@ def build_event(tables):
             base_text = _gate_text(cond_expr, attrs, quest_names,
                                    realms, layer_phases, layer_numbers, quest_id)
             base_tree = acquire.collect(cond_expr,
-                                        {"quest_names": quest_names,
+                                        {"quest_names": quest_names, "attrs": attrs,
                                          "realms": realms, "layer_phases": layer_phases,
                                          "layer_local": layer_numbers},
                                         quest_id)
@@ -1645,6 +1855,9 @@ def build_event(tables):
             """接取条件与地点/交互门槛同时成立才算开启，不能只取其中一个。"""
             if base_text and text.startswith("无额外开启条件"):
                 text = ""
+            if kind != "interaction" and interact_open.get(quest_id):
+                text = acquire.combine(text, interact_open[quest_id])
+                checks = _merge_checks(checks, interact_checks.get(quest_id))
             if sect_tree:
                 text = acquire.combine(text, sect_text)
                 checks = _merge_checks(checks, sect_tree)
@@ -1797,7 +2010,7 @@ def build_event(tables):
         objective_text = "\n".join(_plain(obj.get("description")) for obj in (quest.get("objectives") or [])
                                    if isinstance(obj, dict))
         location = direct_location(quest_id, stage_ids, desc + "\n" + objective_text)
-        tree = _build_tree(quest_id, dialogues, flows, attrs, quest_names)
+        tree = _build_tree(quest_id, dialogues, flows, attrs, quest_names, cond_exprs=cond_exprs)
         ending_reqs = _ending_requirements(tree)
         # 委托类（type=3）且完全没有对话的条目是付款/领取后的记账记录，不作为奇遇展示。
         if not tree and quest_id not in dialogue_ids and _int(quest.get("type")) == 3:
@@ -1878,7 +2091,16 @@ def build_event(tables):
             realm_id = _int(row.get("id"))
             for phase in row.get("phases") or []:
                 phases[str(_int(phase))] = realm_id
+    _const = merge_constants(tables)
+    attr_check = {
+        "base": _int(_const.get("ATTR_CHECK_BASE_RATE"), 70),
+        "bonus": _int(_const.get("ATTR_CHECK_BONUS_PER_LEVEL"), 10),
+        "penalty": _int(_const.get("ATTR_CHECK_PENALTY_PER_LEVEL"), 25),
+        "min": _int(_const.get("ATTR_CHECK_RATE_MIN"), 5),
+        "max": _int(_const.get("ATTR_CHECK_RATE_MAX"), 95),
+    }
     return {"schema": SCHEMA, "events": result, "realms": realms, "attrs": attrs,
+            "attr_check": attr_check,
             "currency": sorted(currency), "phases": phases,
             "layer_phases": layer_phases, "layer_realms": layer_realms,
             "layer_numbers": layer_numbers,

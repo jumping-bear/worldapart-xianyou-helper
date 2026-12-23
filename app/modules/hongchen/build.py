@@ -287,6 +287,28 @@ def _accepts(node):
     return out
 
 
+def _dialogues_in_action(node, dialogue_ids):
+    """从流水 action 的「播放剧情/播放立绘AVG组/跳转剧情」调用里取真实对话 id。
+
+    objective.activeFlowId 是流水 id 而非对话 id（例：流水 850150 播放对话 86023），
+    不能把流水 id 直接当对话 id。
+    """
+    found = set()
+    name, index, args = _call_parts(node)
+    label = index or name
+    if isinstance(label, str) and (
+            ("剧情" in label and "播放" in label)
+            or label in ("播放立绘AVG组", "跳转剧情")):
+        found.update(_int(v) for v in _expr_ints(args) if _int(v) in dialogue_ids)
+    if isinstance(node, dict):
+        for value in node.values():
+            found |= _dialogues_in_action(value, dialogue_ids)
+    elif isinstance(node, (list, tuple)):
+        for value in node:
+            found |= _dialogues_in_action(value, dialogue_ids)
+    return found
+
+
 def _canonical_gate(kind, need, text, realms=None, layer_phases=None, phase_names=None):
     """红尘三种条件写法统一成同一句人话：境界/修为都带引号和本境界层数。"""
     if kind == "realm" and need:
@@ -359,13 +381,16 @@ def _line_open(group_rows, hc_ids, condition_gates, npcs, quest_names, quest_typ
             if text:
                 kind = gate.get("kind") or ""
                 need = _int(gate.get("need"))
-                return {"kind": kind, "need": need,
-                        "quest": need if kind == "quest" else 0,
-                        "text": _canonical_gate(kind, need,
-                                                _humanize_gate(text, realms, layer_phases,
-                                                               phase_names),
-                                                realms, layer_phases, phase_names),
-                        "source": gate.get("source") or "acqCondition"}
+                info = {k: gate[k] for k in ("mode", "parts", "part", "level", "op",
+                                             "npc", "quest_mode", "attr_name") if k in gate}
+                info.update({"kind": kind, "need": need,
+                             "quest": need if kind == "quest" else 0,
+                             "text": _canonical_gate(kind, need,
+                                                     _humanize_gate(text, realms, layer_phases,
+                                                                    phase_names),
+                                                     realms, layer_phases, phase_names),
+                             "source": gate.get("source") or "acqCondition"})
+                return info
     # 触发表达式：游戏里所有「任务触发.XXX」写法统一翻成人话，未知写法也要露出来，不能静默丢掉。
     trigger_labels = {
         "进入场景": "进入指定地点后触发",
@@ -411,13 +436,16 @@ def _line_open(group_rows, hc_ids, condition_gates, npcs, quest_names, quest_typ
                 nums = [int(v) for v in _const_args(_call_parts(trigger)[2])
                         if isinstance(v, (int, float))]
                 need = nums[0] if nums else need
-            return {"kind": kind, "need": need,
-                    "quest": need if kind == "quest" else 0,
-                    "text": _canonical_gate(kind, need,
-                                            _humanize_gate(text, realms, layer_phases,
-                                                           phase_names),
-                                            realms, layer_phases, phase_names),
-                    "source": "triggerExpr"}
+            info = {k: parsed[k] for k in ("mode", "parts", "part", "level", "op",
+                                          "npc", "quest_mode", "attr_name") if k in parsed}
+            info.update({"kind": kind, "need": need,
+                         "quest": need if kind == "quest" else 0,
+                         "text": _canonical_gate(kind, need,
+                                                 _humanize_gate(text, realms, layer_phases,
+                                                                phase_names),
+                                                 realms, layer_phases, phase_names),
+                         "source": "triggerExpr"})
+            return info
     for row in roots:
         if _int(row.get("acqSource")) == 1:
             return {"kind": "dialogue", "text": "与「%s」对话接取" % character,
@@ -441,68 +469,105 @@ def _quest_gate_text(verb, quest_id, quest_names, quest_types):
     return "%s「%s」" % (verb, name)
 
 
+_CMP_OPS = {
+    "大于等于": "≥", "GE": "≥", ">=": "≥",
+    "大于": ">", "GT": ">", ">": ">",
+    "小于等于": "≤", "LE": "≤", "<=": "≤",
+    "小于": "<", "LT": "<", "<": "<",
+    "等于": "=", "EQ": "=", "==": "=",
+}
+_LOGIC_AND = {"且", "&&", "and"}
+_LOGIC_OR = {"或", "||", "or"}
+_NOT_OPS = {"非", "!", "not"}
+
+
 def _expr_gate(node, npcs, quest_names=None, quest_types=None):
-    """递归翻译条件表达式（alias 缺失或无法识别时兜底）。"""
+    """递归翻译条件表达式；逻辑/否定节点保留 mode/parts/part 供实时判定。"""
     node = _unwrap(node)
     name, index, args = _call_parts(node)
     if not isinstance(index, str):
         index = _expr_string(node.get("index")) if isinstance(node, dict) else ""
     values = [v for v in _const_args(args) if isinstance(v, (int, float, str))]
     nums = [int(v) for v in values if isinstance(v, (int, float))]
-    if not name:
+    if not name and not index:
         return None
-    if name in ("且", "或", "&&", "||") and args:
+    if (name in _LOGIC_AND or name in _LOGIC_OR
+            or index in _LOGIC_AND or index in _LOGIC_OR) and args:
         parts = [_expr_gate(item, npcs, quest_names, quest_types) for item in args]
         parts = [p for p in parts if p]
         if not parts:
             return None
-        joiner = " 或 " if name in ("或", "||") else " 且 "
-        return {"kind": "", "need": 0, "text": joiner.join(p["text"] for p in parts),
-                "parts": parts}
-    if name in ("非", "!", "not") and args:
+        is_or = name in _LOGIC_OR or index in _LOGIC_OR
+        joiner = " 或 " if is_or else " 且 "
+        if not is_or:
+            parts_text = [("（%s）" % p["text"]) if p.get("mode") == "any" else p["text"]
+                          for p in parts]
+        else:
+            parts_text = [p["text"] for p in parts]
+        return {"kind": "", "mode": "any" if is_or else "all", "need": 0,
+                "text": joiner.join(parts_text), "parts": parts}
+    if (name in _NOT_OPS or index in _NOT_OPS) and args:
         inner = _expr_gate(args[0], npcs, quest_names, quest_types)
-        return {"kind": "", "need": 0,
-                "text": "非（%s）" % (inner["text"] if inner else "条件")}
+        inner_text = inner["text"] if inner else "附加条件"
+        return {"kind": "not", "part": inner, "need": 0,
+                "text": "不满足：%s" % inner_text}
     call = index if index in _QUEST_CALLS else (name if name in _QUEST_CALLS else "")
     if call and nums:
         # 「条件.任务提交(11363)」：数字是任务 id，翻成任务名 + 类别。
         quest_id = nums[0]
-        return {"kind": "quest", "need": quest_id,
+        return {"kind": "quest", "quest_mode": call, "need": quest_id,
                 "text": _quest_gate_text(_QUEST_CALLS[call], quest_id,
                                          quest_names, quest_types)}
-    if name in ("大于等于", "GE", ">=") and args and nums:
+    # 「玩家.达到修炼层数(N)」本身就是布尔条件，参数是层数 id（ISIL HasReachedCultivateLayer）。
+    player_key = index if name == "玩家" else (name if index == "玩家" else "")
+    if player_key in ("达到修炼层数", "修炼层数达到") and nums:
+        return {"kind": "layer", "need": nums[0], "op": "≥",
+                "text": "层数 ≥ %d" % nums[0]}
+    op = name if name in _CMP_OPS else (index if index in _CMP_OPS else "")
+    if op and args and nums:
         left = _unwrap(args[0])
         lname, lindex, largs = _call_parts(left)
         if not isinstance(lindex, str):
             lindex = _expr_string(left.get("index")) if isinstance(left, dict) else ""
+        sym = _CMP_OPS[op]
         need = nums[-1]
         if lname == "NPC" and lindex == "好感度至少" and len(nums) >= 2:
             npc_id = nums[0]
-            return {"kind": "favor", "npc": npc_id, "need": nums[-1],
-                    "text": "%s好感≥%d" % (npcs.get(npc_id) or "未识别角色", nums[-1])}
+            return {"kind": "favor", "npc": npc_id, "need": nums[-1], "op": sym,
+                    "text": "%s好感 %s %d" % (npcs.get(npc_id) or "未识别角色", sym, nums[-1])}
         if lname == "玩家" and lindex == "灵石":
-            return {"kind": "money", "need": need, "text": "灵石≥%d" % need}
+            return {"kind": "money", "need": need, "op": sym,
+                    "text": "灵石 %s %d" % (sym, need)}
+        if lname == "玩家" and lindex == "境界":
+            return {"kind": "realm", "need": need, "op": sym,
+                    "text": "境界 %s %d" % (sym, need)}
+        if lname == "玩家" and lindex == "修炼阶段":
+            return {"kind": "phase", "need": need, "op": sym,
+                    "text": "阶段 %s %d" % (sym, need)}
+        if lname == "玩家" and lindex in ("达到修炼层数", "修炼层数"):
+            return {"kind": "layer", "need": need, "op": sym,
+                    "text": "层数 %s %d" % (sym, need)}
         if lname == "玩家" and lindex in ("探索属性等级", "检定探索属性等级"):
             # 属性 id 在左侧调用的参数里（1004 = 辩道），不能把「探索属性等级」当属性名。
             inner = [int(v) for v in _const_args(largs) if isinstance(v, (int, float))]
             attr_id = inner[0] if inner else 0
-            name = _ATTR_NAMES.get(str(attr_id)) or "属性"
-            return {"kind": "attr", "attr_name": name, "need": need,
-                    "text": "%s≥%d" % (name, need)}
-        if lname == "玩家" and isinstance(lindex, str):
-            return {"kind": "attr", "attr_name": lindex, "need": need,
-                    "text": "%s≥%d" % (lindex, need)}
+            aname = _ATTR_NAMES.get(str(attr_id)) or "属性"
+            return {"kind": "attr", "attr_name": aname, "need": need, "level": True, "op": sym,
+                    "text": "%s %s %d" % (aname, sym, need)}
+        if lname == "玩家" and isinstance(lindex, str) and lindex:
+            return {"kind": "attr", "attr_name": lindex, "need": need, "op": sym,
+                    "text": "%s %s %d" % (lindex, sym, need)}
         if isinstance(lindex, str) and lindex:
-            return {"kind": "", "need": need, "text": "%s≥%d" % (lindex, need)}
-        return {"kind": "", "need": need, "text": "属性≥%d" % need}
+            return {"kind": "", "need": need, "op": sym, "text": "%s %s %d" % (lindex, sym, need)}
+        return {"kind": "", "need": need, "op": sym, "text": "属性 %s %d" % (sym, need)}
     if name == "NPC" and index == "好感度至少" and len(nums) >= 2:
-        return {"kind": "favor", "npc": nums[0], "need": nums[1],
-                "text": "%s好感≥%d" % (npcs.get(nums[0]) or "未识别角色", nums[1])}
-    if name in ("等于", "EQ", "==") and nums:
-        return {"kind": "", "need": nums[-1], "text": "＝%d" % nums[-1]}
-    text = index or name
-    return {"kind": "", "need": nums[-1] if nums else 0,
-            "text": str(text) + ((" " + "/".join(str(x) for x in nums)) if nums else "")}
+        return {"kind": "favor", "npc": nums[0], "need": nums[1], "op": "≥",
+                "text": "%s好感 ≥ %d" % (npcs.get(nums[0]) or "未识别角色", nums[1])}
+    if op and nums:
+        return {"kind": "", "need": nums[-1], "op": _CMP_OPS[op],
+                "text": "属性 %s %d" % (_CMP_OPS[op], nums[-1])}
+    # 未知函数兜底不把参数数字原样拼给玩家（可能是任务/物品内部编号）。
+    return {"kind": "", "need": 0, "text": str(index or name or "附加条件")}
 
 
 def _clean_quest_refs(text, names):
@@ -549,79 +614,76 @@ def _gate_from_condition(cond_row, npcs, grey_text="", quest_names=None, cond_op
     upper = alias.upper()
     text, kind, need, attr_name = "", "", 0, ""
 
-    m = re.search(r"_AFTER_(\d+)\s*$", upper)
-    if m:
-        # 云嫣线 YUNYAN_INVITE_AFTER_11363 这类别名，条件树缺失时也能翻成人话。
-        quest_id = _int(m.group(1))
-        text = _quest_gate_text("已提交过", quest_id, quest_names, quest_types)
-        kind, need = "quest", quest_id
-    elif re.search(r"INTIMACY|FAVOR", upper) and (m := re.search(r"(\d+)\s*$", upper)):
-        text, kind, need = "好感≥%s" % m.group(1), "favor", int(m.group(1))
-    elif "COST" in upper and (m := re.search(r"(\d+)\s*$", upper)):
-        text, kind, need = "花费灵石≥%s" % m.group(1), "money", int(m.group(1))
-    elif "LINGSHI" in upper and (m := re.search(r"(\d+)\s*$", upper)):
-        text, kind, need = "灵石≥%s" % m.group(1), "money", int(m.group(1))
+    # 先读真实表达式（备忘：不能按别名猜语义，如 FOUNDATION_LAYER_5 实际参数是层 id 25）；
+    # 只有条件树缺失或无法解析时才用别名后缀兜底。
+    resolved = acquire.resolve_aliases(cond_row.get("condition"), _COND_ALIASES)
+    parsed = _expr_gate(resolved, npcs, quest_names, quest_types)
+    if parsed:
+        text = parsed.get("text") or ""
+        kind, need = parsed.get("kind") or "", _int(parsed.get("need"))
+        attr_name = parsed.get("attr_name") or ""
+        for key in ("mode", "parts", "part", "op", "level", "npc", "quest_mode"):
+            if key in parsed:
+                gate[key] = parsed[key]
     else:
-        m = re.search(r"_([A-Z]+)_(GE|LT|EQ|GT)_(\d+)\s*$", upper)
+        m = re.search(r"_AFTER_(\d+)\s*$", upper)
         if m:
-            token, op, digits = m.group(1), m.group(2), int(m.group(3))
-            symbol = {"GE": "≥", "GT": ">", "LT": "＜", "EQ": "＝"}[op]
-            if token == "REALM":
-                # 境界门槛里的数字是境界 id（2 = 筑基期），不是属性值，不能写成「境界≥2」。
-                realm_name = realms.get(str(digits)) or "未识别境界"
-                text, kind, need = "境界 %s %s" % (symbol, realm_name), "realm", digits
-            else:
-                attr_name = _ATTR_TOKEN.get(token, "")
-                # 认不出的属性词宁可写「属性」，也不要甩一个英文 token 给玩家。
-                text, kind, need = "%s%s%d" % (attr_name or "属性", symbol, digits), "attr", digits
-        elif (m := re.search(r"_LAYER_(\d+)\s*$", upper)):
-            # 修炼层数门槛（SIDE_SHENTONGTONG_QI_LAYER_10）：数字是层数 id，翻成阶段名。
-            layer_id = int(m.group(1))
-            local = _LAYER_NUMBERS.get(str(layer_id)) or layer_id
-            layer_name = (layer_phases.get(str(layer_id))
-                          or phase_names.get(str(layer_id))
-                          or "")
-            text, kind, need = (("境界达到 %s（第 %d 层）" % (layer_name, local)) if layer_name
-                                else ("修炼层数 ≥ %d" % local)), "layer", layer_id
-        elif (m := re.search(r"_(GE|LT|EQ)_(\d+)\s*$", upper)):
-            symbol = {"GE": "≥", "LT": "＜", "EQ": "＝"}[m.group(1)]
-            text, need = "属性%s%d" % (symbol, int(m.group(2))), int(m.group(2))
+            quest_id = _int(m.group(1))
+            text = _quest_gate_text("已提交过", quest_id, quest_names, quest_types)
+            kind, need = "quest", quest_id
+            gate["quest_mode"] = "任务提交"
+        elif re.search(r"INTIMACY|FAVOR", upper) and (m := re.search(r"(\d+)\s*$", upper)):
+            text, kind, need = "好感≥%s" % m.group(1), "favor", int(m.group(1))
+        elif "COST" in upper and (m := re.search(r"(\d+)\s*$", upper)):
+            text, kind, need = "灵石≥%s" % m.group(1), "money", int(m.group(1))
+        elif "LINGSHI" in upper and (m := re.search(r"(\d+)\s*$", upper)):
+            text, kind, need = "灵石≥%s" % m.group(1), "money", int(m.group(1))
+        else:
+            m = re.search(r"_([A-Z]+)_(GE|LT|EQ|GT)_(\d+)\s*$", upper)
+            if m:
+                token, op_code, digits = m.group(1), m.group(2), int(m.group(3))
+                symbol = {"GE": "≥", "GT": ">", "LT": "<", "EQ": "="}[op_code]
+                gate["op"] = symbol
+                if token == "REALM":
+                    realm_name = realms.get(str(digits)) or "未识别境界"
+                    text, kind, need = "境界 %s %s" % (symbol, realm_name), "realm", digits
+                else:
+                    attr_name = _ATTR_TOKEN.get(token, "")
+                    text, kind, need = "%s%s%d" % (attr_name or "属性", symbol, digits), "attr", digits
+            elif (m := re.search(r"_LAYER_(\d+)\s*$", upper)):
+                layer_id = int(m.group(1))
+                text, kind, need = "层数 ≥ %d" % layer_id, "layer", layer_id
+            elif (m := re.search(r"_(GE|LT|EQ)_(\d+)\s*$", upper)):
+                symbol = {"GE": "≥", "LT": "<", "EQ": "="}[m.group(1)]
+                gate["op"] = symbol
+                text, need = "属性%s%d" % (symbol, int(m.group(2))), int(m.group(2))
 
-    if not text:
-        parsed = _expr_gate(acquire.resolve_aliases(cond_row.get("condition"), _COND_ALIASES),
-                            npcs, quest_names, quest_types)
-        if parsed:
-            text = parsed.get("text") or ""
-            kind, need = parsed.get("kind") or "", _int(parsed.get("need"))
-            attr_name = parsed.get("attr_name") or ""
-    # 兜底：条件树里偶尔会产出「境界≥9」这种裸 id，必须翻成玩家认识的境界名。
+    # 兜底：把文本里残留的裸境界 id / 层 id 换成玩家认识的名称（复合条件子句同样生效）。
     if text:
         text = re.sub(
-            r"境界\s*[≥＞>]\s*(\d+)",
-            lambda m: "境界 ≥ %s" % (realms.get(m.group(1)) or ("第 %s 阶" % m.group(1))),
+            r"境界\s*([≥＞>≤＜<])\s*(\d+)",
+            lambda m: "境界 %s %s" % (m.group(1), realms.get(m.group(2)) or "未识别境界"),
             text)
         text = re.sub(
-            r"(?:修炼)?层数\s*[≥＞>]\s*(\d+)",
-            lambda m: "修炼层数 ≥ %s" % _layer_text(m.group(1), layer_phases, phase_names),
+            r"(?:修炼)?层数\s*([≥＞>≤＜<])\s*(\d+)",
+            lambda m: "层数 %s %s" % (m.group(1), _layer_text(m.group(2), layer_phases, phase_names)),
             text)
     grey = _plain(grey_text)
-    # 「玩家.探索属性等级(灵机) ≥ 10」比的是等级，不是原始属性值；
-    # 标记出来，扫描时用等级换算，避免界面上出现「当前 784」这种裸经验值。
-    expression = json.dumps(acquire.resolve_aliases(cond_row.get("condition"), _COND_ALIASES),
-                            ensure_ascii=False)
+    expression = json.dumps(resolved, ensure_ascii=False)
     if kind == "attr" and "探索属性等级" in expression:
         gate["level"] = True
-    text = _canonical_gate(kind, need, text, realms, layer_phases, phase_names)
-    # 属性/灵石统一成「体魄 ≥ 5 级 / 灵石 ≥ 100」；游戏灰字有时把选项名混进来
-    # （「强行撞门（体魄≥5级）」），不能直接当任务门槛展示。
-    symbol = {"GE": "≥", "GT": ">", "LT": "<", "EQ": "="}.get(
-        (re.search(r"_(GE|GT|LT|EQ)_(\d+)\s*$", upper) or [None, "GE"])[1], "≥")
-    if kind == "attr" and attr_name and need:
+    symbol = gate.get("op") or "≥"
+    if kind in ("realm", "phase", "layer") and (symbol == "≥" or not gate.get("op")):
+        text = _canonical_gate(kind, need, text, realms, layer_phases, phase_names)
+    elif kind == "attr" and attr_name and need:
         text = ("%s %s %d 级" if gate.get("level") else "%s %s %d") % (attr_name, symbol, need)
     elif kind == "money" and need:
         text = "灵石 %s %d" % (symbol, need)
-    elif kind == "favor" and need:
+    elif kind == "favor" and need and not gate.get("npc"):
         text = "好感 %s %d" % (symbol, need)
+    elif kind == "favor" and need:
+        npc_name = npcs.get(gate.get("npc"), {}).get("name") or "未识别角色"
+        text = "%s好感 %s %d" % (npc_name, symbol, need)
     display = text if text and text != "附加条件" else (grey or text or "附加条件")
     gate.update({"text": display, "alias_text": text, "kind": kind,
                  "need": need, "attr_name": attr_name})
@@ -718,7 +780,7 @@ def build_hongchen(tables):
     quest_names, quest_types = {}, {}
     for row in all_rows:
         qid = _int(row["id"])
-        quest_names[qid] = _plain(row.get("name")) or str(qid)
+        quest_names[qid] = _plain(row.get("name")) or ""
         quest_types[qid] = type_names.get(_int(row.get("type"))) or ""
     cond_option = {}
     for row in _rows(tables.get("tbdialogue")):
@@ -800,14 +862,21 @@ def build_hongchen(tables):
     # 对话挂在哪个任务的 objective 流水上：慕云栖的分支对话 id 不等于任务 id，
     # 必须顺着 activeFlowId 找回所属任务，分支才能接回主线，而不是被当成独立故事线。
     dialogue_owner = {}
+    flow_owner_fallback = {}
     for row in all_rows:
         for obj in row.get("objectives") or []:
             if not isinstance(obj, dict):
                 continue
             for field in ("activeFlowId", "completeFlowId", "submitFlowId", "finishFlowId"):
                 fid = _int(obj.get(field))
+                if not fid:
+                    continue
                 if fid in dialogue_ids:
-                    dialogue_owner.setdefault(fid, _int(row.get("id")))
+                    flow_owner_fallback.setdefault(fid, _int(row.get("id")))
+                for did in _dialogues_in_action((flows.get(fid) or {}).get("action"), dialogue_ids):
+                    dialogue_owner.setdefault(did, _int(row.get("id")))
+    for did, qid in flow_owner_fallback.items():
+        dialogue_owner.setdefault(did, qid)
 
     # 流水接取目标：分支汇合点（例：诚恳道谢/嘴硬反驳 -> 妖风突袭）。
     flow_targets = {}
@@ -850,13 +919,6 @@ def build_hongchen(tables):
                 gate["source"] = "acqCondition"
                 if gate not in gates:
                     gates.append(gate)
-            options = []
-            for option in options_by_dialogue.get(qid) or []:
-                options.append({
-                    "text": option["text"],
-                    "to": [t for t in option["to"] if t != qid and t in raw_by_id],
-                    "gate": option["gate"],
-                })
             # 隐藏的「接取门槛」只是配置里的解锁说明，不当成任务节点展示。
             qname = _plain(row.get("name")) or ""
             if row.get("hidden") and re.search(r"接取门槛|Acceptance Requirements", qname):
@@ -872,7 +934,7 @@ def build_hongchen(tables):
                 "hidden": bool(row.get("hidden")),
                 "acq_source": _int(row.get("acqSource")),
                 "giver": {"id": giver_id, "name": npcs.get(giver_id, {}).get("name", "")} if giver_id else None,
-                "gates": gates, "options": options,
+                "gates": gates, "options": [],
                 "rewards": rewards, "attr_gain": attr_gain,
             })
         by_id = {q["id"]: q for q in line_quests}
@@ -888,9 +950,13 @@ def build_hongchen(tables):
         # 否则整条线会被误判成「可接取」。
         if open_info.get("source") == "triggerExpr" and open_info.get("kind") in (
                 "realm", "phase", "layer", "quest", "favor", "money", "attr"):
-            gate = {"alias": "", "alias_text": open_info["text"], "text": open_info["text"],
-                    "kind": open_info["kind"], "need": open_info.get("need") or 0,
-                    "npc": 0, "attr_name": "", "source": "lineOpen"}
+            gate = {k: open_info[k] for k in ("level", "op", "npc", "quest_mode", "attr_name")
+                    if k in open_info}
+            gate.update({"alias": "", "alias_text": open_info["text"], "text": open_info["text"],
+                         "kind": open_info["kind"], "need": open_info.get("need") or 0,
+                         "source": "lineOpen"})
+            gate.setdefault("npc", 0)
+            gate.setdefault("attr_name", "")
             for q in line_quests:
                 if all(g.get("text") != gate["text"] for g in q["gates"]):
                     q["gates"].append(gate)
@@ -929,6 +995,22 @@ def build_hongchen(tables):
                 if other < qid and len(label) < len(text) and text.startswith(label):
                     best = max(best, other)
             return best
+
+        # 选项挂到所属任务节点：对话 id 不一定等于任务 id（如对话 801370 属于任务 80137、
+        # 对话 86023 由任务 85015 的流水播放），不能只用 options_by_dialogue[qid] 查找。
+        for did, opts in options_by_dialogue.items():
+            owner = did if did in by_id else _anchor(_int(dialogue_owner.get(did)))
+            if owner not in by_id:
+                owner = _similar_parent(did)
+            if owner not in by_id:
+                continue
+            slot = by_id[owner]["options"]
+            for option in opts:
+                entry = {"text": option["text"],
+                         "to": [t for t in option["to"] if t != owner and t in by_id],
+                         "gate": option["gate"]}
+                if entry not in slot:
+                    slot.append(entry)
 
         # 对话分支：同一段对话的多个选项各接取一个任务 => 互斥。
         branch_defs = []
@@ -1092,16 +1174,20 @@ def build_hongchen(tables):
                      for q in all_quests),
         "branches": sum(len(line["branches"]) for line in lines),
     }
-    # 属性值 → 等级换算表：门槛写「体魄≥5级」时要用等级比较，不能拿原始数值硬比。
-    attr_levels = {}
+    # 属性经验 → 等级换算表 + 各等级所需境界（对齐 PlayerModel.GetInteractAttributeLevel）。
+    attr_levels, attr_level_realms = {}, {}
     for row in _rows(tables.get("tbinteractattribute")):
         if not isinstance(row, dict) or row.get("id") is None:
             continue
-        caps = []
+        caps, cap_realms = [], []
         for cfg in row.get("levelConfigs") or []:
             if isinstance(cfg, dict):
-                caps.append(_int(cfg.get("maxExp")))
+                max_exp = _int(cfg.get("maxExp"))
+                cap_realms.append(_int(cfg.get("realmId")))
+                if max_exp > 0:
+                    caps.append(max_exp)
         attr_levels[str(row.get("id"))] = caps
+        attr_level_realms[str(row.get("id"))] = cap_realms
 
     # 灵石 id 按「货币类型 + 名字」派生（同名机关道具不算钱），找不到时回退旧 id。
     item_types = {str(_int(row.get("id"))): (_text(row.get("typeName")) or _text(row.get("name")) or "")
@@ -1136,6 +1222,7 @@ def build_hongchen(tables):
         "realms": realms, "phases": realm_phases, "phase_names": phase_names,
         "layer_phases": layer_phases, "phase_order": phase_order, "layer_phase": layer_phase,
         "attr_levels": attr_levels,
+        "attr_level_realms": attr_level_realms,
         "currency": currency,
         "done_states": list(DONE_STATES), "doing_states": list(DOING_STATES),
     }

@@ -11,22 +11,26 @@ if(!TABS.some(item=>item[0]===tab))tab='overview';
 let filters=Object.assign({},FILTER_DEFAULTS,store.get(FILTER_KEY,{}));
 let compareIds=[],compareOpen=false;
 let buildCoreIds=[],buildArtIds=[],buildResIds=[],buildQuery='',buildInit=false;
-let resFilter='all';
+let resFilter='all',resQuery='';
 let root=null;
 
 function M(){const payload=DATA.modules.martial||{};return payload.rows||null}
 function rowsOf(m,key){return (m&&m[key])||[]}
-function tierName(m,tier){
+function rawTierName(m,tier){
  const start=(m.tier_phase||{})[String(tier)];
- return (start&&(m.phases||{})[String(start)])||(m.phases||{})[String(tier)]||('境界 '+tier);
+ return (start&&(m.phases||{})[String(start)])||(m.phases||{})[String(tier)]||'';
 }
+function tierName(m,tier){return rawTierName(m,tier)||'未识别境界'}
 function elementName(m,value){return (m.elements||{})[String(value)]||'待识别'}
 function sectName(m,value){
  if(!value)return '通用';
  const sect=(m.sects||[]).find(item=>String(item.id)===String(value));
- return sect?sect.name:('门派 '+value);
+ return sect&&sect.name?sect.name:'未识别门派';
 }
-function itemName(m,book){return ((m.names||{}).item||{})[String(book)]||('卷册 '+book)}
+function itemName(m,book){return ((m.names||{}).item||{})[String(book)]||''}
+function rawHtml(text){return text?`<span data-loc="raw">${esc(text)}</span>`:''}
+function rawOr(text,fallback){return text?rawHtml(text):esc(fallback)}
+function routesHtml(routes){const list=(routes||[]).filter(Boolean);return list.length?list.map(rawHtml).join('、'):esc('—')}
 function intimacyLabel(m,need){
  let name='';
  for(const tier of (m.intimacy||[])){
@@ -44,10 +48,15 @@ function shopsText(shops){
 function teachText(m,teach){
  if(!teach)return '无记录';
  const label=intimacyLabel(m,teach.affinity);
- return `${esc(tierName(m,teach.realm))} · 好感 ${esc(teach.affinity)}${label?'（'+esc(label)+'）':''} · 消耗 ${esc(teach.cost)}`;
+ return `${rawOr(rawTierName(m,teach.realm),'未识别境界')} · 好感 ${esc(teach.affinity)}${label?'（'+rawHtml(label)+'）':''} · 消耗 ${esc(teach.cost)}`;
 }
 function comprehendText(comprehend){
  return comprehend?`${esc(comprehend.time)} 分钟 · 上限 ${esc(comprehend.limit)}`:'无记录';
+}
+function buildLimits(m){
+ const l=m.limits||{},st=m.stats||{};
+ const num=(a,b)=>Number(a)>0?Number(a):(Number(b)>0?Number(b):0);
+ return {core:num(l.core,st.core_total)||3,art:num(l.core_art,0)||4,res:num(l.resonance,st.resonance_total)||4};
 }
 
 function init(){
@@ -149,16 +158,16 @@ function overviewHtml(m){
   const cells=(slot.cells||[]).map(cell=>{
    if(cell.empty)return '<div class="martial-cell empty"><span class="martial-cell-name">空</span><span class="badge martial-state off">待补</span></div>';
    const art=(m.arts||[]).find(item=>Number(item.id)===Number(cell.skill_id))||{};
-   return `<button type="button" class="martial-cell" data-target-kind="art" data-target-id="${esc(cell.skill_id)}"><span class="martial-cell-name">${esc(cell.name||'功法 '+cell.skill_id)}</span>${stateBadge(art.state)}<span class="martial-cell-meta">${esc(cell.element_name)} · ${esc(cell.tier_name)}</span></button>`;
-  }).join('');
-  if(slot.empty)return `<article class="martial-slot" id="martial-core-slot-${esc(slot.slot)}"><div class="martial-slot-head"><span class="martial-slot-no">槽位 ${esc(slot.slot)}</span><span class="badge martial-state off">空槽</span></div><div class="martial-cells">${cells||'<div class="muted">未配置功法格</div>'}</div></article>`;
-  return `<article class="martial-slot" id="martial-core-${esc(slot.core_id)}"><div class="martial-slot-head"><span class="martial-slot-no">槽位 ${esc(slot.slot)}</span><span class="martial-slot-name">${esc(slot.name)}</span><span class="badge">${esc(slot.element_name)}</span><span class="badge">${esc(slot.tier_name)}</span></div><div class="martial-cells">${cells||'<div class="muted">未配置功法格</div>'}</div></article>`;
+    return `<button type="button" class="martial-cell" data-target-kind="art" data-target-id="${esc(cell.skill_id)}"><span class="martial-cell-name">${rawOr(cell.name,'未识别功法')}</span>${stateBadge(art.state)}<span class="martial-cell-meta">${esc(cell.element_name)} · ${esc(cell.tier_name)}</span></button>`;
+   }).join('');
+   if(slot.empty)return `<article class="martial-slot" id="martial-core-slot-${esc(slot.slot)}"><div class="martial-slot-head"><span class="martial-slot-no">槽位 ${esc(slot.slot)}</span><span class="badge martial-state off">空槽</span></div><div class="martial-cells">${cells||'<div class="muted">未配置功法格</div>'}</div></article>`;
+   return `<article class="martial-slot" id="martial-core-${esc(slot.core_id)}"><div class="martial-slot-head"><span class="martial-slot-no">槽位 ${esc(slot.slot)}</span><span class="martial-slot-name" data-loc="raw">${esc(slot.name)}</span><span class="badge">${esc(slot.element_name)}</span><span class="badge">${esc(slot.tier_name)}</span></div><div class="martial-cells">${cells||'<div class="muted">未配置功法格</div>'}</div></article>`;
  }).join('')}</div>`:'<div class="empty" id="martial-core-slots">存档未记录心法槽（旧存档或尚未装配）</div>';
  const support=equip.support_slots||[];
  const supportHtml=!equip.support_recorded
   ? '<div class="empty" id="martial-resonance-slots">存档未记录共鸣槽（旧存档）</div>'
   : `<div class="martial-resonance-grid" id="martial-resonance-slots">${support.map(slot=>`<div class="martial-resonance${slot.empty?' empty':''}"><span class="martial-resonance-no">${esc(Number(slot.slot)+1)}</span><span class="martial-resonance-name">${slot.empty?'空':esc(slot.name)}</span>${slot.empty?'':`<span class="badge">${esc(slot.element_name)}</span>`}</div>`).join('')}</div>`;
- const diagnosis=(m.diagnosis||[]).map(item=>`<button type="button" class="martial-diag ${LEVEL_CLASS[item.level]||'info'}" data-target-kind="${esc((item.target||{}).kind||'')}" data-target-id="${esc((item.target||{}).id||0)}"><span class="martial-diag-lv">${esc(item.level_name||'')}</span><span class="martial-diag-text">${esc(item.text)}</span><span class="martial-diag-id">${esc(item.id)}</span></button>`).join('');
+  const diagnosis=(m.diagnosis||[]).map(item=>`<button type="button" class="martial-diag ${LEVEL_CLASS[item.level]||'info'}" data-target-kind="${esc((item.target||{}).kind||'')}" data-target-id="${esc((item.target||{}).id||0)}"><span class="martial-diag-lv">${esc(item.level_name||'')}</span><span class="martial-diag-text">${esc(item.text)}</span></button>`).join('');
  const notes=(m.warnings||[]).length?`<details class="martial-note" id="martial-note"><summary>数据说明（${(m.warnings||[]).length}）</summary><div>${(m.warnings||[]).map(esc).join('<br>')}${((m.catalog_stats||{}).excluded||[]).length?`<br>已排除：${((m.catalog_stats||{}).excluded||[]).map(item=>esc((item.name||'未识别心法')+'：'+item.reason)).join('；')}`:''}</div></details>`:'';
  const plans=(m.plans||[]).map(item=>planCard(item)).join('');
  const schools=(m.schools||[]).map(item=>schoolCard(item)).join('');
@@ -278,8 +287,8 @@ function bindFilters(m,kind){
 function matches(row,kind){
  const q=filters.q.trim().toLowerCase();
  if(q){
-  const text=[row.name,row.desc,row.sect_name,row.element_name,row.tier_name,row.stack,row.source,row.desc]
-   .concat((row.tiers||[]).map(item=>`${item.name} ${item.desc}`)).join(' ').toLowerCase();
+   const text=[row.name,row.desc,row.sect_name,row.element_name,row.tier_name,row.stack,row.source,(row.routes||[]).join(' ')]
+    .concat((row.tiers||[]).map(item=>`${item.name} ${item.desc}`)).join(' ').toLowerCase();
   if(!text.includes(q))return false;
  }
  if(filters.sect&&String(row.sect)!==filters.sect)return false;
@@ -298,28 +307,31 @@ function coreListHtml(m){
 
 function coreCard(m,row){
  const tiers=(row.tiers||[]).length
-  ? `<table class="martial-tiers"><thead><tr><th>需求</th><th>真意</th><th>效果</th></tr></thead><tbody>${row.tiers.map(item=>`<tr><td class="martial-need">${esc(item.need)} ${esc(row.unit)}</td><td>${esc(item.name||'—')}</td><td>${esc(item.desc||'—')}</td></tr>`).join('')}</tbody></table>`
+  ? `<table class="martial-tiers"><thead><tr><th>需求</th><th>真意</th><th>效果</th></tr></thead><tbody>${row.tiers.map(item=>`<tr><td class="martial-need">${esc(item.need)} ${esc(row.unit)}</td><td>${rawOr(item.name,'—')}</td><td>${rawOr(item.desc,'—')}</td></tr>`).join('')}</tbody></table>`
   : '<div class="muted">无真意档位</div>';
  const init=(row.init_arts||[]).length
-  ? row.init_arts.map(item=>`<span class="martial-chip">${esc(item.name)}${item.book?'':'<i>入门</i>'}</span>`).join('')
+  ? row.init_arts.map(item=>`<span class="martial-chip">${rawOr(item.name,'未识别功法')}${item.book?'':'<i>入门</i>'}</span>`).join('')
   : '—';
  const same=(row.same_name||[]).length
-  ? `<div class="martial-same-block"><div class="martial-label">同名不同境界</div>${row.same_name.map(item=>`<div class="martial-same"><b>${esc(item.tier_name)}版</b> ${esc(item.desc||'—')}</div>`).join('')}<div class="martial-same-note">只做原文对照，不推断升阶关系。</div></div>`
+  ? `<div class="martial-same-block"><div class="martial-label">同名不同境界</div>${row.same_name.map(item=>`<div class="martial-same"><b>${esc(item.tier_name)}版</b> ${rawOr(item.desc,'—')}</div>`).join('')}<div class="martial-same-note">只做原文对照，不推断升阶关系。</div></div>`
   : '';
+ const shopNames=(row.shops||[]).map(item=>item.name).filter(Boolean).join('、');
  return `<details class="martial-card" id="mc-${esc(row.id)}"><summary>
-   <span class="martial-name">${esc(row.name)}</span>
+   <span class="martial-name" data-loc="raw">${esc(row.name)}</span>
    <span class="badge">${esc(row.sect_name)}</span><span class="badge">${esc(row.element_name)}</span><span class="badge">${esc(row.tier_name)}</span>
    ${stateBadge(row.state)}${sourceBadge(row.source)}
   </summary><div class="martial-body">
-   <div class="martial-desc">${esc(row.desc||'暂无说明')}</div>
+   <div class="martial-desc">${rawOr(row.desc,'暂无说明')}</div>
    <div class="martial-cols">
     <div class="martial-block"><div class="martial-label">心法真意（${esc(row.stack||'层数')}）</div>${tiers}</div>
     <div class="martial-block"><div class="martial-label">基础信息</div>
+     <div class="martial-line"><b>功法格数</b><span>${esc(row.slots||'—')}</span></div>
      <div class="martial-line"><b>初始功法</b>${init}</div>
-     <div class="martial-line"><b>卷册</b>${row.book?`${esc(itemName(m,row.book))}（${priceText(row.price)}）`:'无卷册'}</div>
-     <div class="martial-line"><b>请教</b>${teachText(m,row.teach)}</div>
-     <div class="martial-line"><b>参悟</b>${comprehendText(row.comprehend)}</div>
-     <div class="martial-line"><b>货架</b>${esc(shopsText(row.shops))}</div>
+     <div class="martial-line"><b>卷册</b>${row.book?`${rawOr(itemName(m,row.book),'未识别物品')}（${priceText(row.price)}）`:'无卷册'}</div>
+     <div class="martial-line"><b>获取途径</b>${routesHtml(row.routes)}</div>
+     <div class="martial-line"><b>请教</b>${row.teach?teachText(m,row.teach):'无记录'}</div>
+     <div class="martial-line"><b>参悟</b><span>${comprehendText(row.comprehend)}</span></div>
+     <div class="martial-line"><b>货架</b>${shopNames?rawHtml(shopNames):esc('—')}</div>
     </div>
    </div>${same}
   </div></details>`;
@@ -333,26 +345,28 @@ function artsListHtml(m){
 
 function artCard(m,row){
  const costs=(row.costs||[]).filter(item=>Number(item.value)).map(item=>item.value);
- const owners=(row.init_of||[]).map(item=>item.name).join('、');
+ const owners=(row.init_of||[]).map(item=>item.name).filter(Boolean).join('、');
+ const shopNames=(row.shops||[]).map(item=>item.name).filter(Boolean).join('、');
  return `<details class="martial-art" id="ma-${esc(row.id)}"><summary>
-   <span class="martial-name">${esc(row.name)}</span>
+   <span class="martial-name" data-loc="raw">${esc(row.name)}</span>
    <span class="badge">${esc(row.sect_name)}</span><span class="badge">${esc(row.element_name)}</span><span class="badge">${esc(row.tier_name)}</span>
    ${stateBadge(row.state)}${sourceBadge(row.source)}
    <label class="martial-pick"><input type="checkbox" data-cmp="${esc(row.id)}"${compareIds.includes(String(row.id))?' checked':''}><span>对比</span></label>
    <span class="martial-price">${priceText(row.price)}</span>
   </summary><div class="martial-body">
-   <div class="martial-desc">${esc(row.desc||'暂无说明')}</div>
+   <div class="martial-desc">${rawOr(row.desc,'暂无说明')}</div>
    <div class="martial-cols">
     <div class="martial-block"><div class="martial-label">获取</div>
-     <div class="martial-line"><b>卷册</b>${row.book?`${esc(itemName(m,row.book))}（${priceText(row.price)}）`:'无卷册'}</div>
-     <div class="martial-line"><b>货架</b>${esc(shopsText(row.shops))}</div>
+     <div class="martial-line"><b>卷册</b>${row.book?`${rawOr(itemName(m,row.book),'未识别物品')}（${priceText(row.price)}）`:'无卷册'}</div>
+     <div class="martial-line"><b>获取途径</b>${routesHtml(row.routes)}</div>
+     <div class="martial-line"><b>货架</b>${shopNames?rawHtml(shopNames):esc('—')}</div>
      <div class="martial-line"><b>请教</b>${row.teach&&row.teach.visible?teachText(m,row.teach):'无记录'}</div>
-     <div class="martial-line"><b>入门自带</b>${owners?esc(owners):'—'}</div>
+     <div class="martial-line"><b>入门自带</b>${owners?rawHtml(owners):esc('—')}</div>
     </div>
     <div class="martial-block"><div class="martial-label">基础信息</div>
-     <div class="martial-line"><b>参悟</b>${comprehendText(row.comprehend)}</div>
-     <div class="martial-line"><b>消耗</b>${costs.length?esc(costs.join(' / ')):'—'}</div>
-     <div class="martial-line"><b>状态</b>${esc(row.state)}${row.in_bag?' · 卷册在包':''}</div>
+     <div class="martial-line"><b>参悟</b><span>${comprehendText(row.comprehend)}</span></div>
+     <div class="martial-line"><b>消耗</b><span>${costs.length?esc(costs.join(' / ')):'—'}</span></div>
+     <div class="martial-line"><b>状态</b><span>${esc(row.state)}${row.in_bag?' · 卷册在包':''}</span></div>
     </div>
    </div>
   </div></details>`;
@@ -413,15 +427,15 @@ function compareBar(m,hint){
 
 function compareTable(rows){
  const metrics=[
-  ['门派',row=>esc(row.sect_name||'—')],
-  ['元素',row=>esc(row.element_name||'—')],
-  ['境界',row=>esc(row.tier_name||'—')],
+  ['门派',row=>rawOr(row.sect_name,'—')],
+  ['元素',row=>rawOr(row.element_name,'—')],
+  ['境界',row=>rawOr(row.tier_name,'—')],
   ['状态',row=>stateBadge(row.state)],
   ['来源',row=>esc(row.source||'—')],
   ['价格',row=>priceText(row.price)],
   ['消耗',row=>{const list=(row.costs||[]).map(item=>Number(item.value)).filter(Boolean);return list.length?esc(list.join(' / ')):'—'}],
   ['原文数值',row=>esc(percentText(row.desc))],
-  ['效果原文',row=>`<span class="martial-compare-desc">${esc(row.desc||'—')}</span>`],
+  ['效果原文',row=>`<span class="martial-compare-desc">${rawOr(row.desc,'—')}</span>`],
   ['参悟',row=>esc(comprehendText(row.comprehend))],
  ];
  return `<div class="martial-compare-wrap"><table class="martial-compare"><thead><tr><th>维度</th>${rows.map(row=>`<th><button type="button" class="martial-link" data-target-kind="art" data-target-id="${esc(row.id)}">${esc(row.name)}</button></th>`).join('')}</tr></thead><tbody>${metrics.map(item=>`<tr><th>${esc(item[0])}</th>${rows.map(row=>`<td>${item[1](row)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
@@ -429,18 +443,18 @@ function compareTable(rows){
 }
 
 function buildTab(m){
- const cap=Math.max(1,Number((m.stats||{}).resonance_total)||4);
- return `<div class="martial-build-hint">顺序：先定心法（决定元素与真意档位）→ 选共鸣（检查「携带 X 系心法」条件）→ 最后补功法。</div>
+ const caps=buildLimits(m);
+ return `<div class="martial-build-hint">顺序：先定心法（决定元素与真意档位）→ 选共鸣（检查「携带 X 系心法」条件）→ 最后补功法。功法栏为搭配试算样本，各心法独立功法格以心法配置格数为准。</div>
  <div class="martial-builder">
   <div class="martial-build-picks">
-   <div class="martial-build-sec"><div class="martial-label">1. 心法 <span id="martial-build-core-count">0/3</span></div>
+   <div class="martial-build-sec"><div class="martial-label">1. 心法 <span id="martial-build-core-count">0/${esc(caps.core)}</span></div>
     <div class="martial-build-actions"><button type="button" class="martial-compare-btn" id="martial-build-auto">按共鸣条件补心法</button><button type="button" class="martial-compare-clear" id="martial-build-current">读取当前配装</button><button type="button" class="martial-compare-clear" id="martial-build-reset">清空</button></div>
     <div class="martial-build-list" id="martial-build-cores"></div>
    </div>
-   <div class="martial-build-sec"><div class="martial-label">2. 共鸣 <span id="martial-build-res-count">0/${esc(cap)}</span></div>
+   <div class="martial-build-sec"><div class="martial-label">2. 共鸣 <span id="martial-build-res-count">0/${esc(caps.res)}</span></div>
     <div class="martial-build-list" id="martial-build-res"></div>
    </div>
-   <div class="martial-build-sec"><div class="martial-label">3. 功法 <span id="martial-build-count">0/4</span></div>
+   <div class="martial-build-sec"><div class="martial-label">3. 功法 <span id="martial-build-count">0/${esc(caps.art)}</span></div>
     <input class="martial-build-search" id="martial-build-search" placeholder="搜索功法名、门派、元素">
     <div class="martial-build-list" id="martial-build-arts"></div>
    </div>
@@ -467,20 +481,36 @@ function coreTierInfo(m,core){
  return {points:points,unlocked:unlocked,total:tiers.length,next:next};
 }
 
-function sameCore(row,core){
- if(!core)return false;
- const sect=!Number(core.sect)||Number(row.sect)===Number(core.sect);
- const elem=!Number(core.element)||Number(row.element)===Number(core.element);
- const tier=!Number(core.tier)||Number(row.tier)===Number(core.tier);
- return sect&&elem&&tier;
+function tierCompatible(core,art){
+ const ct=Number(core.tier)||0,at=Number(art.tier)||0;
+ if(!ct||!at)return true;
+ if(at>ct)return false;
+ return !(ct<=3&&at<ct);
 }
 
-function coreMatchRank(row,core){
+function seriesCompatible(core,art,m){
+ if(core.companion===undefined||art.companion===undefined||!m.exclusive_series)return null;
+ const cc=Number(core.companion)||0,ac=Number(art.companion)||0;
+ const excl=m.exclusive_series.map(Number);
+ if(excl.includes(ac))return Number(core.id)===ac&&cc===ac;
+ return cc<=0||cc===ac;
+}
+
+function sameCore(m,row,core){
+ if(!core)return false;
+ const elem=!Number(core.element)||Number(row.element)===Number(core.element);
+ const sc=seriesCompatible(core,row,m);
+ const series=sc===null?(!Number(core.sect)||Number(row.sect)===Number(core.sect)):sc;
+ return elem&&tierCompatible(core,row)&&series;
+}
+
+function coreMatchRank(m,row,core){
  if(!core)return 3;
  let rank=0;
- if(Number(core.sect)&&Number(row.sect)!==Number(core.sect))rank+=2;
- if(Number(core.element)&&Number(row.element)!==Number(core.element))rank+=1;
- if(Number(core.tier)&&Number(row.tier)!==Number(core.tier))rank+=1;
+ if(Number(core.element)&&Number(row.element)!==Number(core.element))rank+=2;
+ if(!tierCompatible(core,row))rank+=1;
+ const sc=seriesCompatible(core,row,m);
+ if(sc===false||(sc===null&&Number(core.sect)&&Number(row.sect)!==Number(core.sect)))rank+=1;
  return rank;
 }
 
@@ -489,15 +519,28 @@ function elementIdByName(m,name){
  return hit?Number(hit):0;
 }
 
+function regexEsc(s){return String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}
+
 function resonanceCondition(m,row){
  const text=String(row.desc||'');
- const hit=text.match(/携带((?:炼气|筑基|结丹|元婴|化神|炼虚|合体|大乘)(?:或(?:炼气|筑基|结丹|元婴|化神|炼虚|合体|大乘))*)?\s*([金木水火土])系心法/);
- if(hit){
-  return {text:hit[0],element:elementIdByName(m,hit[2]),need:hit[2],realms:hit[1]?hit[1].split('或'):[],kind:'carry'};
- }
- const tag=text.match(/【([金木水火土])[^】]*?([金木水火土])】/);
- if(tag&&tag[1]!==tag[2]){
-  return {text:tag[0],element:elementIdByName(m,tag[2]),need:tag[2],realms:[],from:tag[1],kind:'synergy'};
+ // 境界与元素名称均从快照动态派生，避免游戏新增境界/元素后正则漏配。
+ const realmSet=new Set();
+ Object.keys(m.realms||{}).filter(k=>Number(k)>0).forEach(k=>{
+  const name=String(m.realms[k]||'').trim();
+  if(name){realmSet.add(name);if(name.endsWith('期'))realmSet.add(name.slice(0,-1));}
+ });
+ const realms=Array.from(realmSet).sort((a,b)=>b.length-a.length).map(regexEsc);
+ const els=Object.keys(m.elements||{}).filter(k=>Number(k)!==0).map(k=>m.elements[k]).filter(Boolean).sort((a,b)=>b.length-a.length).map(regexEsc);
+ if(els.length){
+  const hit=text.match(new RegExp('携带((?:'+realms.join('|')+')(?:或(?:'+realms.join('|')+'))*)?\\s*('+els.join('|')+')系心法'));
+  if(hit){
+   const short=s=>String(s).replace(/期$/,'');
+   return {text:hit[0],element:elementIdByName(m,hit[2]),need:hit[2],realms:hit[1]?hit[1].split('或').map(short):[],kind:'carry'};
+  }
+  const tag=text.match(new RegExp('【('+els.join('|')+')[^】]*?('+els.join('|')+')】'));
+  if(tag&&tag[1]!==tag[2]){
+   return {text:tag[0],element:elementIdByName(m,tag[2]),need:tag[2],realms:[],from:tag[1],kind:'synergy'};
+  }
  }
  if(text.includes('当前选中心法同系')){
   return {text:'当前选中心法同系',element:0,need:'',realms:[],kind:'follower'};
@@ -515,18 +558,19 @@ function condLabel(cond){
 function conditionMet(cores,cond){
  if(!cond)return false;
  if(cond.kind==='follower')return cores.length>0;
+ const short=s=>String(s||'').replace(/期$/,'');
  return cores.some(core=>Number(core.element)===Number(cond.element)
-  &&(!cond.realms.length||cond.realms.some(realm=>String(core.tier_name||'').startsWith(realm))));
+  &&(!cond.realms.length||cond.realms.some(realm=>short(core.tier_name).startsWith(short(realm)))));
 }
 
 function loadCurrentBuild(m){
- const equip=m.equip||{};
- buildCoreIds=(equip.slots||[]).map(slot=>slot.core_id?String(slot.core_id):'').filter(Boolean).slice(0,3);
+ const equip=m.equip||{},caps=buildLimits(m);
+ buildCoreIds=(equip.slots||[]).map(slot=>slot.core_id?String(slot.core_id):'').filter(Boolean).slice(0,caps.core);
  buildArtIds=[];
  (equip.slots||[]).forEach(slot=>(slot.cells||[]).forEach(cell=>{
-  if(cell.skill_id&&buildArtIds.length<4)buildArtIds.push(String(cell.skill_id));
+  if(cell.skill_id&&buildArtIds.length<caps.art&&!buildArtIds.includes(String(cell.skill_id)))buildArtIds.push(String(cell.skill_id));
  }));
- buildResIds=(equip.support_slots||[]).map(slot=>slot.skill_id?String(slot.skill_id):'').filter(Boolean).slice(0,4);
+ buildResIds=(equip.support_slots||[]).map(slot=>slot.skill_id?String(slot.skill_id):'').filter(Boolean).slice(0,caps.res);
 }
 
 function bindBuild(m){
@@ -543,16 +587,17 @@ function bindBuild(m){
 function syncBuild(m){renderCoreList(m);renderBuildRes(m);renderBuildArts(m);renderBuildResult(m)}
 
 function updateBuildCount(m){
- const cap=Math.max(1,Number((m.stats||{}).resonance_total)||4);
+ const caps=buildLimits(m);
  const cores=$('martial-build-core-count'),arts=$('martial-build-count'),res=$('martial-build-res-count');
- if(cores)cores.textContent=`${buildCoreIds.length}/3`;
- if(arts)arts.textContent=`${buildArtIds.length}/4`;
- if(res)res.textContent=`${buildResIds.length}/${cap}`;
+ if(cores)cores.textContent=`${buildCoreIds.length}/${caps.core}`;
+ if(arts)arts.textContent=`${buildArtIds.length}/${caps.art}`;
+ if(res)res.textContent=`${buildResIds.length}/${caps.res}`;
 }
 
 function renderCoreList(m){
  const box=$('martial-build-cores');
  if(!box)return;
+ const cap=buildLimits(m).core;
  const rows=rowsOf(m,'core_passives').slice().sort((a,b)=>
   (buildCoreIds.includes(String(b.id))?0:1)-(buildCoreIds.includes(String(a.id))?0:1)
   ||Number(a.sect)-Number(b.sect)||Number(a.tier)-Number(b.tier)||Number(a.id)-Number(b.id));
@@ -562,8 +607,8 @@ function renderCoreList(m){
  }).join('');
  box.querySelectorAll('[data-build-core]').forEach(node=>node.addEventListener('change',()=>{
   const id=String(node.dataset.buildCore);
-  if(node.checked){
-   if(buildCoreIds.length>=3){node.checked=false;return}
+   if(node.checked){
+    if(buildCoreIds.length>=cap){node.checked=false;return}
    buildCoreIds.push(id);
   }else{
    buildCoreIds=buildCoreIds.filter(item=>item!==id);
@@ -576,7 +621,7 @@ function renderCoreList(m){
 function renderBuildRes(m){
  const box=$('martial-build-res');
  if(!box)return;
- const cap=Math.max(1,Number((m.stats||{}).resonance_total)||4);
+ const cap=buildLimits(m).res;
  const rows=rowsOf(m,'resonance');
  box.innerHTML=rows.length?rows.map(row=>{
   const cond=resonanceCondition(m,row);
@@ -598,22 +643,23 @@ function renderBuildRes(m){
 function renderBuildArts(m){
  const box=$('martial-build-arts');
  if(!box)return;
+ const cap=buildLimits(m).art;
  const cores=buildCores(m);
  const q=buildQuery.trim().toLowerCase();
  let rows=rowsOf(m,'arts');
  if(q)rows=rows.filter(row=>[row.name,row.sect_name,row.element_name,row.tier_name].join(' ').toLowerCase().includes(q));
  rows=rows.slice().sort((a,b)=>{
-  const rank=row=>cores.length?Math.min.apply(null,cores.map(core=>coreMatchRank(row,core))):3;
+  const rank=row=>cores.length?Math.min.apply(null,cores.map(core=>coreMatchRank(m,row,core))):3;
   return rank(a)-rank(b)||((a.state==='尚未获得')?1:0)-((b.state==='尚未获得')?1:0)||Number(a.id)-Number(b.id);
  });
  box.innerHTML=rows.length?rows.map(row=>{
-  const matched=cores.some(core=>sameCore(row,core));
+  const matched=cores.some(core=>sameCore(m,row,core));
   return `<label class="martial-build-row${matched?' match':''}"><input type="checkbox" data-build-art="${esc(row.id)}"${buildArtIds.includes(String(row.id))?' checked':''}><span class="martial-build-name">${esc(row.name)}</span><span class="badge">${esc(row.sect_name)}</span><span class="badge">${esc(row.element_name)}</span><span class="badge">${esc(row.tier_name)}</span>${stateBadge(row.state)}</label>`;
  }).join(''):'<div class="muted">没有匹配的功法</div>';
  box.querySelectorAll('[data-build-art]').forEach(node=>node.addEventListener('change',()=>{
   const id=String(node.dataset.buildArt);
   if(node.checked){
-   if(buildArtIds.length>=4){node.checked=false;return}
+   if(buildArtIds.length>=cap){node.checked=false;return}
    buildArtIds.push(id);
   }else{
    buildArtIds=buildArtIds.filter(item=>item!==id);
@@ -625,6 +671,7 @@ function renderBuildArts(m){
 
 function autoBuild(m){
  const all=rowsOf(m,'core_passives');
+ const coreCap=buildLimits(m).core;
  const chosen=buildCores(m);
  const wanted=[];
  buildRes(m).forEach(row=>{
@@ -632,7 +679,7 @@ function autoBuild(m){
   if(cond&&!conditionMet(chosen,cond)&&!wanted.includes(cond.element))wanted.push(cond.element);
  });
  wanted.forEach(element=>{
-  if(buildCoreIds.length>=3)return;
+  if(buildCoreIds.length>=coreCap)return;
   const pick=all.filter(row=>Number(row.element)===Number(element)&&!buildCoreIds.includes(String(row.id)))
    .sort((a,b)=>((a.state==='尚未获得')?1:0)-((b.state==='尚未获得')?1:0)||Number(b.tier)-Number(a.tier))[0];
   if(pick)buildCoreIds.push(String(pick.id));
@@ -651,7 +698,7 @@ function renderBuildResult(m){
 }
 
 function buildResultHtml(m){
- const cores=buildCores(m),res=buildRes(m),arts=buildArts(m);
+ const cores=buildCores(m),res=buildRes(m),arts=buildArts(m),caps=buildLimits(m);
  const tierTotal=cores.reduce((sum,core)=>sum+(core.tiers||[]).length,0);
  const tierUnlocked=cores.reduce((sum,core)=>sum+coreTierInfo(m,core).unlocked,0);
  const conds=res.map(row=>({row:row,cond:resonanceCondition(m,row)}));
@@ -659,10 +706,10 @@ function buildResultHtml(m){
  const met=conds.filter(item=>item.cond&&conditionMet(cores,item.cond)).length;
  const issues=[];
  cores.forEach(core=>{if(core.state==='尚未获得')issues.push(`「${core.name}」尚未获得，当前只是试算`)});
- if(cores.length<3)issues.push(`心法 ${cores.length}/3`);
- if(res.length<4)issues.push(`共鸣 ${res.length}/4`);
- if(arts.length<4)issues.push(`功法 ${arts.length}/4`);
- const unmatched=arts.filter(row=>!cores.some(core=>sameCore(row,core)));
+ if(cores.length<caps.core)issues.push(`心法 ${cores.length}/${caps.core}`);
+ if(res.length<caps.res)issues.push(`共鸣 ${res.length}/${caps.res}`);
+ if(arts.length<caps.art)issues.push(`功法 ${arts.length}/${caps.art}`);
+ const unmatched=arts.filter(row=>!cores.some(core=>sameCore(m,row,core)));
  if(unmatched.length)issues.push(`${unmatched.length} 本功法没有匹配的心法：${unmatched.map(row=>row.name).join('、')}`);
  conds.filter(item=>item.cond&&!conditionMet(cores,item.cond)).forEach(item=>{
   issues.push(`共鸣「${item.row.name}」${condLabel(item.cond)}，当前未满足`);
@@ -682,15 +729,15 @@ function buildResultHtml(m){
   return `<div class="martial-build-cond ${ok?'ok':'warn'}"><b>${esc(item.row.name)}</b><span class="badge">${esc(item.row.element_name)}</span><span class="badge">${esc(condLabel(item.cond))}</span><span class="martial-build-cond-state">${ok?'已满足':(item.cond?'未满足':'无需满足')}</span></div>`;
  }).join(''):'<div class="muted">还没选共鸣</div>';
  const artRows=arts.length?arts.map(row=>{
-  const matches=cores.filter(core=>sameCore(row,core));
+  const matches=cores.filter(core=>sameCore(m,row,core));
   return `<div class="martial-build-cond ${matches.length?'ok':'warn'}"><b>${esc(row.name)}</b><span class="badge">${esc(row.element_name)}</span><span class="badge">${esc(row.tier_name)}</span>${matches.length?`<span class="martial-build-cond-state">匹配 ${esc(matches.map(core=>core.name).join('、'))}</span>`:'<span class="martial-build-cond-state">无心法匹配</span>'}</div>`;
  }).join(''):'<div class="muted">还没选功法</div>';
  return `<div class="martial-build-summary ${issues.length?'warn':'ok'}">
    <div class="martial-build-conclusion">${issues.length?`有 ${issues.length} 项待处理`:'心法、共鸣、功法结构完整'}</div>
    <div class="martial-build-metrics">
-    <div><b>${cores.length}/3</b><span>心法</span></div>
-    <div><b>${res.length}/4</b><span>共鸣</span></div>
-    <div><b>${arts.length}/4</b><span>功法</span></div>
+    <div><b>${cores.length}/${caps.core}</b><span>心法</span></div>
+    <div><b>${res.length}/${caps.res}</b><span>共鸣</span></div>
+    <div><b>${arts.length}/${caps.art}</b><span>功法</span></div>
     <div><b>${tierUnlocked}/${tierTotal||0}</b><span>真意档位</span></div>
     <div><b>${met}/${known||0}</b><span>共鸣条件</span></div>
    </div>
@@ -749,37 +796,56 @@ function traitsHtml(row){
  const items=list.map(tr=>{
   const okText=row.learned?'已解锁':'条件已达成';
   const st=tr.unlocked===true?resTag(okText,'ok'):tr.unlocked===false?resTag('未达成','muted'):resTag('进度未记录','muted');
-  const cond=tr.unlock_name?`对方达到「${esc(tr.unlock_name)}」`: '按对方境界进度解锁';
-  return `<div class="martial-trait"><div class="martial-trait-head"><b>${esc(tr.unlock_name||tr.name||'未识别档位')}</b>${st}<span class="martial-trait-cond">${cond}</span></div><div class="martial-trait-desc">${esc(tr.desc||tr.name||'')}</div></div>`;
+  const cond=tr.unlock_name?`对方达到「${rawHtml(tr.unlock_name)}」`:'按对方境界进度解锁';
+  return `<div class="martial-trait"><div class="martial-trait-head"><b>${rawOr(tr.unlock_name||tr.name,'未识别档位')}</b>${st}<span class="martial-trait-cond">${cond}</span></div><div class="martial-trait-desc">${rawOr(tr.desc||tr.name,'暂无说明')}</div></div>`;
  }).join('');
  const title=row.learned?`共鸣词条 ${done}/${list.length} 已解锁`:`词条条件已达成 ${done}/${list.length}`;
- return `<details class="martial-traits"><summary>${title}<span class="martial-trait-cond">（随「${esc(row.npc_name||'归属角色')}」境界提升解锁）</span></summary>${items}</details>`;
+ return `<details class="martial-traits"><summary>${title}<span class="martial-trait-cond">（随「${row.npc_name?rawHtml(row.npc_name):'归属角色'}」境界提升解锁）</span></summary>${items}</details>`;
 }
 
 function resonanceCardHtml(row){
  const badges=`<span class="badge">${esc(row.element_name)}</span>${stateBadge(row.res_state||row.state)}`;
+ const desc=`<div class="martial-desc">${rawOr(row.desc,'暂无说明')}</div>`;
  let body='';
  if(row.learned){
   const realmText=row.realm_name?esc(row.realm_name):'未记录';
-  const follow=row.npc_name?`<span class="martial-trait-cond">随「${esc(row.npc_name)}」突破大境界升档</span>`:'';
-  body=`<div class="martial-desc">${esc(row.desc||'暂无说明')}</div>
+  const follow=row.npc_name?`<span class="martial-trait-cond">随「${rawHtml(row.npc_name)}」突破大境界升档</span>`:'';
+  body=`${desc}
    <div class="martial-line"><b>共鸣境界</b><span>${realmText}</span>${follow}</div>
    ${!row.installed?`<div class="martial-res-tags">${resTag('装入共鸣槽后词条才会生效','warn')}</div>`:''}
    ${traitsHtml(row)}`;
  }else if(row.source==='npc'){
-  const npcLabel=row.npc_name||'未识别角色';
+  const npcHtml=row.npc_name?rawHtml(row.npc_name):esc('未识别角色');
   const curLayer=row.npc_layer_name?`当前${esc(row.npc_layer_name)}`:'当前层数未记录';
-  const initInfo=row.initial_realm_name?`；现在双修激活初始即为「${row.initial_realm_name}」`:'';
-  body=`<div class="martial-desc">${esc(row.desc||'暂无说明')}</div>
-   <div class="martial-line"><b>解锁方式</b>与「${esc(npcLabel)}」完成一次双修后激活（无需结为道侣，需体力充足）</div>
-   <div class="martial-line"><b>对方现状</b>${curLayer}${esc(initInfo)}</div>
+  const initInfo=row.initial_realm_name?`；现在双修激活初始即为「${rawHtml(row.initial_realm_name)}」`:'';
+  body=`${desc}
+   <div class="martial-line"><b>解锁方式</b><span>与「${npcHtml}」完成一次双修后激活（无需结为道侣，需体力充足）</span></div>
+   <div class="martial-line"><b>对方现状</b><span>${curLayer}${initInfo}</span></div>
    ${dualCheckHtml(row)}
    ${traitsHtml(row)}`;
  }else{
-  body=`<div class="martial-desc">${esc(row.desc||'暂无说明')}</div>
-   <div class="martial-line"><b>解锁来源</b>当前版本未开放获取（配置中暂无归属角色）</div>`;
+  body=`${desc}
+   <div class="martial-line"><b>解锁来源</b><span>当前版本未开放获取（配置中暂无归属角色）</span></div>`;
  }
- return `<article class="martial-rescard" id="mr-${esc(row.id)}"><div class="martial-reshead"><span class="martial-name">${esc(row.name)}</span>${badges}</div>${body}</article>`;
+ return `<article class="martial-rescard" id="mr-${esc(row.id)}"><div class="martial-reshead"><span class="martial-name" data-loc="raw">${esc(row.name)}</span>${badges}</div>${body}</article>`;
+}
+
+function resShownRows(rows){
+ const q=resQuery.trim().toLowerCase();
+ return rows.filter(r=>{
+  if(resFilter==='unlockable'&&!(!r.learned&&r.source==='npc'))return false;
+  if(resFilter==='idle'&&!(r.learned&&!r.installed))return false;
+  if(resFilter==='unopened'&&r.source!=='unopened')return false;
+  if(!q)return true;
+  return [r.name,r.desc,r.npc_name,r.element_name].filter(Boolean).join(' ').toLowerCase().includes(q);
+ });
+}
+
+function resBodyHtml(m,rows){
+ const shown=resShownRows(rows);
+ const cards=shown.length?shown.map(resonanceCardHtml).join(''):'<div class="empty">该分类/搜索下暂无共鸣技能</div>';
+ return `<div class="martial-result">显示 ${shown.length}/${rows.length} 个共鸣技能 · 已学 ${rows.filter(item=>item.learned).length} 个（装备中 ${rows.filter(item=>item.installed).length} 个）<br>双修激活不看玩家境界与道侣关系，词条档位随归属角色境界提升</div>
+  <div class="martial-resonance-list">${cards}</div>`;
 }
 
 function resonanceHtml(m){
@@ -791,21 +857,20 @@ function resonanceHtml(m){
   ['idle','已学未装',rows.filter(r=>r.learned&&!r.installed).length],
   ['unopened','当前版本未开放',rows.filter(r=>r.source==='unopened').length],
  ];
- const shown=rows.filter(r=>{
-  if(resFilter==='unlockable')return !r.learned&&r.source==='npc';
-  if(resFilter==='idle')return r.learned&&!r.installed;
-  if(resFilter==='unopened')return r.source==='unopened';
-  return true;
- });
- const cards=shown.length?shown.map(resonanceCardHtml).join(''):'<div class="empty">该分类下暂无共鸣技能</div>';
- return `<div class="martial-result">共 ${rows.length} 个共鸣技能：已学 ${rows.filter(item=>item.learned).length} 个（装备中 ${rows.filter(item=>item.installed).length} 个） · 双修激活不看玩家境界与道侣关系，词条档位随归属角色境界提升</div>
+ return `<div class="martial-res-tools"><input class="martial-build-search martial-res-search" id="martial-res-search" placeholder="搜索共鸣名称、效果、归属角色或元素" value="${esc(resQuery)}"></div>
   <div class="martial-res-filters">${groups.map(g=>`<button type="button" class="martial-res-filter${resFilter===g[0]?' on':''}" data-resfilter="${g[0]}">${esc(g[1])} ${g[2]}</button>`).join('')}</div>
-  <div class="martial-resonance-list">${cards}</div>`;
+  <div id="martial-res-body">${resBodyHtml(m,rows)}</div>`;
 }
 
 function bindResFilters(){
+ const m=M();
  root.querySelectorAll('[data-resfilter]').forEach(button=>{
   button.addEventListener('click',()=>{resFilter=button.dataset.resfilter||'all';render()});
+ });
+ const search=$('martial-res-search'),body=$('martial-res-body');
+ if(search&&body&&m)search.addEventListener('input',()=>{
+  resQuery=search.value;
+  body.innerHTML=resBodyHtml(m,rowsOf(m,'resonance'));
  });
 }
 

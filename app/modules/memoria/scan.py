@@ -298,18 +298,17 @@ def scan_memoria(obj, meta_obj):
     viewed = _int_set(mem.get("viewed"))
     dao = _int_set(((player.get("npc_dao_ally") or {}).get("npc_ids")))
     cast = meta_obj.get("cast") or {}
-    # NPC 每天只保留一个“特殊互动入口”，留影石也是其中之一。
-    # special_sub_id 就是当前激活入口的 subId，0 表示今天没有可用入口。
+    # NPC 每月只保留一个“特殊互动入口”，留影石也是其中之一。
+    # special_sub_id 就是当前激活入口的 subId；worldStatus==2（已退隐/寿元已尽）无可用入口。
     runtime = {}
     records = (obj or {}).get("npcs")
     for record in records.values() if isinstance(records, dict) else ():
         if not isinstance(record, dict):
             continue
         npc_id = _int(record.get("npcCfgId"))
-        if not npc_id:
+        if not npc_id or _int(record.get("worldStatus")) == 2:
             continue
-        info = record.get("npc_interaction_runtime") or {}
-        runtime[npc_id] = _int(info.get("special_sub_id"))
+        runtime[npc_id] = record
 
     shooting, bonds, adventure = {}, [], []
     for entry in meta_obj.get("entries") or []:
@@ -342,7 +341,8 @@ def scan_memoria(obj, meta_obj):
                     "layer": profile.get("layer", ""),
                     "segs": [], "total": 0, "got": 0, "viewed": 0, "last": "",
                     "reachable": 0, "blocked": 0,
-                    "active_sub": runtime.get(npc_id, 0),
+                    "active_sub": _int((((runtime.get(npc_id) or {}).get("npc_interaction_runtime"))
+                                        or {}).get("special_sub_id"), 0) or 0,
                 }
             card["segs"].append(row)
         elif category == 2:
@@ -367,7 +367,7 @@ def scan_memoria(obj, meta_obj):
 
     for card in shooting.values():
         card["segs"].sort(key=lambda seg: (seg.get("sort") or 0, seg.get("id") or 0))
-        active_sub = _int(card.get("active_sub"))
+        active_sub = _int(card.get("active_sub"), 0) or 0
         active_seg = None
         for seg in card["segs"]:
             hit = bool(active_sub and _int((seg.get("unlock") or {}).get("sub")) == active_sub)
@@ -376,6 +376,28 @@ def scan_memoria(obj, meta_obj):
                 active_seg = seg
         card["active_title"] = (active_seg or {}).get("title") or ""
         card["active_other"] = bool(active_sub and active_seg is None)
+        # 对齐 NpcLogicManager.TryGetActiveSpecialEntry → MeetsSpecialEntryRequirements：
+        # 好感不足、前置小游玩次未达成或 maxSuccessCount 已用完时，游戏会判该特殊入口不可用并清除。
+        reasons = []
+        if active_seg is not None:
+            u = active_seg.get("unlock") or {}
+            need_intimacy = _int(u.get("intimacy"), 0) or 0
+            npc_rec = runtime.get(card.get("npc")) or {}
+            if need_intimacy > 0 and (_int(npc_rec.get("intimacy"), 0) or 0) < need_intimacy:
+                reasons.append("好感未达 %d" % need_intimacy)
+            mini_raw = npc_rec.get("mini_game_statistics")
+            if not isinstance(mini_raw, dict):
+                mini_raw = npc_rec.get("miniGameStatistics")
+            if isinstance(mini_raw, dict):
+                mini_stats = _int_map(mini_raw)
+                dep = _int(u.get("dep"), 0) or 0
+                max_success = _int(u.get("max_success"), None)
+                if dep and mini_stats.get(dep, 0) <= 0:
+                    reasons.append("前置留影互动未完成")
+                if max_success and mini_stats.get(active_sub, 0) >= max_success:
+                    reasons.append("该留影次数已用完")
+        card["active_ready"] = not reasons
+        card["active_note"] = " · ".join(reasons)
         card["total"] = len(card["segs"])
         card["got"] = sum(1 for seg in card["segs"] if seg["got"])
         card["viewed"] = sum(1 for seg in card["segs"] if seg["viewed"])

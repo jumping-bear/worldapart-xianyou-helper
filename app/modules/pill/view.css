@@ -1,78 +1,97 @@
-/* 炼丹：信息区独立于地图，选中对象后信息 + 路线 + 妖丹在侧栏顶部清晰呈现 */
+/* 炼丹模块样式：全部选择器限定在 #pill 内，不影响其他模块 */
+
+/* 首屏一行统计条：替代占 92px 的统计卡，把位置让给搜索与地图 */
+#pill .pill-bar{display:flex;flex-wrap:wrap;gap:6px 18px;margin:4px 0 10px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);color:var(--text-dim);font-size:11px;line-height:1.5}
+#pill .pill-bar b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
 
 /* 详情面板：独立信息区，置于侧栏顶部，不遮挡地图 */
-.pill-detail{position:relative;border-left:3px solid var(--accent);background:var(--surface-alt);padding:12px 13px}
-.pill-detail .detail-head{display:flex;align-items:flex-start;gap:9px}
-.pill-detail .dh-dot{width:12px;height:12px;border-radius:50%;flex:none;margin-top:5px;box-shadow:0 0 0 3px rgba(255,255,255,.06)}
-.pill-detail .dh-title{flex:1;min-width:0}
-.pill-detail .dh-title b{font-size:15px}
-.pill-detail .dh-title .muted{display:block;font-size:11px;margin-top:2px}
-.pill-detail .dh-meta{color:var(--text-faint);font-size:11px;margin-top:4px}
+#pill .pill-detail{position:relative;border-radius:12px;border:1px solid var(--border-subtle);border-left:3px solid var(--accent);background:var(--surface-alt);padding:10px 12px;flex:none;font-size:12px;line-height:1.65;color:#b4bdca;min-height:52px}
+#pill .pill-detail .detail-head{display:flex;align-items:flex-start;gap:9px}
+#pill .pill-detail .dh-dot{width:12px;height:12px;border-radius:50%;flex:none;margin-top:5px;box-shadow:0 0 0 3px rgba(255,255,255,.06)}
+#pill .pill-detail .dh-title{flex:1;min-width:0}
+#pill .pill-detail .dh-title b{font-size:14px}
+#pill .pill-detail .dh-title .muted{display:block;font-size:11px;margin-top:2px}
+#pill .pill-detail .dh-meta{color:var(--text-faint);font-size:11px;margin-top:4px}
+#pill .rec-desc{margin-top:6px;line-height:1.6;word-break:break-word}
 
-/* 空状态三步引导：用颜色与序号引导，不堆文字 */
-.pill-hint{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:52px}
-.pill-hint .hstep{display:inline-flex;align-items:center;gap:7px;background:var(--surface);border:1px solid var(--border-subtle);border-radius:12px;padding:6px 11px;font-size:12px;color:var(--text-soft)}
-.pill-hint .hstep i{width:18px;height:18px;border-radius:50%;background:var(--c);color:var(--bg);font-style:normal;font-weight:700;font-size:11px;display:inline-flex;align-items:center;justify-content:center}
-.pill-hint .hstep b{font-weight:600}
-.pill-hint em{color:var(--text-faint);font-style:normal}
+/* 空状态三步引导 */
+#pill .pill-hint{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:40px}
+#pill .pill-hint .hstep{display:inline-flex;align-items:center;gap:7px;background:var(--surface);border:1px solid var(--border-subtle);border-radius:12px;padding:5px 10px;font-size:12px;color:var(--text-soft)}
+#pill .pill-hint .hstep i{width:18px;height:18px;border-radius:50%;background:var(--c);color:var(--bg);font-style:normal;font-weight:700;font-size:11px;display:inline-flex;align-items:center;justify-content:center}
+#pill .pill-hint .hstep b{font-weight:600}
+#pill .pill-hint em{color:var(--text-faint);font-style:normal}
 
-/* 传送路线步骤：每步一行，名称 + 坐标 + 妖丹消耗徽章 */
-.route-steps{flex-direction:column;align-items:stretch;gap:6px}
-.route-steps .route-head{color:var(--text-muted);margin-bottom:2px}
-.route-steps .route-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:7px 10px;border-radius:12px}
-.route-steps .ri-step{flex:none;width:18px;height:18px;border-radius:50%;background:var(--accent-bg);color:var(--ok-text);font-style:normal;font-weight:700;font-size:11px;display:inline-flex;align-items:center;justify-content:center}
-.route-steps .ri-name{color:var(--text);font-weight:600;font-size:12px}
-.route-steps .ri-coord{margin-left:auto;color:var(--text-faint);font-size:10px;font-style:normal}
-.ri-cost{flex:none;font-style:normal;font-size:11px;padding:2px 9px;border-radius:12px;white-space:nowrap}
-.ri-cost.has{background:#3a2f1e;border:1px solid var(--gold-line);color:#ffd98a}
-.ri-cost.free{background:var(--surface-soft);border:1px solid var(--border-subtle);color:var(--text-faint)}
+/* 传送路线步骤：名称 + 坐标 + 消耗徽章在 380px 侧栏内不溢出 */
+#pill .route-steps{display:flex;flex-direction:column;align-items:stretch;gap:5px}
+#pill .route-steps .route-head{color:var(--text-muted);margin-bottom:2px}
+#pill .route-steps .route-item{display:flex;align-items:center;flex-wrap:nowrap;gap:6px;width:100%;min-width:0;text-align:left;padding:6px 8px;border-radius:8px}
+#pill .route-steps .ri-step{flex:none;width:18px;height:18px;border-radius:50%;background:var(--accent-bg);color:var(--ok-text);font-style:normal;font-weight:700;font-size:11px;display:inline-flex;align-items:center;justify-content:center}
+#pill .route-steps .ri-name{flex:1 1 auto;min-width:0;color:var(--text);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pill .route-steps .ri-coord{flex:none;margin-left:0;color:var(--text-faint);font-size:10px;font-style:normal;font-variant-numeric:tabular-nums}
+#pill .ri-cost{flex:none;font-style:normal;font-size:11px;padding:2px 8px;border-radius:10px;white-space:nowrap;max-width:46%;overflow:hidden;text-overflow:ellipsis}
+#pill .ri-cost.has{background:#3a2f1e;border:1px solid var(--gold-line);color:#ffd98a}
+#pill .ri-cost.free{background:var(--surface-soft);border:1px solid var(--border-subtle);color:var(--text-faint)}
+#pill .portal-cost{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:6px;color:var(--info-text);font-size:11px}
 
-/* 传送口直接点开时的妖丹徽章 */
-.portal-cost{display:flex;align-items:center;gap:8px;margin-top:6px;color:var(--info-text);font-size:11px}
+/* 传送口命中热区 */
+#pill .poi-dot.poi-portal{stroke-width:.7;stroke:var(--bg)}
+#pill .poi-dot.poi-portal:hover{stroke:var(--accent-fg);stroke-width:1}
+#pill .poi-hit{cursor:pointer}
 
-/* 传送口：更大视觉 + 更大命中热区 */
-.poi-dot.poi-portal{stroke-width:.7;stroke:var(--bg)}
-.poi-dot.poi-portal:hover{stroke:var(--accent-fg);stroke-width:1}
-.poi-hit{cursor:pointer}
+/* 灵遁落点标记与遁点面板 */
+#pill .sp-layer{display:none}
+#pill .mapbox.showspirit .sp-layer{display:block}
+#pill .sp-list{display:flex;flex-wrap:wrap;gap:6px;padding:2px 12px 10px}
+#pill .sp-list .sp-btn{display:inline-flex;align-items:center;gap:6px;padding:4px 9px}
+#pill .sp-list .sp-btn em{font-style:normal;font-size:10px;color:var(--text-faint)}
+#pill .sp-cond{margin-top:6px;padding:6px 8px;border-radius:6px;background:var(--surface);color:var(--text);font-size:11px;line-height:1.6;white-space:pre-line}
+#pill .sp-near{margin-top:8px;padding-top:7px;border-top:1px solid var(--border-subtle)}
+#pill .sp-near-btn em{font-style:normal;color:var(--text-faint);font-size:10px;margin-left:0}
+#pill .sp-mentions{margin-top:8px}
+#pill .sp-mention-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}
+#pill .sp-mention-list .tag{font-size:11px;color:var(--text-dim);background:var(--surface-soft);border-radius:6px;padding:2px 7px}
 
-/* 图例分组：拾取对象 / 五行丹方 / 地形 三行 */
-.pill-legend{flex-direction:column;gap:7px;align-items:stretch}
-.pill-legend .lg{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.pill-legend .lg-t{color:var(--btn-border-hover);font-size:10px;letter-spacing:.5px;min-width:52px}
+/* 图例紧贴地图 */
+#pill .pill-legend{flex-direction:column;gap:7px;align-items:stretch}
+#pill .pill-legend .lg{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+#pill .pill-legend .lg-t{color:var(--btn-border-hover);font-size:10px;letter-spacing:.5px;min-width:52px}
+#pill .mapwrap{display:flex;flex-direction:column;gap:8px;min-width:0}
+#pill .mapwrap .pill-legend{flex-direction:row;flex-wrap:wrap;gap:6px 14px;background:var(--surface-alt);border:1px solid var(--border);border-radius:8px;padding:7px 10px}
+#pill .mapbox{width:100%}
 
-/* 搜索框醒目 */
-.pill-search{border-color:var(--info-border)}
-.pill-search:focus{border-color:#55c78b;box-shadow:0 0 0 3px rgba(85,199,139,.18)}
-.pill-search::placeholder{color:#667182}
-/* 搜索前置：最高频入口放首屏，命中列表紧随其后 */
-.pill-searchwrap{display:flex;flex-direction:column;gap:6px;margin:0 0 14px}
-.effchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.effchips .chip{font-size:11px;padding:4px 10px}
-.effchips .chip i{font-style:normal;color:var(--text-faint);margin-left:4px}
-.mapwrap{display:flex;flex-direction:column;gap:10px;min-width:0}
-.mapwrap .pill-legend{flex-direction:row;flex-wrap:wrap;gap:6px 16px;background:var(--surface-alt);border:1px solid var(--border);border-radius:8px;padding:8px 10px}
-/* 详情随右栏自然排布，不贴顶也不压住下方内容 */
-.pill-detail{border-radius:12px;border:1px solid var(--border-subtle);border-left:3px solid var(--accent);flex:none}
-/* 高级筛选默认折叠，把首屏让给搜索与地图 */
-.fsec-fold{padding:0}
-.fsec-fold>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;padding:9px 12px}
-.fsec-fold>summary::-webkit-details-marker{display:none}
-.fsec-fold>summary::before{content:"▸";color:var(--text-faint);font-size:10px}
-.fsec-fold[open]>summary::before{content:"▾"}
-.fsec-fold .frow{padding:0 12px 8px}
-/* 搜索命中列表：直接给出坐标与传送次数，点一下即定位到盘面 */
-.phits{display:none;flex-direction:column;gap:4px;margin:7px 0 2px}
-.phits.on{display:flex}
-.phit{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:var(--surface-alt);border:1px solid var(--border);border-radius:6px;padding:6px 9px;font-size:11px;line-height:1.5;color:var(--text-body);cursor:pointer;font-family:inherit}
-.phit:hover{border-color:var(--accent);color:var(--text)}
-.phit b{color:var(--text);font-weight:600;flex:none;max-width:44%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.phit span{color:var(--text-faint);flex:none;font-variant-numeric:tabular-nums}
-.phit em{font-style:normal;color:var(--text-dim);flex:none;margin-left:auto}
-.phit em.phit-flag{color:var(--gold);margin-left:0}
-.phit-dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
-.phit-none{color:var(--text-faint);cursor:default}
-.phit-none:hover{border-color:var(--border);color:var(--text-faint)}
+/* 搜索与功效 */
+#pill .pill-search{border-color:var(--info-border)}
+#pill .pill-search:focus{border-color:#55c78b;box-shadow:0 0 0 3px rgba(85,199,139,.18)}
+#pill .pill-search::placeholder{color:#667182}
+#pill .pill-searchwrap{position:relative;display:flex;flex-direction:column;gap:5px;margin:0 0 10px}
+#pill .effchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#pill .effchips .efflist{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+#pill .effchips .chip{font-size:11px;padding:3px 9px}
+#pill .effchips .chip i{font-style:normal;color:var(--text-faint);margin-left:4px}
 
-/* 地图与侧栏标题：原来两块面板都没有名字，用户不知道右边是什么。 */
-.pill-grid .sec-title{margin:0 2px 2px}
-.pill-side .sec-title{margin:2px 2px 0}
+/* 高级筛选默认折叠 */
+#pill .fsec-fold{padding:0}
+#pill .fsec-fold>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;padding:8px 12px}
+#pill .fsec-fold>summary::-webkit-details-marker{display:none}
+#pill .fsec-fold>summary::before{content:"▸";color:var(--text-faint);font-size:10px}
+#pill .fsec-fold[open]>summary::before{content:"▾"}
+#pill .fsec-fold .frow{padding:0 12px 8px}
+#pill .fsec-fold .fhead{margin-bottom:6px}
+#pill #pillcond.off{opacity:.65}
+
+/* 搜索命中：内部限高滚动，避免把地图与详情推出首屏 */
+#pill .phits{display:none;flex-direction:column;gap:4px;margin:4px 0 0;position:absolute;left:0;right:0;top:100%;z-index:30;max-height:236px;overflow-y:auto;background:var(--surface-alt);border:1px solid var(--accent);border-radius:8px;padding:5px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+#pill .phits.on{display:flex}
+#pill .phit{display:flex;align-items:center;gap:8px;width:100%;flex:none;text-align:left;background:var(--surface-alt);border:1px solid var(--border);border-radius:6px;padding:5px 9px;font-size:11px;line-height:1.45;color:var(--text-body);cursor:pointer;font-family:inherit}
+#pill .phit:hover{border-color:var(--accent);color:var(--text)}
+#pill .phit b{color:var(--text);font-weight:600;flex:none;max-width:44%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pill .phit span{color:var(--text-faint);flex:none;font-variant-numeric:tabular-nums}
+#pill .phit em{font-style:normal;color:var(--text-dim);flex:none;margin-left:auto}
+#pill .phit em.phit-flag{color:var(--gold);margin-left:0}
+#pill .phit-dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
+#pill .phit-none{color:var(--text-faint);cursor:default}
+#pill .phit-none:hover{border-color:var(--border);color:var(--text-faint)}
+#pill .phit-more{color:var(--text-faint);font-size:11px;padding:2px 4px}
+
+#pill .pill-grid .sec-title{margin:0 2px}
+#pill .pill-grid .sec-title small{margin-left:8px;color:var(--text-faint);font-size:11px;font-weight:400}

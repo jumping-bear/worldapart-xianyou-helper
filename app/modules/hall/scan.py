@@ -2,11 +2,14 @@
 """议事厅扫描：按游戏内日期定位当前/下一个节日，并读取本轮状态与洞府加成。
 
 前置口径：
-- 存档 playerModel.homestead.topic.fest 保存 done（TOPIC@year）、cur、house、pendingRewards、kiteWisdom；
+- 存档 playerModel.homestead.topic.fest 保存 done（TOPIC@year，年份为窗口起始年）、
+  cur、house、pendingRewards、pendingKiteWisdom；
 - homestead.levels 按建筑编号保存等级；
 - 日期换算与 GameTime.ToTotalDays 一致：年份从 1 起、每月天数取 tbgametimemonth、day 从 1 起；
-- HallFestCalendar.At 在多个节日窗口重叠时取开始更晚的那个，因此前一个节日的有效窗口
-  会被后开启的节日截断（如春节 1/1 持续 15 日，但 1/15 元宵开启后春节实际只到 1/14）。
+- HallFestCalendar.At（tmp/isil_new HallFestCalendar.At / HallFestival.DaysLeft）：
+  在起始年为 year 与 year-1 的所有窗口中，筛选 start <= today < start+days，
+  取 start 最大者（同 start 取先枚举者，不做永久截断）；短节日结束后前一节日可恢复生效，
+  当前节日剩余天数为 cur.End - today（即名义窗口结束日减今日）。
 """
 import os
 
@@ -95,7 +98,6 @@ def scan(obj, meta_obj, state=None):
     player = obj.get("playerModel") or {}
     homestead = player.get("homestead") or {}
     fest = ((homestead.get("topic") or {}).get("fest") or {})
-    hall = homestead.get("hall") or {}
     now = obj.get("currentGameTime") or {}
     warnings = []
 
@@ -127,7 +129,7 @@ def scan(obj, meta_obj, state=None):
     cur_done = bool(_pick(cur, "done", "Done", default=False)) if cur else False
 
     pending_groups, pending_items = _pending_counts(fest.get("pendingRewards"))
-    kite_raw = _pick(fest, "kiteWisdom", "pendingKiteWisdom", "KiteWisdom", default={})
+    kite_raw = _pick(fest, "pendingKiteWisdom", "kiteWisdom", "PendingKiteWisdom", "KiteWisdom", default={})
     kite_count = 0
     kite_total = 0
     kite_names = []
@@ -143,6 +145,7 @@ def scan(obj, meta_obj, state=None):
                 kite_names.append(name)
 
     rows = []
+    windows = []  # (start, end, row_index, edition_year)，供重叠窗口按日判定胜出者
     for topic in meta_obj.get("topics") or []:
         if not isinstance(topic, dict):
             continue
@@ -152,19 +155,25 @@ def scan(obj, meta_obj, state=None):
         row = dict(topic)
         t_month = _int(topic.get("month"))
         t_day = _int(topic.get("day"))
-        t_days = _int(topic.get("days")) or default_days
+        t_days = max(1, _int(topic.get("days")) or default_days)
         start = _day_index(year, t_month, t_day, month_days) if today is not None else None
-        nominal_end = start + t_days if start is not None else None
-        next_start = (_day_index(year + 1, t_month, t_day, month_days)
-                      if today is not None else None)
-        done_this_year = bool(year) and ("%s@%d" % (topic_id, year)) in done_set
+        idx = len(rows)
+        row["_idx"] = idx
+        row["_span_days"] = t_days
+        row["_start"] = start
         row.update({
-            "start": start, "nominal_end": nominal_end, "next_start": next_start,
-            "_span_days": t_days,
-            "done_this_year": done_this_year,
-            "last_done_year": max(done_by_topic.get(topic_id) or []) if done_by_topic.get(topic_id) else None,
+            "done_this_year": bool(year) and ("%s@%d" % (topic_id, year)) in done_set,
+            "last_done_year": (max(done_by_topic.get(topic_id))
+                               if done_by_topic.get(topic_id) else None),
         })
-        row["_start"] = start if start is not None else 10 ** 9
+        if today is not None and month_days:
+            # HallFestCalendar.At 同时检查 year 与 year-1 起始的窗口（跨元旦窗口）。
+            for ed_year in (year, year - 1, year + 1):
+                if ed_year < 1:
+                    continue
+                w_start = _day_index(ed_year, t_month, t_day, month_days)
+                if w_start is not None:
+                    windows.append((w_start, w_start + t_days, idx, ed_year))
         if cur_topic == topic_id and cur:
             row["cur"] = {
                 "done": cur_done,
@@ -174,64 +183,73 @@ def scan(obj, meta_obj, state=None):
             }
         rows.append(row)
 
-    # 后开启且与前一节日窗口重叠的节日会把前一节日顶掉：有效结束日取更早的截断点。
-    spans = []
+    def _winner_at(day_value):
+        best = None
+        for win in windows:
+            if win[0] <= day_value < win[1]:
+                if best is None or win[0] > best[0]:
+                    best = win
+        return best
+
+    active_win = _winner_at(today) if today is not None else None
+    active_row = None
+
     for row in rows:
-        if row.get("start") is not None and row.get("nominal_end") is not None:
-            spans.append((row["start"], row["nominal_end"]))
-        if row.get("next_start") is not None:
-            spans.append((row["next_start"], row["next_start"] + row["_span_days"]))
-    for row in rows:
-        start = row.get("start")
-        nominal_end = row.get("nominal_end")
-        if start is None or nominal_end is None:
-            row["end"] = None
-            row["effective_days"] = row["_span_days"]
+        idx = row["_idx"]
+        t_days = row["_span_days"]
+        start = row["_start"]
+        nominal_end = start + t_days if start is not None else None
+        topic_id = str(row.get("id") or "")
+        row["active"] = bool(active_win is not None and active_win[2] == idx)
+        if row["active"]:
+            active_row = row
+
+        if start is None or nominal_end is None or today is None:
+            row["effective_days"] = t_days
             row["effective_end_month"] = _int(row.get("month"))
             row["effective_end_day"] = _int(row.get("day"))
-            row["_raw_active"] = False
-            continue
-        cuts = [other_start for other_start, _other_end in spans
-                if start < other_start < nominal_end]
-        end = min([nominal_end] + cuts)
-        effective_days = max(1, end - start)
-        start_offset = sum(month_days[:max(0, _int(row.get("month")) - 1)]) + max(0, _int(row.get("day")) - 1)
-        end_month, end_day = _month_day(start_offset + effective_days - 1, month_days)
-        if end_month is None:
-            end_month, end_day = _int(row.get("month")), _int(row.get("day"))
-        row["end"] = end
-        row["effective_days"] = effective_days
-        row["effective_end_month"] = end_month
-        row["effective_end_day"] = end_day
-        row["_raw_active"] = bool(start <= today < end)
-
-    # 同一时刻只保留 HallFestCalendar.At 选中的窗口：多个重叠时开始更晚者优先。
-    active_rows = [row for row in rows if row.get("_raw_active")]
-    active_row = max(active_rows, key=lambda item: item["_start"]) if active_rows else None
-
-    for row in rows:
-        if row is not active_row:
-            row["active"] = False
         else:
-            row["active"] = True
-        if today is None or row["start"] is None:
+            # 名义窗口内真正由本节日胜出的天数（考虑重叠开始与重叠结束恢复生效）。
+            breaks = {start, nominal_end}
+            for w_start, w_end, _w_idx, _w_year in windows:
+                if start < w_start < nominal_end:
+                    breaks.add(w_start)
+                if start < w_end < nominal_end:
+                    breaks.add(w_end)
+            points = sorted(breaks)
+            playable = 0
+            for left, right in zip(points, points[1:]):
+                win = _winner_at(left)
+                if win is not None and win[2] == idx:
+                    playable += right - left
+            row["effective_days"] = playable
+            start_offset = (sum(month_days[:max(0, _int(row.get("month")) - 1)])
+                            + max(0, _int(row.get("day")) - 1))
+            end_month, end_day = _month_day(start_offset + t_days - 1, month_days)
+            if end_month is None:
+                end_month, end_day = _int(row.get("month")), _int(row.get("day"))
+            row["effective_end_month"] = end_month
+            row["effective_end_day"] = end_day
+
+        if today is None or start is None:
             status = "unknown"
             days_left = 0
             days_until = 0
             next_year = False
         else:
-            start, end = row["start"], row["end"]
-            if row["active"]:
-                days_left = max(0, end - today)
-            else:
-                days_left = 0
+            days_left = max(0, active_win[1] - today) if row["active"] else 0
             if today < start:
                 days_until = start - today
                 next_year = False
             else:
-                days_until = max(0, (row["next_start"] if row["next_start"] is not None else start) - today)
+                row_next_start = _day_index(year + 1, _int(row.get("month")),
+                                            _int(row.get("day")), month_days)
+                fallback_start = row_next_start if row_next_start is not None else start
+                days_until = max(0, fallback_start - today)
                 next_year = True
-            if row["done_this_year"]:
+            edition_year = active_win[3] if (row["active"] and active_win is not None) else year
+            edition_done = bool(edition_year) and ("%s@%d" % (topic_id, edition_year)) in done_set
+            if row["done_this_year"] or edition_done:
                 status = "done"
             elif row["active"]:
                 status = "active"
@@ -243,21 +261,13 @@ def scan(obj, meta_obj, state=None):
         row["days_left"] = days_left
         row["days_until"] = days_until
         row["next_year"] = next_year
-        row.pop("_raw_active", None)
-        row.pop("_start", None)
-        row.pop("_span_days", None)
-        row.pop("start", None)
-        row.pop("nominal_end", None)
-        row.pop("end", None)
-        row.pop("next_start", None)
-        play = _int(row.get("play"))
+        for key in ("_idx", "_span_days", "_start"):
+            row.pop(key, None)
+        guide_type = (row.get("guide") or {}).get("type")
         reminders = []
-        if play == 3 and kite_count:
+        if kite_count and (guide_type == "kite" or (not guide_type and _int(row.get("play")) == 3)):
             reminders.append({"type": "kite_wisdom", "count": kite_count,
                               "total": kite_total, "names": kite_names})
-        if play == 5 and pending_items:
-            reminders.append({"type": "pending_rewards", "groups": pending_groups,
-                              "items": pending_items})
         if reminders:
             row["reminders"] = reminders
 
@@ -366,9 +376,11 @@ def summary(module):
     current = rows.get("current") or {}
     nxt = rows.get("next") or {}
     if current.get("name"):
-        tail = "（已过节）" if current.get("done_this_year") or current.get("status") == "done" else ""
-        parts.append("当前 %s%s，活动期还剩 %d 日" % (
-            current.get("name"), tail, _int(current.get("days_left"))))
+        if current.get("done_this_year") or current.get("status") == "done":
+            parts.append("当前 %s（已过节）" % current.get("name"))
+        else:
+            parts.append("当前 %s，活动期还剩 %d 日" % (
+                current.get("name"), _int(current.get("days_left"))))
     elif nxt.get("name"):
         parts.append("下一个 %s（%d 天后）" % (nxt.get("name"), _int(nxt.get("days_until"))))
     house = rows.get("house") or {}

@@ -30,7 +30,7 @@ def scan_pill(obj, meta, mapdata):
             "craft": _manual_field(entry, "craft_count") or 0,
             "toxin": _manual_field(entry, "toxin") or 0,
             "effects": _manual_field(entry, "effect_ids") or [],
-            "herbs": [[(herbs.get(str(k)) or {}).get("name") or str(k), v]
+            "herbs": [[(herbs.get(str(k)) or {}).get("name") or "未识别物品", v]
                       for k, v in sorted(stats.items(), key=lambda kv: str(kv[0]))],
         })
     manual.sort(key=lambda r: (r["tier"], str(r["name"])))
@@ -77,6 +77,8 @@ def enrich(module, meta_obj, state=None):
         module["rows"]["map"] = mapdata
     module["map_config"] = info.get("label", "未知")
     module["map_warning"] = info.get("warning", "")
+    # 灵遁遁点、境界名与丹炉名来自 pill_meta，前端按 m.meta 读取；旧快照缺字段时自动留白。
+    module["meta"] = meta_obj if isinstance(meta_obj, dict) else {}
     return module
 
 

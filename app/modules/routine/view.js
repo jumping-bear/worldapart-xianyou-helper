@@ -4,28 +4,36 @@
   const en = window.XY_LANG === 'en';
   const t = (zh, english) => en ? english : zh;
   function breakthrough(data) {
-    const realm = data.modules.realm;
+    const realm = data.modules?.realm;
+    const routineModule = data.modules?.routine;
     const target = realm?.next;
-    if (!data.enabled.includes('realm') || !target?.label || realm.src !== data.modules.routine.src
-        || realm.stamp !== data.modules.routine.stamp) return '';
-    const materials = new Map((realm.materials || []).map(row => [String(row.id), row]));
+    if (!data.enabled.includes('realm') || !target?.label || !realm.src
+        || realm.src !== routineModule?.src || realm.stamp !== routineModule?.stamp) return '';
+    const rawMats = realm.materials;
+    const mats = Array.isArray(rawMats) ? rawMats : Object.values(rawMats || {});
+    const materials = new Map(mats.filter(row => row && typeof row === 'object')
+      .map(row => [String(row.id), row]));
     const spawns = [...(realm.monsters?.spawns || []), ...(realm.monsters?.rare_spawns || [])];
-    const needed = (target.materials || []).filter(item => item.owned < item.need);
+    const targetMats = Array.isArray(target.materials) ? target.materials : [];
+    const needed = targetMats.filter(item => Number(item.owned || 0) < Number(item.need || 0));
     const progress = [];
     if (Number.isFinite(target.exp_need) && Number.isFinite(target.exp_have)) {
       const left = Math.max(0, target.exp_need - target.exp_have);
       progress.push(left ? t(`还差 ${left} 修为`, `${left} EXP needed`) : t('修为已满', 'EXP ready'));
     }
-    if (target.materials?.length) {
+    if (targetMats.length) {
       progress.push(needed.length ? t(`缺 ${needed.length} 种材料`, `${needed.length} materials needed`)
         : t('材料已齐', 'Materials ready'));
     }
     const rows = needed.map(item => {
       const material = materials.get(String(item.id));
-      const locations = spawns.filter(spawn => spawn.mats?.includes(item.id))
+      const label = item.name || material?.name || t('未识别物品', 'Unknown item');
+      const locations = spawns.filter(spawn => (spawn.mats || [])
+          .some(mid => String(mid) === String(item.id)))
         .map(spawn => [spawn.space_name, spawn.name].filter(Boolean).join(' · ')).filter(Boolean);
       const holders = (material?.held || []).map(entry => entry.name).filter(Boolean);
-      const source = material?.sources?.find(entry => entry.label && entry.kind !== 'steal' && entry.kind !== 'unknown');
+      const source = (material?.sources || []).find(entry =>
+        entry.label && entry.kind !== 'steal' && entry.kind !== 'unknown');
       const notes = [];
       if (locations.length) notes.push(t('已刷新', 'Spawned') + ' · ' + [...new Set(locations)].join('、'));
       if (source) notes.push(source.label);
@@ -33,10 +41,11 @@
       const items = data.modules.items;
       const holderLink = holders.length && data.enabled.includes('items') && items?.src === realm.src
         && items.stamp === realm.stamp
-        ? entities.button('items', item.name, t('查看持有者', 'Holders')) : '';
+        ? entities.button('items', label, t('查看持有者', 'Holders')) : '';
       if (holders.length) notes.push(t('持有者', 'Held by') + ' · ' + holders.join('、'));
-      return `<li>${material ? entities.button('realm', item.name) : esc(item.name)}
-        <strong>${esc(t('缺', 'Need'))} ${item.need - item.owned}</strong>
+      const lack = Math.max(0, Number(item.need || 0) - Number(item.owned || 0));
+      return `<li>${material ? entities.button('realm', label) : esc(label)}
+        <strong>${esc(t('缺', 'Need'))} ${lack}</strong>
         <span>${esc(notes.join(' ｜ '))}</span>${holderLink}</li>`;
     });
     return `<details class="rt-details rt-goal"><summary>${t('准备突破', 'Breakthrough')} · ${esc(target.label)}
@@ -60,10 +69,14 @@
         output.textContent = t('请输入正整数天数', 'Enter a positive whole number');
         return;
       }
+      const missed = upcoming.filter(x => !x.locked && x.end_in && x.end_in <= days);
+      const missedSet = new Set(missed);
       const groups = [
         [t('到期', 'Ending'), actions.filter(x => x.days && x.days <= days)],
         [t('跨月刷新', 'Monthly refresh'), actions.filter(x => x.refresh_in && x.refresh_in <= days)],
-        [t('期间开启', 'Starting'), upcoming.filter(x => !x.locked && x.days <= days)],
+        [t('期内开启并结束', 'Opens and closes'), missed],
+        [t('期间开启', 'Starting'), upcoming.filter(x => !x.locked && x.days <= days
+          && !missedSet.has(x))],
       ];
       const notes = groups.filter(([,items]) => items.length).map(([title,items]) =>
         title + ' · ' + items.map(x => x.name).join('、'));
@@ -101,14 +114,17 @@
           <strong>${esc(item.name)}</strong>
           ${deadline ? `<span class="rt-time${item.days === 1 ? ' rt-urgent' : ''}">${esc(deadline)}</span>` : ''}
         </div>
-        <p>${esc(item.info)}</p>
+        <p><span>${esc(item.info)}</span>${item.raw
+          ? `<span data-loc="raw">${esc(item.raw)}</span>` : ''}</p>
         ${link(item.target, item.needle)}
       </article>`;
     }
 
     function row(item, detail) {
+      const text = detail ?? item.info ?? '';
       return `<li><strong>${esc(item.name)}</strong>
-        <span>${esc(detail ?? item.info)}</span>${link(item.target, item.needle)}</li>`;
+        ${text ? `<span>${esc(text)}</span>` : ''}${item.raw
+          ? `<span data-loc="raw">${esc(item.raw)}</span>` : ''}${link(item.target, item.needle)}</li>`;
     }
 
     function disclosure(title, items) {
@@ -147,7 +163,7 @@
       ${breakthrough(data)}
       <div id="xy-follow"></div>
       ${disclosure(t('持续增益与待结算', 'Buffs and pending rewards'), reminders.map(item =>
-        row(item, [item.topic, item.info].filter(Boolean).join(' · '))))}
+        row({...item, raw: item.topic || item.raw}, item.info)))}
       ${disclosure(t('更多本期事项', 'More this cycle'), actions.slice(visibleCount).map(item =>
         row(item, item.days ? `${t(`剩 ${item.days} 天`, `${item.days} days left`)} · ${item.info}` : item.info)))}
       ${disclosure(t('近期预告', 'Upcoming'), upcoming.map(item => row(item,
@@ -161,7 +177,7 @@
     entities.home();
     const goal = panel.querySelector('.rt-goal');
     if (goal) {
-      goal.open = store.get('worldapart.goal.breakthrough', true) === true;
+      goal.open = store.get('worldapart.goal.breakthrough', false) === true;
       goal.addEventListener('toggle', () => goal.isConnected && store.set('worldapart.goal.breakthrough', goal.open));
     }
   }

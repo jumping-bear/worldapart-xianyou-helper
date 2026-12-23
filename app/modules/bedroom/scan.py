@@ -11,6 +11,106 @@ from ... import common
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 _AVATARS_FILE = os.path.join(_ROOT, "memoria_avatars_meta.json")
 
+# 旧版快照未导出成就档位时的过渡兜底；快照重建后完全由 tbachievement 派生。
+_LEGACY_GOALS = [
+    {"name": "十八摸Ⅰ", "target": 1}, {"name": "十八摸Ⅱ", "target": 3},
+    {"name": "十八摸Ⅲ", "target": 5}, {"name": "十八摸Ⅳ", "target": 10},
+]
+_DEFAULT_SEG = 6
+_BAREHAND_SLOTS = frozenset({"Face", "Waist", "Foot", "Leg", "Armpit"})
+_MAX_PARTS = 3  # NpcBedroomTouchFeedbackProgress 要求 3 个计反馈动作
+
+
+def _actions_for(info):
+    """新快照已按游戏规则只留 3 个动作；兼容旧快照混入道具动作时退回前 3 个徒手部位。"""
+    actions = [a for a in (info.get("actions") or []) if isinstance(a, dict) and a.get("id") is not None]
+    if len(actions) <= _MAX_PARTS:
+        return actions
+    ordered = sorted(actions, key=lambda a: (
+        0 if a.get("slot") in _BAREHAND_SLOTS else 1, a.get("order") or 0, a.get("id") or 0))
+    return ordered[:_MAX_PARTS]
+
+
+def _as_int(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _normalize_meta(meta_obj):
+    """统一快照/元数据入口为 {npcs: {cfg: row}, goals, seg}，兼容旧版 list / cfg 字典。"""
+    rows, goals, seg = {}, None, _DEFAULT_SEG
+    if isinstance(meta_obj, dict) and ("npcs" in meta_obj or "goals" in meta_obj):
+        seg = _as_int(meta_obj.get("seg")) or _DEFAULT_SEG
+        if isinstance(meta_obj.get("goals"), list) and meta_obj.get("goals"):
+            goals = meta_obj["goals"]
+        source = meta_obj.get("npcs") or []
+        iterable = source.values() if isinstance(source, dict) else source
+    elif isinstance(meta_obj, dict):
+        iterable = meta_obj.values()
+    else:
+        iterable = meta_obj if isinstance(meta_obj, list) else []
+    for row in iterable:
+        if not isinstance(row, dict):
+            continue
+        cfg = _as_int(row.get("cfg"))
+        if cfg is not None:
+            rows[cfg] = row
+    return {"npcs": rows, "goals": goals or list(_LEGACY_GOALS), "seg": seg}
+
+
+def _stage_values(raw, seg):
+    if not isinstance(raw, (list, tuple, set)):
+        return set()
+    out = set()
+    for value in raw:
+        num = _as_int(value)
+        if num is not None and 0 <= num < seg:
+            out.add(num)
+    return out
+
+
+def _resident_lookup(obj):
+    """按 NpcHousingState.IsResident 口径：npc_housing.residents 的值即已入住 npcId。"""
+    player = (obj or {}).get("playerModel") or {}
+    if not isinstance(player, dict):
+        return set(), False
+    housing = player.get("npc_housing")
+    if not isinstance(housing, dict) or not isinstance(housing.get("residents"), dict):
+        return set(), False
+    ids = set()
+    for value in housing["residents"].values():
+        nid = _as_int(value)
+        if nid is not None:
+            ids.add(nid)
+    return ids, True
+
+
+def _lookup_completed(completed, action_id):
+    if not isinstance(completed, dict):
+        return None
+    if action_id in completed:
+        return completed[action_id]
+    return completed.get(str(action_id))
+
+
+def _build_parts(info, got_map, seg):
+    parts, total = [], 0
+    for action in _actions_for(info):
+        action_id = _as_int(action.get("id"))
+        got = sorted(got_map.get(action_id, set()))
+        total += len(got)
+        parts.append({
+            "id": action_id, "label": action.get("label") or "未识别部位",
+            "labelRaw": bool(action.get("labelRaw")),
+            "got": got, "miss": [i for i in range(seg) if i not in got],
+        })
+    target = int(info.get("target") or (len(parts) * seg))
+    return parts, total, target
+
 
 @lru_cache(maxsize=1)
 def _load_avatars():
@@ -32,41 +132,54 @@ def _load_avatars():
 def _avatar_for(npc_id):
     images, icons = _load_avatars()
     key = icons.get(str(npc_id))
-    return images.get(key, "") if key else ""
+    return (images.get(key, "") if key else "") or images.get(str(npc_id), "")
 
 
-def scan_bedroom(obj, meta):
-    rows = []
-    for npc in (obj.get("npcs") or {}).values():
+def scan_bedroom(obj, meta_obj):
+    info_meta = _normalize_meta(meta_obj)
+    npc_map, seg_default = info_meta["npcs"], info_meta["seg"]
+    resident_ids, housing_known = _resident_lookup(obj)
+    records = (obj or {}).get("npcs") or {}
+    iterable = records.values() if isinstance(records, dict) else (records or [])
+    acc = {}
+    for npc in list(iterable):
         if not isinstance(npc, dict):
             continue
-        bedroom = npc.get("bedroom") or {}
-        cfg = npc.get("npcCfgId")
-        info = meta.get(cfg) or {}
-        unlocked = bedroom.get("unlocked") or []
-        # 只展示快照中有配置互动的角色；不再用 unlocked 裸 ID 兜底出无中文名的部位
-        actions = [a["id"] for a in (info.get("actions") or []) if a.get("id") is not None][:3]
-        if not actions:
+        cfg = _as_int(npc.get("npcCfgId"))
+        info = npc_map.get(cfg) if cfg is not None else None
+        if not info or not (info.get("actions") or []):
             continue
-        labels = {a["id"]: a.get("label") or "未识别部位"
-                  for a in (info.get("actions") or []) if a.get("id") is not None}
+        bedroom = npc.get("bedroom") if isinstance(npc.get("bedroom"), dict) else {}
         completed = bedroom.get("completed_touch_feedbacks") or {}
-        parts, total = [], 0
-        for action in actions:
-            got = sorted(v for v in (completed.get(action) or []) if isinstance(v, int) and 0 <= v <= 5)
-            total += len(got)
-            parts.append({"id": action, "label": labels.get(action, "未识别部位"), "got": got,
-                          "miss": [i for i in range(6) if i not in got]})
-        rows.append({"cfg": cfg, "who": info.get("npcName") or "未识别角色",
-                     "bed": info.get("bedroom") or "", "total": total, "parts": parts,
-                     "resident": len(unlocked) >= 3, "avatar": _avatar_for(cfg)})
+        item = acc.get(cfg)
+        if item is None:
+            item = {"info": info, "got_map": {}, "resident": None}
+            acc[cfg] = item
+        if housing_known:
+            is_res = cfg in resident_ids
+            item["resident"] = is_res if item["resident"] is None else (item["resident"] or is_res)
+        seg = _as_int(info.get("seg")) or seg_default
+        for action in _actions_for(info):
+            aid = _as_int(action.get("id"))
+            stages = _stage_values(_lookup_completed(completed, aid), seg)
+            item["got_map"].setdefault(aid, set()).update(stages)
+    rows = []
+    for cfg, item in acc.items():
+        info = item["info"]
+        seg = _as_int(info.get("seg")) or seg_default
+        parts, total, target = _build_parts(info, item["got_map"], seg)
+        rows.append({
+            "cfg": cfg, "who": info.get("npcName") or "未识别角色",
+            "bed": info.get("bedroom") or "", "total": total, "target": target,
+            "seg": seg, "parts": parts, "resident": item["resident"],
+            "avatar": _avatar_for(cfg),
+        })
     rows.sort(key=lambda r: (-r["total"], str(r["who"])))
     return rows
 
 
 def meta(metadata):
-    return {int(r["cfg"]): r for r in metadata.get("bedroom", [])
-            if isinstance(r, dict) and r.get("cfg") is not None}
+    return _normalize_meta((metadata or {}).get("bedroom"))
 
 
 def prepare(game_dir):
@@ -82,7 +195,7 @@ def post(rows, state, original, path):
 
 
 def score(rows):
-    return sum(row["total"] for row in rows)
+    return sum(row.get("total", 0) for row in (rows or []))
 
 
 def merge_rows(rows_list):
@@ -92,15 +205,17 @@ def merge_rows(rows_list):
     合并后进度只增不减，新互动会立刻反映出来。
     """
     merged = {}
-    for rows in rows_list:
-        for row in rows:
-            cfg = row.get("cfg")
+    for rows in rows_list or []:
+        for row in rows or []:
+            cfg = _as_int(row.get("cfg"))
             if cfg is None:
                 continue
+            seg = _as_int(row.get("seg")) or _DEFAULT_SEG
             item = merged.get(cfg)
             if item is None:
-                item = {"cfg": cfg, "who": "", "bed": "", "labels": {}, "order": [],
-                        "got": {}, "resident": False, "avatar": ""}
+                item = {"cfg": cfg, "who": "", "bed": "", "labels": {}, "raw_labels": {},
+                        "order": [], "got": {}, "resident": None, "avatar": "",
+                        "seg": seg, "target": _as_int(row.get("target"))}
                 merged[cfg] = item
             if row.get("who"):
                 item["who"] = row["who"]
@@ -108,43 +223,56 @@ def merge_rows(rows_list):
                 item["bed"] = row["bed"]
             if row.get("avatar"):
                 item["avatar"] = row["avatar"]
-            item["resident"] = item["resident"] or bool(row.get("resident"))
-            order = []
+            if row.get("resident") is True:
+                item["resident"] = True
+            elif row.get("resident") is False and item["resident"] is None:
+                item["resident"] = False
+            if _as_int(row.get("target")):
+                item["target"] = _as_int(row["target"])
             for part in row.get("parts") or []:
-                action_id = part.get("id")
+                action_id = _as_int(part.get("id")) if isinstance(part, dict) else None
                 if action_id is None:
                     continue
-                order.append(action_id)
-                item["labels"][action_id] = (part.get("label")
-                                             or item["labels"].get(action_id, "未识别部位"))
+                if action_id not in item["order"]:
+                    item["order"].append(action_id)
+                if part.get("label"):
+                    item["labels"][action_id] = part["label"]
+                item["raw_labels"][action_id] = bool(part.get("labelRaw"))
                 item["got"].setdefault(action_id, set()).update(
-                    value for value in (part.get("got") or [])
-                    if isinstance(value, int) and 0 <= value <= 5)
-            if order:
-                item["order"] = order
+                    _stage_values(part.get("got"), item["seg"]))
     out = []
     for item in merged.values():
         parts, total = [], 0
-        for action_id in (item["order"] or sorted(item["got"])):
-            got = sorted(item["got"].get(action_id, ()))
+        seg = item["seg"]
+        for action_id in item["order"] or sorted(item["got"]):
+            got = sorted(item["got"].get(action_id, set()))
             total += len(got)
-            parts.append({"id": action_id, "label": item["labels"].get(action_id, "未识别部位"),
-                          "got": got, "miss": [i for i in range(6) if i not in got]})
+            parts.append({
+                "id": action_id, "label": item["labels"].get(action_id, "未识别部位"),
+                "labelRaw": item["raw_labels"].get(action_id, False),
+                "got": got, "miss": [i for i in range(seg) if i not in got],
+            })
+        target = item["target"] or (len(parts) * seg)
         out.append({"cfg": item["cfg"], "who": item["who"] or "未识别角色",
-                    "bed": item["bed"], "total": total, "parts": parts,
-                    "resident": item["resident"], "avatar": item["avatar"]})
+                    "bed": item["bed"], "total": total, "target": target, "seg": seg,
+                    "parts": parts, "resident": item["resident"], "avatar": item["avatar"]})
     out.sort(key=lambda row: (-row["total"], str(row["who"])))
     return out
 
 
 def enrich(module, meta_obj, state=None):
+    if isinstance(module, dict):
+        norm = _normalize_meta(meta_obj)
+        module["goals"] = norm["goals"]
+        module["seg"] = norm["seg"]
     return module
 
 
 def summary(module):
-    rows = module.get("rows") or []
-    return "仙居楼互动：%d 位仙友，已满 18/18：%d 位" % (
-        len(rows), sum(1 for r in rows if r["total"] >= 18))
+    rows = (module.get("rows") if isinstance(module, dict) else module) or []
+    target = next((r.get("target") for r in rows if r.get("target")), 18)
+    return "仙居楼互动：%d 位仙友，已满 %d/%d：%d 位" % (
+        len(rows), target, target, sum(1 for r in rows if r.get("total", 0) >= target))
 
 
 def scan_legacy(path, meta_obj):

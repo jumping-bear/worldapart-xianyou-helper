@@ -4,7 +4,10 @@ import copy
 import random
 
 from ...common import bag_entries
-from .build import _weighted_index, allowed_bands, compute_value
+from .build import (
+    _MAX_BLOOMS, _MAX_CRACKS, _bloom_pool, _crack_pool, _draw_pool, _roll_flesh,
+    _weighted_index, allowed_bands, compute_value,
+)
 
 _MAX_ODDS_SAMPLES = 3200
 
@@ -42,22 +45,36 @@ def _first(mapping, keys, default=None):
 
 
 def _offer(raw):
-    """收购商报价结构在不同版本里字段名不完全一致，尽量宽松地取。"""
+    """收购商报价：GambleStoneBuyOfferRecord 存 price/factor/status/current_value。
+
+    status 0 为未处理的新报价；1 已成交、3 结束/取消、4 已失效（游戏 EndVisit/CancelVisit/TrySell 写入）。
+    """
     if not raw:
         return None
     if isinstance(raw, (int, float)):
-        return {"price": _int(raw), "percent": 0, "npc_id": 0, "raw": raw}
+        return {"price": _int(raw), "percent": 0.0, "npc_id": 0, "current_value": 0, "status": 0, "factor": 0.0}
     if not isinstance(raw, dict):
-        return {"price": 0, "percent": 0, "npc_id": 0, "raw": str(raw)[:120]}
+        return None
     nested = raw.get("npc") if isinstance(raw.get("npc"), dict) else {}
     npc_id = _int(_first(raw, ("npc_id", "npcId", "offer_npc_id", "offerNpcId", "buyer_npc_id"))
                   or _first(nested, ("npc_id", "npcId", "id")))
     price = _int(_first(raw, ("price", "offer_price", "offerPrice", "amount", "value", "money",
                               "spirit_stone", "spiritStone")))
+    factor = _float(_first(raw, ("factor", "offer_factor")))
     percent = _float(_first(raw, ("percent", "offer_percent", "offerPercent", "ratio", "rate")))
     if percent and percent <= 1.5:
         percent *= 100
-    return {"price": price, "percent": percent, "npc_id": npc_id, "raw": raw}
+    elif not percent and factor:
+        percent = factor * 100
+    basis_value = _int(_first(raw, ("current_value", "currentValue")))
+    status = _int(_first(raw, ("status", "offer_status")), 0)
+    return {"price": price, "percent": round(percent, 2), "npc_id": npc_id,
+            "current_value": basis_value, "status": status, "factor": factor}
+
+
+def _active_offer(raw):
+    offer = _offer(raw)
+    return offer if offer and offer.get("status", 0) == 0 else None
 
 
 def meta(metadata):
@@ -75,8 +92,10 @@ def prepare(game_dir):
 
 
 def scan(obj, meta_obj, state=None):
-    player = obj.get("playerModel") or {}
-    gamble = player.get("gamble_stone") or {}
+    player = obj.get("playerModel") if isinstance(obj, dict) else {}
+    player = player if isinstance(player, dict) else {}
+    gamble = player.get("gamble_stone") if isinstance(player.get("gamble_stone"), dict) else {}
+    meta_obj = meta_obj if isinstance(meta_obj, dict) else {}
     templates = {str(template.get("item_id")): template
                  for template in (meta_obj.get("templates") or []) if isinstance(template, dict)}
     raw_stones = gamble.get("stones") or {}
@@ -90,11 +109,12 @@ def scan(obj, meta_obj, state=None):
     for value in entries:
         if not isinstance(value, dict):
             continue
-        item_id = _int(value.get("source_item_id") or value.get("itemId"))
-        if str(item_id) not in templates:
+        item_id = _int(_first(value, ("source_item_id", "sourceItemId", "item_id", "itemId")))
+        if not item_id:
             continue
-        bloom_ids = _ints(value.get("bloom_ids"))
-        crack_ids = _ints(value.get("crack_ids"))
+        # 模板可能因旧快照暂未收录新石种，仍保留实例，enrich 再按名称降级展示。
+        bloom_ids = _ints(_first(value, ("bloom_ids", "bloomIds")) or [])
+        crack_ids = _ints(_first(value, ("crack_ids", "crackIds")) or [])
         stones.append({
             "instance_id": _int(value.get("instance_id") or value.get("instanceId")),
             "item_id": item_id,
@@ -115,7 +135,7 @@ def scan(obj, meta_obj, state=None):
             "updated_at": _int(value.get("updated_at")),
             "crack_talent": value.get("crack_talent"),
             "bloom_talent": value.get("bloom_talent"),
-            "buy_offer": _offer(value.get("buy_offer")),
+            "buy_offer": _active_offer(value.get("buy_offer")),
             "buy_offer_processed": value.get("buy_offer_processed_nodes") or [],
         })
 
@@ -141,64 +161,47 @@ def post(rows, state, original, path):
     return rows
 
 
-def _flesh_sample(rng, template, flesh_rows):
-    rows = flesh_rows or []
-    index = _weighted_index(rng, template.get("flesh_quality_weights") or [])
-    return rows[min(index, len(rows) - 1)] if rows else None
-
-
-def _bloom_sample(rng, flesh_id, bloom_rows):
-    key = {1: "w_white", 2: "w_green", 3: "w_blue", 4: "w_purple", 5: "w_orange"}.get(flesh_id, "w_white")
-    eligible = [row for row in bloom_rows or [] if _int(row.get(key)) > 0]
-    if not eligible:
-        return None
-    return eligible[min(_weighted_index(rng, [_int(row.get(key)) for row in eligible]), len(eligible) - 1)]
-
-
-def _crack_sample(rng, template, crack_rows):
-    if not crack_rows:
-        return None
-    index = _weighted_index(rng, template.get("crack_type_weights") or [])
-    return crack_rows[min(index, len(crack_rows) - 1)]
-
-
 def _odds(template, stone, flesh_rows, bloom_rows, crack_rows, bands, exact_value):
     """按“已看见的信息 + 配置权重”推算满解估值分布，不泄露未刮开的具体内容。"""
     if not template:
         return None
     allowed = allowed_bands(bands, _int(template.get("quality")), _int(template.get("item_id")))
-    if exact_value is not None and stone.get("reveal_ratio", 0) >= 0.999:
+    reveal = _float(stone.get("reveal_ratio"))
+    if exact_value is not None and (stone.get("exchanged") or reveal >= 0.999):
         values = [float(exact_value)]
     else:
         rng = random.Random((_int(stone.get("instance_id")) * 7919 + _int(stone.get("item_id"))) & 0xFFFFFFFF)
         bloom_by_id = {_int(row.get("id")): row for row in bloom_rows or []}
         crack_by_id = {_int(row.get("id")): row for row in crack_rows or []}
         flesh_by_id = {_int(row.get("id")): row for row in flesh_rows or []}
-        seen_blooms = [bloom_by_id[item_id] for index, item_id in enumerate(stone.get("bloom_ids") or [])
+        seen_blooms = [bloom_by_id[_int(item_id)] for index, item_id in enumerate(stone.get("bloom_ids") or [])
                        if index < len(stone.get("bloom_seen") or []) and stone["bloom_seen"][index]
-                       and item_id in bloom_by_id]
-        seen_cracks = [crack_by_id[item_id] for index, item_id in enumerate(stone.get("crack_ids") or [])
+                       and _int(item_id) in bloom_by_id]
+        seen_cracks = [crack_by_id[_int(item_id)] for index, item_id in enumerate(stone.get("crack_ids") or [])
                        if index < len(stone.get("crack_seen") or []) and stone["crack_seen"][index]
-                       and item_id in crack_by_id]
+                       and _int(item_id) in crack_by_id]
         seen_flesh = flesh_by_id.get(_int(stone.get("flesh_quality_id"))) if stone.get("seen_flesh") else None
+        quality = _int(template.get("quality"))
+        bloom_pool = _bloom_pool(bloom_rows, quality)
+        crack_pool = _crack_pool(crack_rows, template.get("crack_type_weights") or [])
+        price_factor = _float(template.get("price_factor"), 1.0)
         values = []
         for _ in range(_MAX_ODDS_SAMPLES):
-            flesh = seen_flesh or _flesh_sample(rng, template, flesh_rows)
-            flesh_id = _int((flesh or {}).get("id"), 1)
-            bloom_count = _weighted_index(rng, template.get("bloom_count_weights") or [])
+            flesh = seen_flesh or _roll_flesh(rng, template, flesh_rows)
+            bloom_count = min(_MAX_BLOOMS, max(0, _weighted_index(rng, template.get("bloom_count_weights") or [])))
             bloom_count = max(bloom_count, len(seen_blooms))
             blooms = list(seen_blooms) + [
-                _bloom_sample(rng, flesh_id, bloom_rows)
+                _draw_pool(rng, bloom_pool)
                 for _ in range(max(0, bloom_count - len(seen_blooms)))
             ]
-            crack_count = _weighted_index(rng, template.get("crack_count_weights") or [])
+            crack_count = min(_MAX_CRACKS, max(0, _weighted_index(rng, template.get("crack_count_weights") or [])))
             crack_count = max(crack_count, len(seen_cracks))
             cracks = list(seen_cracks) + [
-                _crack_sample(rng, template, crack_rows)
+                _draw_pool(rng, crack_pool)
                 for _ in range(max(0, crack_count - len(seen_cracks)))
             ]
             values.append(compute_value(flesh, [row for row in blooms if row],
-                                        [row for row in cracks if row]))
+                                        [row for row in cracks if row], price_factor))
     values.sort()
     count = len(values) or 1
     band_rows = []
@@ -229,6 +232,9 @@ def _advice(stone, bands, estimate, exact=False):
     current = _int(stone.get("current_value"))
     if not estimate:
         estimate = current
+    progress = _float(stone.get("reveal_ratio"))
+    full = exact or progress >= 0.999
+    direct_price = _int(stone.get("direct_price"))
     allowed = sorted(bands or [], key=lambda band: _int(band.get("min_value")))
     lowest = allowed[0] if allowed else None
     hit = None
@@ -248,30 +254,46 @@ def _advice(stone, bands, estimate, exact=False):
         price = int(round(current * percent / 100.0))
     if price:
         label = offer.get("npc_name") or "收购商"
-        basis = "满解推算" if exact else "满解常见值"
+        if full:
+            if direct_price:
+                if price >= direct_price:
+                    return {"tone": "good", "code": "sell", "priority": 3,
+                            "text": "%s 报价 %d，不低于直接出售参考 %d；可卖给他，也可对比器胚兑换。"
+                                    % (label, price, direct_price)}
+                return {"tone": "warn", "code": "keep", "priority": 2,
+                        "text": "%s 报价 %d，低于游戏内直接出售参考 %d；建议拒绝，直接出售或兑换器胚。"
+                                % (label, price, direct_price)}
+            basis = "满解估值"
+            if price >= estimate * 0.98:
+                return {"tone": "good", "code": "sell", "priority": 3,
+                        "text": "%s 报价 %d，不低于满解估值 %d，可出售。" % (label, price, estimate)}
+            return {"tone": "warn", "code": "keep", "priority": 2,
+                    "text": "%s 报价 %d，低于满解估值 %d；建议对比器胚兑换或游戏内出售后再决定。"
+                            % (label, price, estimate)}
+        basis = "满解常见估值"
         if price >= estimate * 0.98:
             return {"tone": "good", "code": "sell", "priority": 3,
-                    "text": "%s 报价 %d，已达到%s %d，建议出售。" % (label, price, basis, estimate)}
+                    "text": "%s 报价 %d，不低于%s %d；不想继续承担波动可卖。" % (label, price, basis, estimate)}
         if price >= estimate * 0.85:
             return {"tone": "warn", "code": "consider", "priority": 2,
-                    "text": "%s 报价 %d，低于%s %d；不想再刮可以卖，否则建议拒绝继续开石。"
+                    "text": "%s 报价 %d，低于%s %d；求稳可卖，想冲更高档可拒绝继续开石。"
                             % (label, price, basis, estimate)}
         return {"tone": "bad", "code": "reject", "priority": 3,
-                "text": "%s 报价 %d，仅%s的 %d%%；建议拒绝，继续开石或等更高报价。"
-                        % (label, price, basis, round(100.0 * price / max(1, estimate)))}
+                "text": "%s 报价 %d，仅为%s %d 的 %d%%；建议拒绝，继续开石或等更高报价。"
+                        % (label, price, basis, estimate, round(100.0 * price / max(1, estimate)))}
 
     if lowest and estimate < _int(lowest.get("min_value")):
-        if exact:
+        if full:
+            tail = ("游戏内直接出售参考 %d 灵石，可出售回血。" % direct_price) if direct_price else "可保留或出售回血。"
             return {"tone": "warn", "code": "no-band", "priority": 2,
-                    "text": "满解推算 %d，未达最低档 %d；建议出售璞石回血，或继续赌天成玉纹。"
-                            % (estimate, _int(lowest.get("min_value")))}
+                    "text": "满解估值 %d，未达最低兑换档 %d；%s"
+                            % (estimate, _int(lowest.get("min_value")), tail)}
         return {"tone": "warn", "code": "no-band", "priority": 2,
-                "text": "按满解常见值推算 %d，最低档命中率约 %.1f%%；可继续刮开博天成玉纹，或出售璞石回血。"
+                "text": "按满解常见估值 %d，最低档命中率约 %.1f%%；可继续刮开博玉纹，或等收购商报价。"
                         % (estimate, chance_map.get(_int(lowest.get("id")), 0))}
-    progress = _float(stone.get("reveal_ratio"))
-    if progress >= 0.999 and hit:
+    if full and hit:
         return {"tone": "good", "code": "exchange", "priority": 3,
-                "text": "已完全解开，可兑换「%s」，余值折灵石。" % (hit.get("name") or "")}
+                "text": "已完全解开，达到「%s」价格带，可在游戏内挑选器胚（余值折边角料）。" % (hit.get("name") or "对应档")}
     if next_band:
         if exact:
             target = hit.get("name") if hit else "无"
@@ -290,42 +312,63 @@ def _advice(stone, bands, estimate, exact=False):
 
 
 def enrich(module, meta_obj, state=None):
-    raw = module.get("rows") or {}
+    raw = module.get("rows") if isinstance(module.get("rows"), dict) else {}
+    meta_obj = meta_obj if isinstance(meta_obj, dict) else {}
     templates = {str(template.get("item_id")): template
                  for template in (meta_obj.get("templates") or []) if isinstance(template, dict)}
+    meta_items = meta_obj.get("items") or {}
     flesh_rows = meta_obj.get("flesh") or []
     bloom_rows = meta_obj.get("blooms") or []
     crack_rows = meta_obj.get("cracks") or []
     bands = meta_obj.get("bands") or []
-    buyers = {str(buyer.get("id")): buyer for buyer in copy.deepcopy(meta_obj.get("buyers") or [])}
+    buyers = {str(buyer.get("id")): buyer for buyer in copy.deepcopy(meta_obj.get("buyers") or []) if isinstance(buyer, dict)}
     flesh_by_id = {_int(row.get("id")): row for row in flesh_rows}
     bloom_by_id = {_int(row.get("id")): row for row in bloom_rows}
     crack_by_id = {_int(row.get("id")): row for row in crack_rows}
 
     stones = []
     for stone in raw.get("stones") or []:
-        template = templates.get(str(stone.get("item_id"))) or {}
+        if not isinstance(stone, dict):
+            continue
+        item_id = _int(stone.get("item_id"))
+        template = templates.get(str(item_id)) or {}
+        item_meta = meta_items.get(str(item_id)) or {}
         quality = _int(template.get("quality"))
-        stone_bands = copy.deepcopy(allowed_bands(bands, quality, _int(stone.get("item_id"))))
+        progress_ratio = _float(stone.get("reveal_ratio"))
+        is_full = progress_ratio >= 0.999
+        current_value = _int(stone.get("current_value"))
+        stone_bands = copy.deepcopy(allowed_bands(bands, quality, item_id))
         flesh = flesh_by_id.get(_int(stone.get("flesh_quality_id")))
-        all_blooms = [bloom_by_id[item_id] for item_id in stone.get("bloom_ids") or [] if item_id in bloom_by_id]
-        all_cracks = [crack_by_id[item_id] for item_id in stone.get("crack_ids") or [] if item_id in crack_by_id]
-        exact_value = None
-        if template and flesh and not stone.get("generation_pending"):
-            exact_value = int(round(compute_value(flesh, all_blooms, all_cracks)))
+        bloom_ids = [_int(v) for v in (stone.get("bloom_ids") or [])]
+        crack_ids = [_int(v) for v in (stone.get("crack_ids") or [])]
+        bloom_seen = stone.get("bloom_seen") or []
+        crack_seen = stone.get("crack_seen") or []
+        all_blooms = [bloom_by_id[bid] for bid in bloom_ids if bid in bloom_by_id]
+        all_cracks = [crack_by_id[cid] for cid in crack_ids if cid in crack_by_id]
+        # 按下标对齐原数组的 seen 标记，不能先用过滤后的列表去套下标。
+        seen_blooms = [bloom_by_id[bid] for index, bid in enumerate(bloom_ids)
+                       if index < len(bloom_seen) and bloom_seen[index] and bid in bloom_by_id]
+        seen_cracks = [crack_by_id[cid] for index, cid in enumerate(crack_ids)
+                       if index < len(crack_seen) and crack_seen[index] and cid in crack_by_id]
 
-        seen_blooms = [row for index, row in enumerate(all_blooms)
-                       if index < len(stone.get("bloom_seen") or []) and stone["bloom_seen"][index]]
-        seen_cracks = [row for index, row in enumerate(all_cracks)
-                       if index < len(stone.get("crack_seen") or []) and stone["crack_seen"][index]]
+        exact_value = None
+        if (stone.get("exchanged") or is_full) and current_value > 0:
+            # 完全解开后游戏 current_value 已含天赋与精确取整，直接作为精确值。
+            exact_value = current_value
+        elif template and flesh and not stone.get("generation_pending"):
+            exact_value = compute_value(flesh, all_blooms, all_cracks,
+                                        _float(template.get("price_factor"), 1.0))
         odds = _odds(template, stone, flesh_rows, bloom_rows, crack_rows, bands, exact_value)
 
+        # 非透视界面只暴露当前估价/概率分布，未刮开部分的精确满解结果仅放 exact_hit 供透视使用。
         for band in stone_bands:
+            minimum = _int(band.get("min_value"))
             band["chance"] = next((row.get("chance") for row in (odds or {}).get("bands") or []
                                    if _int(row.get("id")) == _int(band.get("id"))), 0)
-            band["hit"] = exact_value is not None and exact_value >= _int(band.get("min_value"))
+            band["hit"] = current_value >= minimum
+            band["exact_hit"] = exact_value is not None and exact_value >= minimum
 
-        estimate = exact_value if exact_value is not None else (odds or {}).get("p50") or stone.get("current_value")
+        estimate = (odds or {}).get("p50") or current_value
         hit_band = None
         next_band = None
         for band in stone_bands:
@@ -334,15 +377,19 @@ def enrich(module, meta_obj, state=None):
             elif next_band is None:
                 next_band = band
 
-        offer = stone.get("buy_offer")
+        offer = _active_offer(stone.get("buy_offer"))
         if offer:
+            offer["npc_id"] = offer.get("npc_id") or 0
             buyer = buyers.get(str(offer.get("npc_id"))) or {}
             offer["npc_name"] = buyer.get("name") or ""
             offer["npc_title"] = buyer.get("title") or ""
             offer["range"] = ("%d%%~%d%%" % (buyer.get("offer_min", 0), buyer.get("offer_max", 0))
                               if buyer else "")
             if not offer.get("price") and offer.get("percent"):
-                offer["price"] = int(round(_int(stone.get("current_value")) * offer["percent"] / 100.0))
+                base_value = offer.get("current_value") or current_value
+                offer["price"] = int(round(base_value * offer["percent"] / 100.0))
+        sale_ratio = _float(template.get("sale_ratio"), 1.0)
+        direct_price = int(current_value * sale_ratio) if (is_full and not stone.get("exchanged") and current_value > 0) else 0
 
         exchanged_name = ""
         if stone.get("exchanged_prototype_id"):
@@ -352,10 +399,13 @@ def enrich(module, meta_obj, state=None):
                         exchanged_name = embryo.get("name") or ""
         stone_out = dict(stone)
         stone_out.update({
-            "name": template.get("name") or "未识别物品",
+            "buy_offer": offer,
+            "name": template.get("name") or item_meta.get("name") or "未识别璞石",
             "quality": quality,
             "shape": template.get("shape"),
-            "base_price": template.get("base_price"),
+            "base_price": template.get("base_price") or item_meta.get("price") or 0,
+            "sale_ratio": sale_ratio,
+            "direct_price": direct_price,
             "stats": template.get("stats"),
             "flesh": flesh,
             "seen_flesh": flesh if stone.get("seen_flesh") else None,
@@ -369,16 +419,18 @@ def enrich(module, meta_obj, state=None):
             "hit_band": hit_band,
             "next_band": next_band,
             "exchanged_name": exchanged_name,
-            "progress": round(_float(stone.get("reveal_ratio")) * 100, 1),
+            "progress": round(progress_ratio * 100, 1),
         })
-        stone_out["advice"] = _advice(
-            stone_out, stone_bands, (odds or {}).get("p50") or stone_out.get("current_value"),
-            exact=_float(stone_out.get("reveal_ratio")) >= 0.999)
+        stone_out["advice"] = _advice(stone_out, stone_bands, (odds or {}).get("p50") or current_value,
+                                      exact=is_full)
         stone_out["exact_advice"] = (_advice(stone_out, stone_bands, exact_value, exact=True)
                                      if exact_value is not None else None)
         stones.append(stone_out)
-    stones.sort(key=lambda row: (bool(row.get("exchanged")), -_float(row.get("updated_at")),
-                                 _int(row.get("instance_id"))))
+    # 正在来访报价的石头最需要立刻决策，排在未兑换列表最前。
+    stones.sort(key=lambda row: (bool(row.get("exchanged")),
+                                 0 if row.get("buy_offer") else 1,
+                                 -_int(row.get("current_value")) if row.get("buy_offer") else 0,
+                                 -_float(row.get("updated_at")), _int(row.get("instance_id"))))
 
     in_progress = {}
     for stone in stones:
@@ -426,6 +478,7 @@ def enrich(module, meta_obj, state=None):
     for buyer in buyer_rows:
         until = _int(cooldowns.get(str(buyer.get("id"))))
         buyer["cooldown_until"] = until if until > event_round else 0
+        buyer["cooldown_left"] = max(0, until - event_round) if until > event_round else 0
     buyer_rows.sort(key=lambda buyer: (-buyer.get("offer_max", 0), -buyer.get("offer_min", 0),
                                        buyer.get("name") or ""))
 
@@ -435,6 +488,7 @@ def enrich(module, meta_obj, state=None):
         "in_progress": sum(1 for stone in stones if not stone.get("exchanged")),
         "exchanged": sum(1 for stone in stones if stone.get("exchanged")),
         "best_value": max([stone.get("current_value") or 0 for stone in stones] or [0]),
+        "active_offers": sum(1 for stone in stones if stone.get("buy_offer") and not stone.get("exchanged")),
         "event_round": event_round,
     }
     module["rows"] = {
@@ -461,6 +515,6 @@ def enrich(module, meta_obj, state=None):
 def summary(module):
     rows = module.get("rows") or {}
     data = rows.get("summary") or {}
-    return "赌石：背包 %d 块（未开 %d），进行中 %d 块，已兑换 %d 块，最高估价 %d" % (
+    return "赌石：背包 %d 块（未开 %d），进行中 %d 块，已兑换 %d 块，最高当前估价 %d" % (
         data.get("bag_total", 0), data.get("untouched", 0), data.get("in_progress", 0),
         data.get("exchanged", 0), data.get("best_value", 0))

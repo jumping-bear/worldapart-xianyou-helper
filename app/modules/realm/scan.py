@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """境界修为扫描：当前境界、修为缺口、下一目标与材料持有情况。"""
+from app.game_data.inventory import bag_slots, item_id
 from meta_update import _int
 
 
@@ -12,26 +13,25 @@ def prepare(game_dir):
 
 
 def _bag_counts(bag):
-    """背包条目计数：兼容 [索引, 条目] 列表与普通列表/字典。"""
+    """背包条目计数：兼容 [索引, 条目] 列表、字典与 {物品id: 数量} 简表，count=0 不兜底成 1。"""
+    entries = bag.get("items") if isinstance(bag, dict) else bag
+    keyed = isinstance(entries, dict)
     counts = {}
-
-    def walk(node):
-        if isinstance(node, dict):
-            item_id = node.get("item_id", node.get("itemId"))
-            if item_id is not None:
-                try:
-                    key = int(item_id)
-                except (TypeError, ValueError):
-                    return
-                counts[key] = counts.get(key, 0) + int(node.get("count") or node.get("num") or 1)
-                return
-            for child in node.values():
-                walk(child)
-        elif isinstance(node, (list, tuple)):
-            for child in node:
-                walk(child)
-
-    walk(bag.get("items") if isinstance(bag, dict) else bag)
+    for key, entry in bag_slots(entries):
+        fallback = key if (keyed or isinstance(key, (int, str))) else None
+        if isinstance(entry, dict):
+            iid = item_id(entry, fallback)
+            raw = entry.get("count")
+            if raw is None:
+                raw = entry.get("num")
+            qty = 1 if raw is None else _int(raw, 0)
+        elif isinstance(entry, (int, float)) and fallback is not None:
+            iid, qty = item_id({}, fallback), _int(entry, 0)
+        else:
+            continue
+        iid_int = _int(iid, 0)
+        if iid_int and qty > 0:
+            counts[iid_int] = counts.get(iid_int, 0) + qty
     return counts
 
 
@@ -39,6 +39,9 @@ def _npc_holders(npcs, material_ids, limit=8):
     holders = {}
     for npc in (npcs or {}).values():
         if not isinstance(npc, dict):
+            continue
+        # worldStatus==2 为已退隐/寿元已尽，不再计入当前可持有材料的人物。
+        if _int(npc.get("worldStatus"), -1) == 2:
             continue
         cfg = _int(npc.get("npcCfgId"))
         for item_id, count in _bag_counts(npc.get("bag")).items():
@@ -52,20 +55,80 @@ def _npc_holders(npcs, material_ids, limit=8):
 
 
 def _auction_items(player, material_ids):
+    """拍卖已生成拍品：只取每个拍卖行最近一期 occurrence，避免把往期货品当成本期可拿。"""
     auction = player.get("auction_component") or {}
     generated = auction.get("generated_reward_items") or {}
-    out = {}
-    for entry in generated.values():
+    best_occ = {}
+    rows = []
+    for entry in (generated or {}).values():
         if not isinstance(entry, dict):
             continue
-        item_id = _int(entry.get("item_id"))
-        if item_id not in material_ids:
+        iid = _int(entry.get("item_id"))
+        if iid not in material_ids:
             continue
-        out.setdefault(item_id, []).append({
-            "venue": _int(entry.get("venue_id")),
-            "qty": max(1, _int(entry.get("quantity"), 1)),
-        })
+        venue = _int(entry.get("venue_id"))
+        occ = _int(entry.get("occurrence_time_units"))
+        rows.append((venue, occ, iid, max(1, _int(entry.get("quantity"), 1))))
+        if occ > best_occ.get(venue, -1):
+            best_occ[venue] = occ
+    out = {}
+    for venue, occ, iid, qty in rows:
+        if occ and occ < best_occ.get(venue, occ):
+            continue
+        out.setdefault(iid, []).append({"venue": venue, "qty": qty})
     return out
+
+
+def _major_version(meta_obj):
+    # 与 GameVersionGate.get_CurrentMajorVersion 一致：配置缺失时回退 1；旧快照无该字段时层缺 vreq 也不会误判锁定。
+    return _int((meta_obj or {}).get("current_major_version"), 1) or 1
+
+
+def _layer_locked(meta_obj, layer):
+    if not isinstance(layer, dict):
+        return False
+    vreq = _int(layer.get("vreq"), 0)
+    return vreq > 0 and _major_version(meta_obj) < vreq
+
+
+def _realm_first_layer(meta_obj, realm):
+    phases = (meta_obj or {}).get("phases") or {}
+    for pid in (realm or {}).get("phases") or []:
+        ph = phases.get(str(_int(pid))) or {}
+        lids = [_int(x) for x in ph.get("layers") or [] if _int(x)]
+        if lids:
+            return lids[0]
+    return 0
+
+
+def _find_next_layer(meta_obj, layer_id):
+    """与 CombatModel.FindNextLayer 一致：本阶段下一层 → 下一非空阶段首层 → next_realm 首层。"""
+    meta_obj = meta_obj or {}
+    layers = meta_obj.get("layers") or {}
+    phases = meta_obj.get("phases") or {}
+    realms_by_id = {_int(r.get("id")): r for r in meta_obj.get("realms") or [] if isinstance(r, dict)}
+    cur = layers.get(str(layer_id)) or {}
+    phase = phases.get(str(_int(cur.get("phase")))) or {}
+    lids = [_int(x) for x in phase.get("layers") or [] if _int(x)]
+    lid = _int(layer_id)
+    if lid in lids:
+        idx = lids.index(lid)
+        if idx + 1 < len(lids):
+            return lids[idx + 1]
+    realm = realms_by_id.get(_int(phase.get("realm"))) or {}
+    r_phases = [_int(x) for x in realm.get("phases") or [] if _int(x)]
+    pid = _int(phase.get("id"))
+    if pid in r_phases:
+        pidx = r_phases.index(pid)
+        if pidx + 1 < len(r_phases):
+            nxt_ph = phases.get(str(r_phases[pidx + 1])) or {}
+            n_lids = [_int(x) for x in nxt_ph.get("layers") or [] if _int(x)]
+            if n_lids:
+                return n_lids[0]
+    next_realm = realms_by_id.get(_int(realm.get("next"))) or {}
+    nr_layers = (phases.get(str((next_realm.get("phases") or [0])[0])) or {}).get("layers") or []
+    nr_lids = [_int(x) for x in nr_layers if _int(x)]
+    return nr_lids[0] if nr_lids else 0
 
 
 def _material_state(meta_obj, counts, holders, auctions):
@@ -169,8 +232,6 @@ def scan(obj, meta_obj, state=None):
 
     phases = meta_obj.get("phases") or {}
     realm_phases = [str(item) for item in realm.get("phases") or []]
-    layers_in_phase = [str(item) for item in phase.get("layers") or []]
-    last_in_phase = bool(layers_in_phase) and str(layer_id) == layers_in_phase[-1]
     last_phase = bool(realm_phases) and str(phase.get("id")) == realm_phases[-1]
 
     material_ids = {_int(key) for key in (meta_obj.get("materials") or {})}
@@ -179,52 +240,82 @@ def scan(obj, meta_obj, state=None):
     auctions = _auction_items(player, material_ids)
     mat_state = _material_state(meta_obj, counts, holders, auctions)
 
-    next_info = None
-    if not last_in_phase:
-        index = layers_in_phase.index(str(layer_id))
-        next_layer_id = _int(layers_in_phase[index + 1]) if index + 1 < len(layers_in_phase) else 0
-        next_layer = (meta_obj.get("layers") or {}).get(str(next_layer_id)) or {}
-        next_info = {
-            "kind": "layer", "label": "%s · %s 层" % (phase.get("name"), next_layer.get("layer")),
-            "exp_need": need, "exp_have": exp, "materials": [],
-            "note": "修为满即可升层，不需要材料",
-        }
-    elif last_phase and _int(realm.get("next")):
-        rate = _rate_info(realm)
-        next_info = {
-            "kind": "realm", "label": "%s（境界突破）" % ((realms.get(_int(realm.get("next"))) or {}).get("name")),
+    # 与 UPFCultivationPanelMapper / CombatModel 一致：按 FindNextLayer 的目标层所属阶段/境界
+    # 区分升层、阶段突破、境界突破，并用 layer.version_required <= CURRENT_GAME_REALM_VERSION 判定版本锁。
+    all_layers = meta_obj.get("layers") or {}
+    next_layer_id = _find_next_layer(meta_obj, layer_id)
+    next_layer = all_layers.get(str(next_layer_id)) or {} if next_layer_id else {}
+    next_version_locked = bool(next_layer_id and _layer_locked(meta_obj, next_layer))
+    next_phase_id = _int(next_layer.get("phase"))
+    next_phase_row = phases.get(str(next_phase_id)) or {}
+    next_realm_id = _int(next_phase_row.get("realm"))
+    cur_realm_id = _int(phase.get("realm"))
+    cur_phase_id = _int(phase.get("id"))
+    phase_days = _int(phase.get("days"))
+    phase_note = "修为满 + 阶段材料即可突破，无失败风险" + \
+        ("；突破耗时 %d 天" % phase_days if phase_days > 0 else "")
+
+    def realm_target_info():
+        nxt = realms.get(_int(realm.get("next"))) or {}
+        return {
+            "kind": "realm", "label": "%s（境界突破）" % (nxt.get("name") or realm.get("name")),
             "exp_need": need, "exp_have": exp,
             "materials": _with_state(realm.get("mats"), mat_state),
-            "rate": rate, "days": _int(realm.get("days")), "years": realm.get("years"),
+            "rate": _rate_info(realm), "days": _int(realm.get("days")), "years": realm.get("years"),
             "battle": realm.get("battle"), "rewards": _rewards(meta_obj, realm),
             "note": "失败会倒退 1 层修为",
         }
+
+    if next_version_locked:
+        next_info = {
+            "kind": "cap", "version_locked": True,
+            "label": phase.get("name") or realm.get("name"),
+            "exp_need": need, "exp_have": exp, "materials": [],
+            "note": "更高境界暂未开放，需游戏后续版本解锁",
+        }
+    elif next_layer_id:
+        if next_realm_id and next_realm_id != cur_realm_id and _int(realm.get("next")):
+            next_info = realm_target_info()
+        elif next_phase_id and next_phase_id != cur_phase_id:
+            next_info = {
+                "kind": "phase", "label": "%s（阶段突破）" % (next_phase_row.get("name") or "下一阶段"),
+                "exp_need": need, "exp_have": exp,
+                "materials": _with_state(phase.get("mats"), mat_state),
+                "days": phase_days, "note": phase_note,
+            }
+        else:
+            next_info = {
+                "kind": "layer", "label": "%s · %s 层" % (phase.get("name"), next_layer.get("layer")),
+                "exp_need": need, "exp_have": exp, "materials": [],
+                "note": "修为满即可升层，不需要材料",
+            }
+    elif last_phase and _int(realm.get("next")):
+        next_info = realm_target_info()
     elif last_phase:
         next_info = {
-            "kind": "cap", "label": "%s · 已达开放上限" % realm.get("name"),
+            "kind": "cap", "version_locked": False, "label": "%s · 已达开放上限" % realm.get("name"),
             "exp_need": need, "exp_have": exp, "materials": [],
             "note": "当前版本没有更高境界",
         }
     else:
-        realm_phase_ids = [str(item) for item in realm.get("phases") or []]
-        current_index = realm_phase_ids.index(str(phase.get("id"))) \
-            if str(phase.get("id")) in realm_phase_ids else -1
-        next_phase = phases.get(realm_phase_ids[current_index + 1]) if 0 <= current_index + 1 < len(realm_phase_ids) else {}
         next_info = {
-            "kind": "phase", "label": "%s（阶段突破）" % (next_phase.get("name") or "下一阶段"),
+            "kind": "phase", "label": "%s（阶段突破）" % "下一阶段",
             "exp_need": need, "exp_have": exp,
             "materials": _with_state(phase.get("mats"), mat_state),
-            "note": "修为满 + 阶段材料即可突破，无失败风险",
+            "days": phase_days, "note": phase_note,
         }
 
     preview = None
     if _int(realm.get("next")):
+        next_realm_row = realms.get(_int(realm.get("next"))) or {}
+        target_first_layer = _realm_first_layer(meta_obj, next_realm_row)
         preview = {
-            "label": "%s → %s" % (realm.get("name"), (realms.get(_int(realm.get("next"))) or {}).get("name")),
+            "label": "%s → %s" % (realm.get("name"), next_realm_row.get("name")),
             "materials": _with_state(realm.get("mats"), mat_state),
             "rate": _rate_info(realm), "days": _int(realm.get("days")),
             "years": realm.get("years"), "battle": realm.get("battle"),
             "rewards": _rewards(meta_obj, realm),
+            "locked": _layer_locked(meta_obj, all_layers.get(str(target_first_layer))),
         }
 
     phase_preview = None
@@ -232,14 +323,14 @@ def scan(obj, meta_obj, state=None):
     current_index = realm_phase_ids.index(str(phase.get("id"))) \
         if str(phase.get("id")) in realm_phase_ids else -1
     next_phase = phases.get(realm_phase_ids[current_index + 1]) if 0 <= current_index + 1 < len(realm_phase_ids) else {}
-    if next_phase and phase.get("mats"):
+    if next_phase and phase.get("mats") and not next_version_locked:
         phase_preview = {
             "label": "%s → %s" % (phase.get("name"), next_phase.get("name")),
             "materials": _with_state(phase.get("mats"), mat_state),
-            "note": "修为满 + 阶段材料即可突破，无失败风险",
+            "note": phase_note,
         }
 
-    # 当前阶段突破材料 + 当前境界助道灵物的妖兽刷新情况
+    # 目标材料 + 当前境界助道灵物的妖兽刷新情况
     stage_block = phase_preview or preview
     stage_ids = {_int(entry.get("id")) for entry in (stage_block or {}).get("materials") or []}
     aux_ids = {_int(opt.get("id")) for opt in realm.get("optional") or []}
@@ -256,61 +347,82 @@ def scan(obj, meta_obj, state=None):
         spawns = []
         aux_spawns = []
         rare_spawns = []
-        refresh_dates = {}
-        for uid, space in spaces.items():
+        space_cd = {}
+        spawn_map = {}
+        team_counts = {}
+        now_time = (obj or {}).get("currentGameTime") or {}
+        now_day = (_int(now_time.get("year")), _int(now_time.get("month")), _int(now_time.get("day")))
+        if not (now_day[0] or now_day[1] or now_day[2]):
+            now_day = None
+        for space in spaces.values():
             if not isinstance(space, dict):
                 continue
+            space_id = _int(space.get("spaceId"))
             state = space.get("interactState") or {}
             cd = state.get("monster_born_cd_until")
-            if isinstance(cd, dict):
-                key = (_int(cd.get("year")), _int(cd.get("month")), _int(cd.get("day")))
-                refresh_dates[key] = refresh_dates.get(key, 0) + 1
+            if isinstance(cd, dict) and space_id:
+                day_key = (_int(cd.get("year")), _int(cd.get("month")), _int(cd.get("day")))
+                if day_key[0] and (space_id not in space_cd or day_key < space_cd[space_id]):
+                    space_cd[space_id] = day_key
             monster = state.get("monster") or {}
-            team_id = _int(monster.get("monster_team_id"))
+            team_id = _int(monster.get("monster_team_id")) if isinstance(monster, dict) else 0
+            # 游戏在场判定：Monster 非空且 MonsterTeamId != 0（MonsterSpaceHandler.OnEnterSpace）。
+            if not team_id or not space_id:
+                continue
             team_any = monster_teams.get(str(team_id))
-            space_id = _int(space.get("spaceId"))
+            if team_any:
+                spawn_map[(space_id, team_id)] = {"space": space_id, "team": team_id}
+                team_counts[team_id] = team_counts.get(team_id, 0) + 1
+        stage_team_ids = {_int(k) for k in stage_teams}
+        aux_team_ids = {_int(k) for k in aux_teams}
+        for row in spawn_map.values():
+            space_id, team_id = row["space"], row["team"]
+            team_any = monster_teams[str(team_id)]
             space_name = space_names.get(str(space_id)) or "未识别地点"
-            if team_any and team_any.get("rare"):
-                rare_spawns.append({
-                    "team": team_id, "name": team_any.get("name"), "rare": True,
-                    "space": space_id, "space_name": space_name,
-                    "mats": sorted(set(_int(m) for m in team_any.get("mats") or [])),
-                })
-            team = stage_teams.get(str(team_id))
-            if team:
-                spawns.append({
-                    "team": team_id, "name": team.get("name"), "rare": bool(team.get("rare")),
-                    "space": space_id, "space_name": space_name,
-                    "mats": sorted(set(_int(m) for m in team.get("mats") or []) & stage_ids),
-                })
-            aux_team = aux_teams.get(str(team_id))
-            if aux_team:
-                aux_spawns.append({
-                    "team": team_id, "name": aux_team.get("name"), "rare": bool(aux_team.get("rare")),
-                    "space": space_id, "space_name": space_name,
-                    "mats": sorted(set(_int(m) for m in aux_team.get("mats") or []) & aux_ids),
-                })
+            base = {"team": team_id, "name": team_any.get("name"), "rare": bool(team_any.get("rare")),
+                    "space": space_id, "space_name": space_name}
+            mats_all = set(_int(m) for m in team_any.get("mats") or [])
+            # 只把「当前要准备/辅材」相关的稀有妖兽放进稀有摘要，避免无关境界稀有妖兽干扰结论。
+            if team_any.get("rare") and (mats_all & (stage_ids | aux_ids)):
+                rare_spawns.append(dict(base, mats=sorted(mats_all & (stage_ids | aux_ids))))
+            if team_id in stage_team_ids:
+                spawns.append(dict(base, mats=sorted(mats_all & stage_ids)))
+            if team_id in aux_team_ids:
+                aux_spawns.append(dict(base, mats=sorted(mats_all & aux_ids)))
         spawns.sort(key=lambda row: (0 if row.get("rare") else 1, row.get("space_name") or ""))
         rare_spawns.sort(key=lambda row: row.get("space_name") or "")
         aux_spawns.sort(key=lambda row: (0 if row.get("rare") else 1, row.get("space_name") or ""))
-        teams = [{"id": team.get("id"), "name": team.get("name"), "rare": bool(team.get("rare")),
-                  "weight": _int(team.get("weight")), "mats": sorted(
-                      set(_int(m) for m in team.get("mats") or []) & stage_ids)}
-                 for team in stage_teams.values()]
-        teams.sort(key=lambda row: (0 if row.get("rare") else 1, row.get("id") or 0))
-        aux_teams_out = [{"id": team.get("id"), "name": team.get("name"),
-                          "rare": bool(team.get("rare")),
-                          "weight": _int(team.get("weight")), "mats": sorted(
-                              set(_int(m) for m in team.get("mats") or []) & aux_ids)}
-                         for team in aux_teams.values()]
-        aux_teams_out.sort(key=lambda row: (0 if row.get("rare") else 1, row.get("id") or 0))
+
+        def team_row(team, mats_filter):
+            t_mats = sorted(set(_int(m) for m in team.get("mats") or []) & mats_filter)
+            places = team.get("places") or []
+            parts = []
+            for p in places[:3]:
+                pname = space_names.get(str(p.get("space"))) or "未识别地点"
+                parts.append("%s(%s%%)" % (pname, p.get("chance")))
+            ptext = "、".join(parts) + (" 等%d处" % len(places) if len(places) > 3 else "")
+            return {"id": team.get("id"), "name": team.get("name"), "rare": bool(team.get("rare")),
+                    "weight": _int(team.get("weight")), "mats": t_mats,
+                    "spawned": team_counts.get(_int(team.get("id")), 0),
+                    "places_text": ptext, "places_count": len(places)}
+
+        teams = sorted((team_row(team, stage_ids) for team in stage_teams.values()),
+                       key=lambda row: (0 if row.get("rare") else 1, row.get("id") or 0))
+        aux_teams_out = sorted((team_row(team, aux_ids) for team in aux_teams.values()),
+                               key=lambda row: (0 if row.get("rare") else 1, row.get("id") or 0))
         covered = set().union(*(set(team["mats"]) for team in teams)) if teams else set()
         aux_covered = set().union(*(set(team["mats"]) for team in aux_teams_out)) if aux_teams_out else set()
+        rel_spaces = {p.get("space") for key in (set(stage_teams) | set(aux_teams))
+                      for p in (monster_teams[key].get("places") or [])}
+        future_days = [d for sid, d in space_cd.items()
+                       if (not rel_spaces or sid in rel_spaces) and (now_day is None or d > now_day)]
         refresh_until = ""
-        if refresh_dates:
-            day = max(refresh_dates, key=refresh_dates.get)
-            if day[0] or day[1] or day[2]:
-                refresh_until = "%d年%d月%d日" % day
+        if future_days:
+            refresh_until = "%d年%d月%d日" % min(future_days)
+        spawned_mat_ids = sorted({m for (sid, tid) in spawn_map
+                                  for m in (monster_teams.get(str(tid)) or {}).get("mats") or []})
+        rare_needed = sum(1 for key in (set(stage_teams) | set(aux_teams))
+                          if (monster_teams.get(key) or {}).get("rare"))
         monsters = {
             "stage_label": (stage_block or {}).get("label") or "",
             "stage_mats": sorted(stage_ids),
@@ -322,7 +434,12 @@ def scan(obj, meta_obj, state=None):
             "aux_teams": aux_teams_out[:12],
             "aux_covered": sorted(aux_covered),
             "refresh_until": refresh_until,
+            "refresh_days": _int(meta_obj.get("wild_monster_refresh_days"), 30) or 30,
             "spawn_count": len(spawns),
+            "relevant_total": len({(s["space"], s["team"]) for s in (spawns + aux_spawns + rare_spawns)}),
+            "rare_spawn_count": len(rare_spawns),
+            "rare_needed": rare_needed,
+            "spawned_mat_ids": spawned_mat_ids,
         }
 
     spots = player.get("spirit_spot_runtime") or {}
@@ -489,6 +606,7 @@ def enrich(module, meta_obj, state=None):
     module["layers"] = meta_obj.get("layers") or {}
     module["attr_names"] = meta_obj.get("attr_names") or {}
     module["type_labels"] = meta_obj.get("type_labels") or {}
+    module["current_major_version"] = _major_version(meta_obj)
     return module
 
 
@@ -497,6 +615,11 @@ def summary(module):
         return "境界修为：暂无有效存档"
     next_info = module.get("next") or {}
     gap = max(0, _int(next_info.get("exp_need")) - _int(next_info.get("exp_have")))
+    if next_info.get("version_locked"):
+        return "境界修为：%s · %s 层，修为 %d/%d；已达当前版本境界上限" % (
+            (module.get("phase") or {}).get("name") or "?",
+            (module.get("layer") or {}).get("layer") or "?",
+            _int(module.get("exp")), _int(module.get("need")))
     target = next_info.get("label") or "下一目标"
     missing = _int(module.get("focus_missing")) or _int(module.get("missing"))
     tail = "；待备 %d 件材料" % missing if missing else ""

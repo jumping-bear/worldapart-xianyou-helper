@@ -142,3 +142,5 @@
 .mem-toolbar .mem-tabs{margin:0 0 10px}
 .mem-toolbar .mem-filters{background:transparent;border:0;border-radius:0;padding:0;margin:0}
 .mem-toolbar .mem-quick{margin-top:9px;padding-top:9px;border-top:1px solid var(--border-raised)}
+.mem-filters.unseen-only{grid-template-columns:minmax(200px,1fr)}
+.mem-group .mem-goto{margin-left:4px;padding:2px 9px;min-height:0;font-size:11px;line-height:1.6}

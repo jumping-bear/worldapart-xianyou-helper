@@ -8,7 +8,7 @@ from .scan import enrich, meta, post, prepare, scan, summary
 
 KEY, LABEL = "memoria", "留影石"
 KEY, LABEL_EN = "memoria", "Memoria"
-ORDER, SELECT, SCHEMA = 99, "latest", 4  # 模块自有缓存版本，改数据结构时只递增这里
+ORDER, SELECT, SCHEMA = 99, "latest", 5  # 模块自有缓存版本，改数据结构时只递增这里
 SNAPSHOT = "memoria_meta.json"
 EXTRA_SNAPSHOTS = {"memoria_avatars_meta.json": build_avatars}
 TABLES = frozenset({

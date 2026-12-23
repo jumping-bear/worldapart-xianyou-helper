@@ -269,3 +269,31 @@ body.xy-overlay .rolebook-drawer{top:46px}
 .rolebook-filters .advanced-filters summary{padding:10px 0}
 .rolebook-adv-grid{grid-template-columns:repeat(4,minmax(0,1fr));border-top:0;padding:2px 0 12px}
 .rolebook-adv .rolebook-state-hint{margin:0 0 2px}
+
+/* 人际与亲缘列表 + 紧凑首屏（960×632 与 984×554 下筛选与首张卡同屏，不横向挤压） */
+.rolebook-relgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.rolebook-close{flex:none}
+.rolebook-hero{padding:10px 14px;gap:7px;margin:0 0 8px}
+.rolebook-hero-figures{display:flex;flex-wrap:wrap;gap:5px 6px}
+.rolebook-hero-figures>div{display:flex;align-items:baseline;gap:4px;padding:3px 8px}
+.rolebook-hero-figures b{display:inline;font-size:14px}
+.rolebook-hero-figures span{font-size:11px}
+.rolebook-filters{padding:10px 12px;margin:0 0 8px}
+.rolebook-filters-main{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:8px}
+.rolebook-filters .rolebook-search,.rolebook-filters .rolebook-field{min-width:0}
+.rolebook-filters .rolebook-search input,.rolebook-filters .rolebook-field select{box-sizing:border-box;min-width:0;padding:7px 8px}
+.rolebook-search>span,.rolebook-field>span{margin:0 0 4px}
+.rolebook-chips{gap:5px;margin-top:8px;padding-top:8px}
+.rolebook-chip{padding:3px 9px;font-size:11px}
+.rolebook-filters .advanced-filters{margin:8px 0 0}
+.rolebook-filters .advanced-filters summary{padding:6px 0}
+.rolebook-count{margin:0 2px 8px}
+.rolebook-grid{grid-template-columns:repeat(auto-fill,minmax(226px,1fr));gap:10px}
+@media(max-width:860px){
+  .rolebook-adv-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .rolebook-relgrid{grid-template-columns:1fr}
+}
+@media(max-width:560px){
+  .rolebook-filters-main{grid-template-columns:1fr}
+  .rolebook-adv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """NPC 天赋扫描。
 
-数据口径：
+数据口径（worldStatus 经 ISIL 核实：IsWorldActive = worldStatus==0 且 IsActivated，
+CompleteFirstActivation 将 worldStatus 置 0，TryRetireNpc/离开世界置 2）：
 - 配置（meta.npcs）里有天赋槽位的 NPC 才进入列表；
-- 出现在存档 obj["npcs"] 里的 NPC 是"当前世界"的人（present）；
-- worldStatus == 2 表示已退隐/寿元已尽，存档仍保留记录但世界里已找不到（gone）；
-- 既不在存档、也没有实时位置的 NPC 标为"不在当前世界"（present=False, gone=False）。
+- 存档里 worldStatus == 0 才是在世可拜访（present=True, state="live"）；
+- worldStatus == 2 表示已退隐/离世/离开当前世界（gone=True, state="gone"），存档保留记录但人已不在；
+- 不在存档或 worldStatus 非 0 非 2（如 1 尚未激活）：尚未登场（present=False, state="absent"）。
 """
 
 
@@ -24,6 +25,32 @@ def _realm_for_layer(phases, layer):
         if phase <= _int(layer) and phase > best:
             best, realm = phase, _int(realm_id)
     return realm
+
+
+def _record_rank(npc):
+    """同一 npcCfgId 多条记录时优先级：在世(0) > 未激活(其他非2) > 已离场(2)。"""
+    ws = _int(npc.get("worldStatus"))
+    return 0 if ws == 0 else (2 if ws == 2 else 1)
+
+
+def _config_slots(cfg_slots, talents):
+    slots = []
+    for slot in cfg_slots:
+        fid = _int(slot.get("fixed_talent_id"))
+        talent = talents.get(str(fid)) if fid else {}
+        group = _int(slot.get("random_pool_group_id"))
+        if not talent and not group:
+            continue
+        slots.append({
+            "slot_id": slot.get("slot_id"),
+            "talent_id": fid if talent else None,
+            "pool_group": group,
+            "unlocked": False,
+            "required_realm": slot.get("required_npc_realm_id", 0),
+            "conditions": slot.get("unlock_conditions") or [],
+            "known": bool(talent),
+        })
+    return slots
 
 
 def scan_talent(obj, meta):
@@ -47,8 +74,7 @@ def scan_talent(obj, meta):
         if cfg in ("None", "") or not cfg:
             continue
         previous = save_by_cfg.get(cfg)
-        if previous is None or (_int(previous.get("worldStatus")) == 2
-                                and _int(npc.get("worldStatus")) != 2):
+        if previous is None or _record_rank(npc) < _record_rank(previous):
             save_by_cfg[cfg] = npc
 
     rows = []
@@ -59,16 +85,24 @@ def scan_talent(obj, meta):
         if not cfg_slots:
             continue
         record = save_by_cfg.get(cfg)
-        present = record is not None
-        gone = present and _int(record.get("worldStatus")) == 2
+        ws = _int(record.get("worldStatus")) if record is not None else None
+        if record is not None and ws == 0:
+            state = "live"
+        elif record is not None and ws == 2:
+            state = "gone"
+        else:
+            state = "absent"
+        present, gone = state == "live", state == "gone"
 
         location, region, path, space_id = "未知地点", "", [], None
+        has_location = False
         if record is not None:
             space = spaces.get(record.get("currentSpaceUuid")) or {}
             space_id = space.get("spaceId")
             space_info = space_meta.get(str(space_id)) or {}
+            has_location = bool(space_info.get("name"))
             location = space_info.get("name") or "未知地点"
-            path = space_info.get("path") or [location]
+            path = space_info.get("path") or ([location] if has_location else [])
             region = space_info.get("region") or location
 
         slot_info = {str(s.get("slot_id")): s for s in cfg_slots}
@@ -82,28 +116,15 @@ def scan_talent(obj, meta):
                 talent = talents.get(str(talent_id)) or {}
                 slots.append({
                     "slot_id": saved.get("slot_id"), "talent_id": talent_id,
+                    "pool_group": _int(extra.get("random_pool_group_id")),
                     "unlocked": bool(saved.get("unlocked")),
                     "required_realm": extra.get("required_npc_realm_id", 0),
                     "conditions": extra.get("unlock_conditions") or [],
                     "known": bool(talent),
                 })
-            if not slots:
-                continue
-        else:
-            # 不在当前世界：只能展示配置里的固定天赋；随机池槽位无法预知，留空占位。
-            for slot in cfg_slots:
-                fid = _int(slot.get("fixed_talent_id"))
-                talent = talents.get(str(fid)) if fid else {}
-                if not talent and not _int(slot.get("random_pool_group_id")):
-                    continue
-                slots.append({
-                    "slot_id": slot.get("slot_id"),
-                    "talent_id": fid if talent else None,
-                    "unlocked": False,
-                    "required_realm": slot.get("required_npc_realm_id", 0),
-                    "conditions": slot.get("unlock_conditions") or [],
-                    "known": bool(talent),
-                })
+        # 不在存档 / 尚未激活且存档无槽位时：展示配置固定天赋与随机池占位（pool_group 供候选反查）。
+        if not slots:
+            slots = _config_slots(cfg_slots, talents)
         if not slots:
             continue
         rows.append({
@@ -112,18 +133,19 @@ def scan_talent(obj, meta):
             "title": info.get("title") or "", "location": location,
             "region": region,
             "location_path": " / ".join(path) if path else "",
+            "has_location": has_location,
             "space_id": space_id, "dao": str(cfg) in dao_ids,
-            "slots": slots, "present": present, "gone": gone,
+            "slots": slots, "present": present, "gone": gone, "state": state,
         })
-    # 在世优先，其次按名字排序（位置已降级为次要信息，不再作为主分组键）。
-    rows.sort(key=lambda r: (0 if (r["present"] and not r["gone"]) else (1 if r["gone"] else 2),
+    # 在世优先，其次已离场、尚未登场，再按名字排序。
+    rows.sort(key=lambda r: (0 if r["present"] else (1 if r["gone"] else 2),
                              str(r["who"]), str(r["uid"])))
     return {"rows": rows, "dao": dao}
 
 
 def meta(metadata):
     empty = {"items": {}, "npcs": {}, "spaces": {}, "realms": {"0": "凡人"},
-             "realm_capacity": {}, "phases": {}}
+             "realm_capacity": {}, "phases": {}, "pools": {}}
     return metadata.get("talent") or dict(empty, talents=[])
 
 
@@ -143,6 +165,7 @@ def enrich(module, meta_obj, state=None):
     module["talents"] = meta_obj.get("talents") or []
     module["realms"] = meta_obj.get("realms") or {"0": "凡人"}
     module["realm_capacity"] = meta_obj.get("realm_capacity") or {}
+    module["pools"] = meta_obj.get("pools") or {}
     payload = module.get("rows")
     dao = {}
     if isinstance(payload, dict):
@@ -160,7 +183,7 @@ def enrich(module, meta_obj, state=None):
     }
     present = sum(1 for r in rows if r.get("present") and not r.get("gone"))
     gone = sum(1 for r in rows if r.get("gone"))
-    absent = sum(1 for r in rows if not r.get("present"))
+    absent = max(0, len(rows) - present - gone)
     module["stats"] = {"total": len(rows), "present": present, "gone": gone, "absent": absent}
     return module
 
@@ -168,7 +191,7 @@ def enrich(module, meta_obj, state=None):
 def summary(module):
     rows = module.get("rows") or []
     stats = module.get("stats") or {}
-    return "NPC天赋：%d 位 NPC（在世 %d / 已离世 %d / 不在当前世界 %d），%d 个槽位，已解锁 %d 个" % (
+    return "NPC天赋：%d 位 NPC（在世 %d / 已退隐或离世 %d / 尚未登场 %d），%d 个槽位，已解锁 %d 个" % (
         len(rows), stats.get("present", 0), stats.get("gone", 0), stats.get("absent", 0),
         sum(len(r["slots"]) for r in rows),
         sum(1 for r in rows for s in r["slots"] if s["unlocked"]))

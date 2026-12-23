@@ -7,13 +7,14 @@ from .scan import enrich, meta, post, prepare, scan, summary
 
 KEY, LABEL = "reputation", "声望"
 KEY, LABEL_EN = "reputation", "Town Reputation"
-ORDER, SELECT, SCHEMA = 96, "latest", 4  # 模块自有缓存版本，改数据结构时只递增这里
+ORDER, SELECT, SCHEMA = 96, "latest", 5  # 模块自有缓存版本，改数据结构时只递增这里
 SNAPSHOT = "reputation_meta.json"
 TABLES = frozenset({
     "tbtown", "tbcityreputation", "tbcityreputationtitle", "tbreputationtitle",
     "tbcommissionforce", "tbcommissionforcetaskrefresh", "tbcommissiontaskpool",
     "tbquest", "tbrewarddrop", "tbitem", "tbnpcbagrule", "tbnpcbasecfg",
-    "tbconditionexpr",
+    "tbconditionexpr", "tbconstants", "tbspace", "tbspaceinteractui",
+    "tbinteractaction",
 })
 
 

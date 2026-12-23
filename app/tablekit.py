@@ -22,6 +22,15 @@ def _rows(value):
     return []
 
 
+def _table_rows(value):
+    """配置表行列表：兼容 list、{rows:[...]} 与 {id:row} 三种来源形态。"""
+    if isinstance(value, dict):
+        inner = value.get("rows") or value.get("data")
+        if isinstance(inner, list):
+            value = inner
+    return [row for row in _rows(value) if isinstance(row, dict)]
+
+
 # 配置表文本列：游戏里同一字段会同时给出简中/繁中/英文，按玩家游戏内语言取用。
 TEXT_LANGUAGES = ("zh-Hans", "zh-Hant", "en-US")
 TEXT_LANGUAGE = "zh-Hans"
@@ -71,21 +80,21 @@ def _plain(value):
 
 def build_realms(tables):
     realms = {"0": "凡人"}
-    for row in _rows(tables["tbcultivaterealm"]):
-        if isinstance(row, dict) and row.get("id") is not None:
-            realms[str(row["id"])] = _text(row.get("realm_name")) or ("境界%s" % row["id"])
+    for row in _table_rows((tables or {}).get("tbcultivaterealm")):
+        if row.get("id") is not None:
+            realms[str(row["id"])] = _text(row.get("realm_name")) or "未识别境界"
     return realms
 
 
 def build_spaces(tables):
     spaces = {}
-    for row in _rows(tables["tbspace"]):
-        if isinstance(row, dict) and row.get("id") is not None:
+    for row in _table_rows((tables or {}).get("tbspace")):
+        if row.get("id") is not None:
             father = row.get("fatherSpace")
             if isinstance(father, dict):
                 father = father.get("id")
             spaces[str(row["id"])] = {
-                "name": _text(row.get("spaceName")) or ("地点 %s" % row["id"]),
+                "name": _text(row.get("spaceName")) or "未识别地点",
                 "realm_id": row.get("realm_id"),
                 "father_id": "" if father in (None, "", 0, "0") else str(father),
             }
@@ -167,13 +176,21 @@ def _callee_name(callee):
 def _call_parts(node):
     """拆出调用节点的 (名字, 索引名, 参数列表)。"""
     if isinstance(node, (list, tuple)) and len(node) == 2 and isinstance(node[0], str) and isinstance(node[1], dict):
+        if node[0] == "index":
+            payload = node[1]
+            name, _ = _callee_name(payload.get("target"))
+            index = payload.get("index")
+            index_name = None
+            if isinstance(index, (list, tuple)) and len(index) == 2 and isinstance(index[1], dict):
+                index_name = index[1].get("value")
+            return name, index_name, []
         return _call_parts(node[1])
     if not isinstance(node, dict):
         return None, None, []
     args = []
     callee = None
     if isinstance(node.get("func"), (list, dict)):
-        callee, args = node["func"], node.get("args") or []
+        callee, args = node["func"], node.get("args") or node.get("arguments") or []
         if not args:
             inner_name, inner_index, inner_args = _call_parts(callee)
             if inner_args:
@@ -206,3 +223,70 @@ def _const_args(args):
         elif isinstance(arg, (int, float, str, bool)):
             out.append(arg)
     return out
+
+
+def merge_constants(tables, prefix="tbconstants"):
+    """合并 tbconstants 主表与所有分片常量（不写死分片名，兼容缺分片）。"""
+    merged = {}
+    for key in sorted(tables or {}):
+        text_key = str(key)
+        if text_key != prefix and not text_key.startswith(prefix + "."):
+            continue
+        for row in _table_rows(tables[key]):
+            merged.update(row)
+    return merged
+
+
+def interact_attr_level(levels, exp, level_realms=None, realm_id=0):
+    """探索属性等级与下一级累计经验阈值，对齐 PlayerModel ISIL：
+    - GetInteractAttributeLevel：从 Lv1 起按 levelConfigs 顺序遍历，exp >= maxExp 升一级，
+      最多升到 levelConfigs 条数（末行 maxExp=0 是封顶哨兵）；调用方传入 levels 可只含 >0 阈值，
+      此时由 level_realms 提供完整条数。
+    - GetInteractAttributeLevelCapByRealm：realm_id<=0 不封顶；否则取 realmId<=realm_id
+      的前缀项数（至少 1），再与裸等级取 min。
+    返回 (level, next_exp)；受境界上限或满级封顶时 next_exp 为 0。
+    """
+    try:
+        exp = int(exp or 0)
+    except (TypeError, ValueError):
+        exp = 0
+    thresholds = [int(v) for v in (levels or []) if isinstance(v, (int, float)) and v > 0]
+    if not thresholds:
+        return 1, 0
+    max_level = len(level_realms) if level_realms else (len(thresholds) + 1)
+    max_level = max(1, max_level)
+    level = min(max_level, sum(1 for value in thresholds if exp >= value) + 1)
+    capped = False
+    if level_realms and isinstance(realm_id, (int, float)) and realm_id > 0:
+        cap = 1
+        for index, rid in enumerate(level_realms):
+            try:
+                rid_val = int(rid)
+            except (TypeError, ValueError):
+                rid_val = 0
+            if rid_val > realm_id:
+                break
+            cap = index + 1
+        if cap > 0 and level >= cap:
+            return min(level, cap), 0
+        level = min(level, cap) if cap > 0 else level
+        capped = cap < max_level and level >= cap
+    next_exp = thresholds[level - 1] if (not capped and 0 <= level - 1 < len(thresholds)) else 0
+    return level, next_exp
+
+
+def attr_check_rate(player_level, require_level, params=None):
+    """检定成功率（0-100 百分比整数），对齐 AttrCheckRules.Rate：
+    diff = playerLevel - requireLevel；diff>=0 每级加 bonus，diff<0 每级扣 penalty
+    （实现里 penalty 常量与负 diff 相乘，故为 base + diff*penalty），最后夹在 [min, max]。
+    常量值由调用方从 tbconstants 分片 ATTR_CHECK_* 动态传入。
+    """
+    params = params or {}
+    base = _int(params.get("base"), 70)
+    bonus = _int(params.get("bonus"), 10)
+    penalty = _int(params.get("penalty"), 25)
+    rmin = _int(params.get("min"), 5)
+    rmax = _int(params.get("max"), 95)
+    diff = _int(player_level) - _int(require_level)
+    rate = base + diff * (bonus if diff >= 0 else penalty)
+    return max(rmin, min(rmax, rate))

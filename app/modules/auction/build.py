@@ -5,16 +5,28 @@ from meta_update import _int, _rows, _text
 
 FIELDS = ("id", "realm_id", "space_id", "activity_id", "item_count_min", "item_count_max",
           "rare_item_count_min", "rare_item_count_max", "chest_item_count_min",
-          "chest_item_count_max", "npc_count_min", "npc_count_max")
+          "chest_item_count_max", "npc_count_min", "npc_count_max", "contest_group_id")
+
+
+def _activities(tables):
+    out = {}
+    for row in _rows(tables.get("tblimitedgameplayinteract")):
+        if isinstance(row, dict) and row.get("id") is not None:
+            out[_int(row.get("id"))] = row
+    return out
 
 
 def _venues(tables):
+    acts = _activities(tables)
     out = []
     for row in _rows(tables["tbauctionvenue"]):
         if not isinstance(row, dict) or row.get("id") is None:
             continue
         item = {key: _int(row.get(key)) for key in FIELDS}
-        item["name"] = _text(row.get("venue_name")) or "未识别拍卖行"
+        item["name"] = _text(row.get("venue_name"))
+        act = acts.get(item["activity_id"]) or {}
+        item["cron"] = _text(act.get("cron_schedule"))
+        item["duration_days"] = _int(act.get("duration_days"))
         out.append(item)
     out.sort(key=lambda v: (v["realm_id"], v["id"]))
     return out
@@ -29,7 +41,7 @@ def _chests(tables):
             "id": _int(row.get("id")),
             "realm_id": _int(row.get("realm_id")),
             "chest_type": _int(row.get("chest_type")),
-            "name": _text(row.get("chest_name")) or "未识别珍匣",
+            "name": _text(row.get("chest_name")),
             "cells": _int(row.get("cell_count")),
             "start_min": _int(row.get("start_price_min")),
             "start_max": _int(row.get("start_price_max")),
@@ -49,7 +61,7 @@ def _tactics(tables):
             continue
         out.append({
             "id": _int(row.get("id")),
-            "name": _text(row.get("tactic_name")) or "未识别策略",
+            "name": _text(row.get("tactic_name")),
             "desc": _text(row.get("tactic_desc")),
             "anger_min": _int(row.get("anger_add_min")),
             "anger_max": _int(row.get("anger_add_max")),
@@ -116,7 +128,7 @@ def _items(tables):
         if not isinstance(row, dict) or row.get("id") is None:
             continue
         out[str(row["id"])] = {
-            "name": _text(row.get("itemName")) or ("未识别物品"),
+            "name": _text(row.get("itemName")),
             "type": types.get(str(row.get("itemType")), "") or "未分类",
             "quality": row.get("quality"),
             "price": _int(row.get("price")),
@@ -139,9 +151,19 @@ def _realms(tables):
     return realms, phases
 
 
+def _calendar(tables):
+    month_days = {}
+    for row in _rows(tables.get("tbgametimemonth")):
+        if isinstance(row, dict) and row.get("id") is not None:
+            month_days[str(row["id"])] = _int(row.get("dayCnt"))
+    units = len(_rows(tables.get("tbgametimeunit")))
+    return month_days, units
+
+
 def build(tables):
     realms, phases = _realms(tables)
     items = _items(tables)
+    month_days, unit_count = _calendar(tables)
     data = {
         "schema": 1,
         "venues": _venues(tables),
@@ -153,6 +175,8 @@ def build(tables):
         "items": items,
         "realms": realms,
         "phases": phases,
+        "month_days": month_days,
+        "unit_count": unit_count,
         "warnings": [],
     }
     if not data["venues"]:

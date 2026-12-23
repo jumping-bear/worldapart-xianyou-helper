@@ -8,7 +8,7 @@
 .hall-stat .v.hall-muted{font-size:16px;color:var(--text-dim)}
 .hall-stat .s{font-size:11px;color:var(--text-dim);line-height:1.5;margin-top:2px}
 
-.hall-fests{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 10px}
+.hall-fests{display:grid;grid-template-columns:repeat(var(--hall-cols,5),minmax(0,1fr));gap:8px;margin:0 0 10px}
 .hall-fest{font:inherit;display:flex;flex-direction:column;align-items:stretch;gap:2px;width:100%;min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:8px 10px;text-align:left;color:var(--text-dim);cursor:pointer;transition:background .12s,border-color .12s}
 .hall-fest:hover{background:var(--btn-hover);border-color:var(--btn-border-hover)}
 .hall-fest.on{background:var(--accent-bg);border-color:var(--accent)}
@@ -32,6 +32,7 @@
 .hall-detail-grid.single{grid-template-columns:1fr}
 .hall-detail-main,.hall-detail-side{min-width:0}
 .hall-brief{font-size:13px;line-height:1.65;color:var(--text-body)}
+.hall-howto{margin-top:5px}
 .hall-theme{font-size:12px;line-height:1.6;color:var(--text-dim);margin-top:4px}
 .hall-theme b{font-weight:600;color:var(--text-muted)}
 .hall-side-title{font-size:12px;font-weight:600;color:var(--text-muted);margin-bottom:4px}

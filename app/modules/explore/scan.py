@@ -21,11 +21,55 @@ def _base_attr(raw, attr_id):
     return int(value) if isinstance(value, (int, float)) else 0
 
 
-def _level(levels, exp):
-    thresholds = [int(item) for item in levels or [] if _int(item) > 0]
-    level = 1 + sum(1 for threshold in thresholds if exp > threshold)
-    need = thresholds[level - 1] if level - 1 < len(thresholds) else 0
-    return level, need
+def _level(row, exp, realm_id=0):
+    """按 PlayerModel 升级/境界上限/级内进度方法复刻等级（证据见 tmp/isil_new PlayerModel.txt）。
+
+    - GetInteractAttributeLevel(attrId, value)：exp >= maxExp 才升级，遍历完整 levelConfigs（含 0 哨兵）。
+    - GetInteractAttributeLevelCapByRealm：realm_id<=0 不封顶，否则前缀 realmId<=realm_id 个数（至少 1）。
+    - GetInteractAttributeValueFixedByCurLevel / MaxValueFixed：显示当前级内经验而非累计经验。
+    - IsInteractAttributeCappedByRealm：cap < count 且 exp 达到 cap 级累计阈值时提示受境界上限限制。
+    """
+    exp = max(0, _int(exp))
+    levels = [_int(v) for v in row.get("levels") or []]
+    if "level_realms" not in row and levels and levels[-1] > 0:
+        # 兼容旧快照：build 曾把 maxExp<=0 的末行滤掉
+        levels.append(0)
+    realms = [_int(v) for v in row.get("level_realms") or []]
+    count = len(levels)
+    if not count:
+        return {"level": 1, "cur": exp, "max": 0, "max_level": False, "capped": False}
+    level = 1
+    for need in levels:
+        if exp < need or level >= count:
+            break
+        level += 1
+    if not realms or realm_id <= 0:
+        cap = count
+    else:
+        matched = 0
+        for r in realms:
+            if r > realm_id:
+                break
+            matched += 1
+        cap = max(1, matched)
+    if cap > 0 and level > cap:
+        level = cap
+    prev = levels[level - 2] if level >= 2 and level - 2 < count else 0
+    top_idx = min(level, count) - 1
+    top = levels[top_idx] if top_idx >= 0 else 0
+    cur = exp if level <= 1 else exp - prev
+    span = top - prev if level > 1 else top
+    max_level = level >= count and levels[-1] <= 0
+    max_value = 0
+    for i in range(min(cap, count) - 1, -1, -1):
+        if levels[i] > 0:
+            max_value = levels[i]
+            break
+    capped = cap < count and max_value > 0 and exp >= max_value
+    return {
+        "level": level, "cur": max(0, cur), "max": max(0, span),
+        "max_level": max_level, "capped": capped,
+    }
 
 
 def _entry_exp(entry, attr_id):
@@ -67,6 +111,8 @@ def scan(obj, meta_obj, state=None):
     player = obj.get("playerModel") or {}
     attrs_raw = _attr_exp(player.get("interact_attributes"))
     combat = player.get("combat") or {}
+    layer_realms = meta_obj.get("layer_realms") or {}
+    player_realm = _int(layer_realms.get(str(_int(combat.get("cultivate_layer_id")))))
     base_attrs = combat.get("base_attrs") or {}
     stamina_cur = _base_attr(base_attrs, 200)
     stamina_max = _base_attr(base_attrs, 201)
@@ -93,7 +139,7 @@ def scan(obj, meta_obj, state=None):
             "name": info.get("name") or "未识别委托",
             "action": info.get("action") or "",
             "attr": _int(info.get("attr")),
-            "kind": info.get("kind") or "",
+            "kind": info.get("kind") or "委托",
             "npc": _int(info.get("npc")),
             "board_place": info.get("board_place") or "未知地点",
             "board_npc": info.get("board_npc") or "未识别 NPC",
@@ -148,8 +194,16 @@ def scan(obj, meta_obj, state=None):
         commission.sort(key=lambda item: (not item["matched"], not item["accepted"],
                                            item["name"]))
         enough = stamina <= 0 or stamina <= stamina_cur
+        unlock_intimacy = _int(info.get("unlock_intimacy"))
+        intimacy_short = unlock_intimacy > 0 and _int(record.get("intimacy")) < unlock_intimacy
         entry_type = _int(info.get("type"))
-        status = "精力不足" if not enough else "可做"
+        if not enough:
+            status = "精力不足"
+        elif intimacy_short:
+            # MeetsSpecialEntryRequirements：UnlockIntimacy>0 时要求 NPC 当前亲密度达标
+            status = "亲密度不足"
+        else:
+            status = "可做"
         entries.append({
             "npc": npc_id,
             "name": profile.get("name") or "未识别 NPC",
@@ -160,6 +214,7 @@ def scan(obj, meta_obj, state=None):
             "button": info.get("name") or "互动",
             "tag": info.get("tag") or "",
             "desc": info.get("desc") or "",
+            "unlock_intimacy": unlock_intimacy,
             "attr": attr_id,
             "exp_min": exp_min,
             "exp_max": exp_max,
@@ -206,24 +261,22 @@ def scan(obj, meta_obj, state=None):
         if not attr_id:
             continue
         exp = attrs_raw.get(attr_id, 0)
-        level, need = _level(row.get("levels"), exp)
-        attributes.append({
+        info = _level(row, exp, player_realm)
+        attributes.append(dict({
             "id": attr_id,
-            "name": row.get("name") or str(attr_id),
+            "name": row.get("name") or "未识别属性",
             "desc": row.get("desc") or "",
             "exp": exp,
-            "level": level,
-            "need": need,
             "count": by_attr.get(str(attr_id), 0),
-        })
+        }, **info))
     if not attributes:
-        # 配置快照缺失时，至少把存档里已有的属性 id 用数字名展示出来。
+        # 配置快照缺失时仍列出存档已有属性，但名称按规则降级，不暴露裸数字编号。
         for attr_id in sorted(attrs_raw):
-            attributes.append({
-                "id": attr_id, "name": str(attr_id), "desc": "",
-                "exp": attrs_raw.get(attr_id, 0), "level": 1, "need": 0,
-                "count": by_attr.get(str(attr_id), 0),
-            })
+            exp = attrs_raw.get(attr_id, 0)
+            attributes.append(dict({
+                "id": attr_id, "name": "未识别属性", "desc": "",
+                "exp": exp, "count": by_attr.get(str(attr_id), 0),
+            }, **_level({}, exp, player_realm)))
 
     if not attrs_raw:
         warnings.insert(0, "存档里没有探索属性经验数据")

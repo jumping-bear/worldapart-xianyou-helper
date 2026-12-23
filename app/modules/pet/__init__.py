@@ -6,7 +6,7 @@ from .scan import builtin_ok, empty, scan, summary
 KEY, LABEL = "pet", "灵宠"
 LABEL_EN = "Spirit Pets"
 # 页签顺序：宗门(94) 之后、声望(96) 之前。灵宠是当前持有与养成状态，按最新存档。
-ORDER, SELECT, SCHEMA = 95, "latest", 4
+ORDER, SELECT, SCHEMA = 95, "latest", 5
 SNAPSHOT = "pet_meta.json"
 
 # resolve_table 对 tbconstants.* / tbstrconfig.* 保留完整分片名，_extract_tables 会提取全部分片，

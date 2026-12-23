@@ -2,8 +2,10 @@
 .sec-cards{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0 18px}
 .sec-cards .card{min-width:132px}
 .sec-cards .card .s{display:block;font-size:11px;color:var(--text-faint);font-weight:400;margin-top:3px}
-.sec-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0 10px}
+.sec-actions{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:14px 0 10px}
 .sec-action{background:var(--surface-alt);border:1px solid var(--border);border-radius:12px;padding:11px 13px;min-width:0}
+.sec-click{cursor:pointer}
+.sec-click:hover{border-color:var(--accent)}
 .sec-action .k{color:var(--text-muted);font-size:11px}
 .sec-action .v{color:var(--text);font-size:20px;font-weight:700;line-height:1.35;margin:3px 0 2px;font-variant-numeric:tabular-nums}
 .sec-action .s{color:var(--text-faint);font-size:10px;line-height:1.5}
@@ -24,7 +26,7 @@
 .sec-warn div{padding-top:4px}
 .sec-block{background:var(--surface-alt);border:1px solid var(--border);border-radius:12px;padding:13px 14px;margin:0 0 12px}
 .sec-head{display:flex;align-items:center;gap:10px;color:var(--text-soft);font-size:13px;font-weight:600;margin:0 0 11px}
-.sec-head span{margin-left:auto;color:var(--text-faint);font-size:11px;font-weight:400}
+.sec-head > span{margin-left:auto;color:var(--text-faint);font-size:11px;font-weight:400;text-align:right}
 .sec-path{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 12px}
 .sec-step{background:var(--input-bg);border:1px solid var(--border-subtle);border-radius:8px;padding:8px 11px;min-width:96px}
 .sec-step b{display:block;color:var(--text-soft);font-size:12px}
@@ -68,7 +70,8 @@
 .sec-task-card.locked{opacity:.62}
 .sec-task-reward{color:var(--ok-strong);font-variant-numeric:tabular-nums}
 .sec-route{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 10px;color:var(--text-faint);font-size:11px}
-.sec-route span{background:var(--input-bg);border:1px solid var(--border-subtle);border-radius:6px;padding:2px 8px}
+.sec-route .sec-route-item{background:var(--input-bg);border:1px solid var(--border-subtle);border-radius:6px;padding:2px 8px}
+.sec-route .sec-route-item>span{background:none;border:0;padding:0}
 .sec-route b{color:var(--text-muted);font-weight:600;margin-right:2px}
 .sec-task-card.pending{border-color:var(--gold-line);background:var(--gold-bg)}
 .sec-task-card.pending .sec-task-name{color:#f0dca4}

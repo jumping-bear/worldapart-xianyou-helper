@@ -48,9 +48,16 @@
 
 #routine .rt-card p {
   flex: 1 1 200px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
   margin: 0;
   color: var(--text-body);
   overflow-wrap: anywhere;
+}
+
+#routine .rt-list [data-loc="raw"] {
+  color: var(--text-body);
 }
 
 #routine .rt-time {

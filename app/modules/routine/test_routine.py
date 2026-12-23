@@ -4,6 +4,7 @@ import json
 import unittest
 
 from . import build, scan
+from .scan import builtin_ok
 from app.game_data.calendar import Calendar, cron_window
 
 
@@ -139,6 +140,110 @@ class RoutineTests(unittest.TestCase):
         rows = scan(save(12, 3), data)
         self.assertEqual(rows["actions"], [])
         self.assertTrue(any("准入条件待识别" in note for note in rows["warnings"]))
+
+    def test_group_active_not_swallowed_by_higher_priority_preview(self):
+        data = deepcopy(self.data)
+        first, third = data["activities"][0], data["activities"][2]
+        first["cron_schedule"] = "1 1 5 *"
+        first["duration_days"] = 30
+        first["open_condition"] = None
+        third["open_condition"] = None
+        for month, day in ((5, 10), (5, 20)):
+            rows = scan(save(month, day), data)
+            self.assertIn(first["name"], {item["name"] for item in rows["actions"]})
+            self.assertNotIn(third["name"], {item["name"] for item in rows["actions"]})
+
+    def test_completed_open_window_label_and_dict_edition_key(self):
+        obj = save(12, 3)
+        obj["limitedGameplayStates"] = {"1103": {"completedOpenTime": date(12, 1)}}
+        rows = scan(obj, self.data)
+        self.assertIn({"name": "天雍拍卖会", "info": "本届已完成"}, rows["completed"])
+        obj = save(6, 4)
+        obj["playerModel"]["tournament_component"] = {"participation_by_group": {
+            "3": {"edition_key": date(6, 1)},
+        }}
+        rows = scan(obj, self.data)
+        self.assertIn({"name": "天宗论剑", "info": "本届已参赛"}, rows["completed"])
+
+    def test_malformed_or_missing_save_sections_are_tolerated(self):
+        obj = save(2, 10)
+        player = obj["playerModel"]
+        del player["homestead"]
+        obj["limitedGameplayStates"] = ["bad"]
+        player["tournament_component"] = {"participation_by_group": {"3": "bad"}}
+        player["current_sect_id"] = "1"
+        player["questComponent"]["commission_task_component"] = {"force_records": {
+            "5": {"refresh_time": {"year": "bad", "month": 2, "day": 1}},
+        }}
+        rows = scan(obj, self.data)
+        self.assertTrue(rows["available"])
+        rows = scan({"playerModel": "bad", "currentGameTime": "bad"}, self.data)
+        self.assertFalse(rows["available"])
+
+    def test_builtin_ok_requires_complete_schema1_shape(self):
+        self.assertTrue(builtin_ok(self.data))
+        for key in ("activities", "constants", "tournaments", "layer_realms"):
+            bad = {**self.data, key: None}
+            self.assertFalse(builtin_ok(bad), key)
+        self.assertFalse(builtin_ok({**self.data, "missing": 1}))
+
+    def test_preview_end_in_supports_missed_window_check(self):
+        # 5/20 unit 1 -> 6/1 unit 1 is 12 days; 30-day window closes 42 days from now.
+        rows = scan(save(5, 20), self.data)
+        tianzong = next(item for item in rows["upcoming"] if item["name"] == "天宗论剑")
+        self.assertEqual((tianzong["days"], tianzong["end_in"]), (12, 42))
+
+        rows = scan(save(1, 10), self.data)
+        lantern = next(item for item in rows["upcoming"] if item["name"] == "元宵")
+        self.assertEqual((lantern["days"], lantern["end_in"]), (5, 20))
+
+    def test_buff_topic_id_fallback_and_kite_alias(self):
+        obj = save(8, 20)
+        cal = Calendar(self.data["month_days"], self.data["unit_count"])
+        today = cal.time(date(8, 20)) // cal.units
+        fest = obj["playerModel"]["homestead"]["topic"]["fest"]
+        fest["house"] = {"topicId": "FEST_MIDAUTUMN", "until": today + 10, "mult": 1300}
+        fest["pendingKiteWisdom"] = {"123": 5}
+        reminders = scan(obj, self.data)["reminders"]
+        buff = next(row for row in reminders if row["name"] == "飞台派遣增益")
+        self.assertEqual(buff["topic"], "中秋")
+        self.assertIn("剩 10 天", buff["info"])
+        self.assertTrue(any(row["name"] == "纸鸢悟性待结算" for row in reminders))
+
+
+    def test_festival_overlap_recovery_and_topic_id_done(self):
+        import importlib
+        sm = importlib.import_module("app.modules.routine.scan")
+        cal = Calendar(self.data["month_days"], self.data["unit_count"])
+        data = {
+            "month_days": self.data["month_days"], "unit_count": self.data["unit_count"],
+            "constants": {"HOME_FEST_DAYS": 15}, "preview_alert_days": 20,
+            "festivals": [
+                {"id": "FEST_A", "name": "长节", "month": 1, "day": 1, "days": 20, "play_name": ""},
+                {"id": "FEST_B", "name": "短节", "month": 1, "day": 5, "days": 3, "play_name": ""},
+            ],
+        }
+        # 1/6：B 胜出，剩余按 B 名义结束（1/8 零点）= 2 天，而非截断其它节日
+        d6 = date(1, 6)
+        today6 = cal.time(d6) // cal.units
+        player = {"homestead": {"topic": {"fest": {}}}}
+        warnings = set()
+        active, _, _, _ = sm._festivals(player, data, cal, cal.time(d6), warnings)
+        self.assertEqual(active[0]["name"], "短节")
+        self.assertEqual(active[0]["days"], cal.day(1, 1, 5) + 3 - today6)
+
+        # B 结束后 A 恢复生效，剩余按 A 名义结束（1/21 零点），不被短节永久截断
+        d8 = date(1, 8)
+        today8 = cal.time(d8) // cal.units
+        active, _, _, _ = sm._festivals(player, data, cal, cal.time(d8), set())
+        self.assertEqual(active[0]["name"], "长节")
+        self.assertEqual(active[0]["days"], cal.day(1, 1, 1) + 20 - today8)
+
+        # 存档 cur 用真实字段 topicId（无 year）也可识别本届已完成
+        player["homestead"]["topic"]["fest"]["cur"] = {"topicId": "FEST_B", "done": True}
+        active, _, _, completed = sm._festivals(player, data, cal, cal.time(d6), set())
+        self.assertEqual(active, [])
+        self.assertEqual(completed, [{"name": "短节", "info": "本届已完成"}])
 
 
 if __name__ == "__main__":

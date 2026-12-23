@@ -22,6 +22,8 @@ import json
 import os
 from functools import lru_cache
 
+from app.tablekit import interact_attr_level as _shared_attr_level
+
 DONE_STATES = (2, 3)
 DOING_STATES = (1, 6)
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -117,7 +119,9 @@ def _context(obj, meta_obj, npc_id):
     layer = _realm_layer(player)
     return {"favor": favor, "attrs": attrs, "name2attr": name2attr,
             "money": _money(player, meta_obj), "layer": layer,
-            "player_realm": _realm_for_layer(meta_obj.get("phases") or {}, layer),
+            "player_realm": _int((meta_obj.get("phases") or {}).get(
+                str((meta_obj.get("layer_phase") or {}).get(str(layer), "")))) or _realm_for_layer(
+                    meta_obj.get("phases") or {}, layer),
             "realms": meta_obj.get("realms") or {},
             "phases": meta_obj.get("phases") or {},
             "phase_names": meta_obj.get("phase_names") or {},
@@ -125,80 +129,135 @@ def _context(obj, meta_obj, npc_id):
             "phase_order": meta_obj.get("phase_order") or {},
             "layer_phase": meta_obj.get("layer_phase") or {},
             "attr_levels": meta_obj.get("attr_levels") or {},
+            "attr_level_realms": meta_obj.get("attr_level_realms") or {},
             "npc_id": _int(npc_id)}
+
+
+def _cmp_ok(cur, need, op=""):
+    op = op or "≥"
+    if op in ("≤", "<="):
+        return cur <= need
+    if op in ("<", "＜"):
+        return cur < need
+    if op == ">":
+        return cur > need
+    if op in ("=", "==", "＝"):
+        return cur == need
+    return cur >= need
+
+
+def _attr_level(ctx, attr_id, exp):
+    """探索属性等级：统一委托 tablekit.interact_attr_level（PlayerModel ISIL 口径）。"""
+    caps = [c for c in ((ctx.get("attr_levels") or {}).get(str(attr_id)) or []) if c > 0]
+    if not caps:
+        return None
+    level_realms = (ctx.get("attr_level_realms") or {}).get(str(attr_id)) or []
+    level, _next = _shared_attr_level(caps, exp, level_realms, _int(ctx.get("player_realm")))
+    return level
 
 
 def _eval_gate(gate, ctx):
     """返回 (True/False/None, 说明, 当前值, 需求值)。
 
-    None 表示无法判定，只当提示。境界/阶段/任务门槛的 cur/need 返回人话标签，
-    前端直接展示「境界 ≥ 筑基期 · 当前 炼气期」，不再出现裸数字状态码。
+    None 表示无法判定，只当提示。支持复合且/或/非：OR 任一分支成立即判满足，
+    不把未成立分支的失败项当成硬门槛；只有整体不成立才汇总失败项。
     """
+    if not isinstance(gate, dict):
+        return None, "", "", ""
+    mode = gate.get("mode")
+    if mode in ("all", "any"):
+        results = [_eval_gate(part, ctx) for part in gate.get("parts") or [] if part]
+        if not results:
+            return None, "", "", ""
+        states = [r[0] for r in results]
+        if mode == "any":
+            passing = [r for r in results if r[0] is True]
+            if passing:
+                return True, passing[0][1] or "满足其一", "", ""
+            if None in states:
+                return None, "", "", ""
+            return False, " 或 ".join(r[1] for r in results if r[1]), "", ""
+        failing = [r for r in results if r[0] is False]
+        if failing:
+            return False, "；".join(r[1] for r in failing if r[1]), "", ""
+        if None in states:
+            return None, "", "", ""
+        return True, "；".join(r[1] for r in results if r[1]), "", ""
     kind = gate.get("kind") or ""
+    if kind == "not":
+        ok, desc, _cur, _need = _eval_gate(gate.get("part") or {}, ctx)
+        flipped = (not ok) if ok is not None else None
+        return flipped, gate.get("text") or desc, "", ""
     need = _int(gate.get("need"))
+    op = gate.get("op") or ""
     if kind == "favor":
         npc = _int(gate.get("npc")) or ctx["npc_id"]
         cur = ctx["favor"].get(npc, 0)
-        return cur >= need, "%s %d/%d" % (gate.get("attr_name") or "好感", cur, need), cur, need
+        return _cmp_ok(cur, need, op), "好感 %d/%d" % (cur, need), cur, need
     if kind == "attr":
         name = gate.get("attr_name") or ""
         attr_id = ctx["name2attr"].get(name)
         if attr_id:
             cur = ctx["attrs"].get(str(attr_id), 0)
-            # 条件读的是「探索属性等级」时（或门槛文案写明“级”），比较等级；
-            # 存档里的原始属性值可能是几百点经验，不能直接当等级显示。
             if gate.get("level") or "级" in str(gate.get("text") or ""):
-                caps = (ctx.get("attr_levels") or {}).get(str(attr_id)) or []
-                level = 0
-                for index, cap in enumerate(caps):
-                    if cap > 0 and cur >= cap:
-                        level = index + 1
-                    else:
-                        break
-                if caps:
+                level = _attr_level(ctx, attr_id, cur)
+                if level is not None:
                     cur = level
-            return cur >= need, "%s %d/%d" % (name, cur, need), cur, need
+            return _cmp_ok(cur, need, op), "%s %d/%d" % (name, cur, need), cur, need
         return None, "", 0, need
     if kind == "money":
         cur = ctx["money"]
-        return cur >= need, "灵石 %d/%d" % (cur, need), cur, need
+        return _cmp_ok(cur, need, op), "灵石 %d/%d" % (cur, need), cur, need
     if kind == "realm":
         # need 是境界 id（2 = 筑基期），比较玩家当前境界。
         cur = _int(ctx.get("player_realm"))
         need_name = (ctx.get("realms") or {}).get(str(need)) or "未识别境界"
         cur_name = (ctx.get("realms") or {}).get(str(cur)) or "未识别境界"
-        return cur >= need, "境界 %s/%s" % (cur_name, need_name), cur_name, need_name
+        return _cmp_ok(cur, need, op), "境界 %s/%s" % (cur_name, need_name), cur_name, need_name
     if kind == "phase":
         # need 是阶段 id（2 = 炼气中期），按阶段先后比较，不能拿层号直接比大小。
         cur_layer = _int(ctx.get("layer"))
         cur_phase = (ctx.get("layer_phase") or {}).get(str(cur_layer)) or ""
         order = ctx.get("phase_order") or {}
-        ok = order.get(cur_phase, -1) >= order.get(str(need), 10 ** 6)
-        need_name = (ctx.get("phase_names") or {}).get(str(need)) or ("第 %d 阶" % need)
+        cur_order = order.get(cur_phase, -1)
+        need_order = order.get(str(need), 10 ** 6)
+        ok = _cmp_ok(cur_order, need_order, op) if cur_order >= 0 else False
+        need_name = (ctx.get("phase_names") or {}).get(str(need)) or "目标阶段"
         cur_name = ((ctx.get("layer_phases") or {}).get(str(cur_layer))
                     or (ctx.get("phase_names") or {}).get(cur_phase)
-                    or ("第 %d 层" % cur_layer))
-        return ok, "境界 %s/%s" % (cur_name, need_name), cur_name, need_name
+                    or "当前阶段")
+        return ok, "阶段 %s/%s" % (cur_name, need_name), cur_name, need_name
     if kind == "layer":
         # need 是层数 id（10 = 炼气后期），按层号比较。
         cur = _int(ctx.get("layer"))
         need_name = ((ctx.get("layer_phases") or {}).get(str(need))
                      or (ctx.get("phase_names") or {}).get(str(need))
-                     or ("第 %d 层" % need))
+                     or "目标修为")
         cur_name = ((ctx.get("layer_phases") or {}).get(str(cur))
                     or (ctx.get("phase_names") or {}).get(str(cur))
-                    or ("第 %d 层" % cur))
-        return cur >= need, "境界 %s/%s" % (cur_name, need_name), cur_name, need_name
+                    or "当前修为")
+        return _cmp_ok(cur, need, op), "修为 %s/%s" % (cur_name, need_name), cur_name, need_name
     if kind == "quest":
-        # 门槛是"必须已提交某个任务"（如「任务提交 11363」= 主线「天帷之破」）。
-        # 查存档全部任务（含主线/委托），不能只查红尘任务，否则 80139 的
-        # 前置 11311「探访云嫣」会因不在红尘任务表里而被误判成"没接过"。
+        # 「任务提交」在游戏 ConditionExprSpace.QuestSubmitted 中严格判定 state == 3。
         rec = (ctx.get("_saved") or {}).get(need)
         code = _int(rec.get("state"), -1) if isinstance(rec, dict) else -1
         label = {0: "未接取", 1: "进行中", 2: "已完成", 3: "已提交",
                  4: "已失败", 5: "已放弃", 6: "待提交"}.get(code, "未接取")
-        return code in (2, 3), "前置任务 %s" % label, label, "已提交"
-    return None, "", 0, need
+        qmode = gate.get("quest_mode") or ""
+        if qmode == "任务持有":
+            ok, want = code in (1, 2, 6), "已接取"
+        elif qmode == "任务接取":
+            ok, want = code >= 0, "接取过"
+        elif qmode == "任务进行中":
+            ok, want = code == 1, "进行中"
+        elif qmode == "任务完成":
+            ok, want = code in (2, 3), "已完成"
+        elif qmode == "任务提交" or str(gate.get("text") or "").startswith("已提交过"):
+            ok, want = code == 3, "已提交"
+        else:
+            ok, want = code in (2, 3), "已完成"
+        return ok, "前置任务 %s" % label, label, want
+    return None, "", "", ""
 
 
 def _location(obj, npc_id, spaces):
@@ -343,19 +402,13 @@ def _status_of(quest, code, ctx):
         if ok is False:
             gate_ok = False
             fails.append(gate.get("text") or "附加条件")
-    for option in quest.get("options") or []:
-        gate = option.get("gate")
-        if gate:
-            ok, desc, _cur, _need = _eval_gate(gate, ctx)
-            if desc:
-                hints.append(desc)
-            if ok is False:
-                gate_ok = False
-                fails.append("[%s] %s" % (option.get("text") or "选项", gate.get("text") or "门槛"))
+    # 注意：quest.options 是本任务后续分支选项的条件（其它分支条件失败不代表本任务不可接），
+    # 不能放进 gate_ok；选项条件只在 options[].check 与详情「选项条件」中展示。
 
     prev = _int(quest.get("prev"))
-    prev_done = (not prev) or (prev in active)
-    if not prev_done:
+    # prev 由「任务提交」/剧情前置推导，父任务仅在进行中(1/6)时后续尚未解锁。
+    prev_done = (not prev) or _is_done(codes.get(prev, -1))
+    if not prev_done and not is_branch:
         fails.append("前置「%s」未完成" % (names.get(prev) or "未识别任务"))
 
     if is_branch and key:
@@ -669,10 +722,24 @@ def scan(obj, meta_obj, state=None):
         # 分叉后没走的那条平行路线（如「殿檐暗路」跳过焰下交锋），整条都算另一条路。
         _apply_alt_routes(quests, ctx)
 
+        # build 的 q.next 历史上恒为空：从 prev / 选项 / 汇合边补齐后续，供详情「后续」跳转展示。
+        children = {}
+        for quest in quests:
+            if quest.get("prev"):
+                children.setdefault(quest["prev"], []).append(quest["id"])
+        for edge in line.get("edges") or []:
+            fr, to = _int((edge or {}).get("from")), _int((edge or {}).get("to"))
+            if fr and to and to != fr and to not in children.setdefault(fr, []):
+                children[fr].append(to)
+        for quest in quests:
+            merged_next = list(dict.fromkeys(list(quest.get("next") or []) + children.get(quest["id"], [])))
+            quest["next"] = merged_next
+
         # 情缘线是串行推进的：更早的环还有没走完的任务时，后面的环不该同时显示「可接取」，
         # 否则玩家会以为能一次接好几个。纯按环序判定，不写死任何任务 id。
+        # 分支选项可用性由各自分叉点与选项门槛决定（父任务进行中也可能已到对话分叉），不按环序压掉。
         for quest in quests:
-            if quest["status_cls"] != "ready":
+            if quest["status_cls"] != "ready" or quest["branch"]:
                 continue
             depth = quest["depth"]
             if any(other["depth"] < depth
@@ -696,7 +763,7 @@ def scan(obj, meta_obj, state=None):
         remaining = _remaining(quests, ctx, base, done)
         # 整条线的开启条件也做一次当前值判定，页面才能显示“还差多少”。
         open_info = dict(line.get("open") or {})
-        if open_info.get("kind"):
+        if open_info.get("kind") or open_info.get("mode") or open_info.get("kind") == "not":
             ok, desc, cur, need = _eval_gate(open_info, ctx)
             open_info["check"] = {"ok": ok, "desc": desc, "cur": cur, "need": need}
         lines.append({

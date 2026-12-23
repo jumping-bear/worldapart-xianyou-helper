@@ -17,7 +17,7 @@ import re
 
 from meta_update import _expr_ints, _int, _plain, _rows, _text
 
-SNAPSHOT_SCHEMA = 3
+SNAPSHOT_SCHEMA = 4
 
 # 来自游戏代码的硬编码机制常量（非配置表维度，附出处；配置值本身运行时从表里读）
 _EVOLVED_RANK = 3                      # BattlePetState.get_IsEvolved: Rank >= 3; IsBreakthroughLocked(targetRank == 3)
@@ -513,12 +513,19 @@ def build(tables):
             needs.append({"type": "element", "value": element_req,
                           "must": bool(row.get("needElementMust")),
                           "label": "五行：" + (elements_map.get(str(element_req)) or "未识别属性")})
+        # DispatchNeed.Of：needElement2 为第二条五行词条（must 保持默认 false，不加 must 字段赋值）
+        element_req2 = _number_from_field(row.get("needElement2"))
+        if element_req2 > 0:
+            needs.append({"type": "element", "value": element_req2,
+                          "must": False,
+                          "label": "五行：" + (elements_map.get(str(element_req2)) or "未识别属性")})
         for who in (row.get("needWho") or []):
             wid = _int(who)
             if wid <= 0:
                 continue
             pname = (npc_names.get(str(wid)) or "")
-            needs.append({"type": "who", "npc": wid, "must": True,
+            # DispatchNeed.Of：kind==4 时 WhoNeed.must 取 needWhoMust（非恒为 True）
+            needs.append({"type": "who", "npc": wid, "must": bool(row.get("needWhoMust")),
                           "label": "指定灵宠：" + (pname or "未识别灵宠")})
 
         show_ids = []
@@ -799,6 +806,9 @@ def build(tables):
         ("not_contracted", "PET_NOT_CONTRACTED"),
         ("residence", "PET_RESIDENCE"),
         ("go_home", "PET_GO_HOME"),
+        ("need_must", "HOME_DISPATCH_NEED_MUST"),
+        ("need_bonus", "HOME_DISPATCH_NEED_BONUS"),
+        ("need_must_mark", "HOME_FEITAI_NEED_MUST_MARK"),
     ):
         texts[key] = strcfg.get(field, "")
 

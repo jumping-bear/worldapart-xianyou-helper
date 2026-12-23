@@ -71,7 +71,7 @@ def extract_pill_maps(inspection):
     return maps
 
 
-def decode_pill_map(raw):
+def decode_pill_map(raw, two_way_ids=None):
     """解析 ACMP v4：头 + 地形 RLE + 拾取点 + 药材轨迹 + 字符串池。"""
     if len(raw) < 26 or raw[:4] != b"ACMP":
         raise ValueError("炼丹盘面格式不符")
@@ -148,7 +148,7 @@ def decode_pill_map(raw):
         pos += length
     if pos != len(raw):
         raise ValueError("炼丹盘面存在多余数据")
-    main, comps, routes = _walk_components(runs, cols, rows, tile_size, pois)
+    main, comps, routes = _walk_components(runs, cols, rows, tile_size, pois, two_way_ids)
     return {"schema": SCHEMA, "map_schema": PILL_MAP_SCHEMA, "version": version,
             "map_size": map_size, "tile_size": tile_size,
             "cols": cols, "rows": rows, "runs": runs, "pois": pois,
@@ -156,8 +156,12 @@ def decode_pill_map(raw):
             "main": main, "comps": comps, "routes": routes}
 
 
-def _walk_components(runs, cols, rows, tile_size, pois):
-    """按地形把盘面切成连通块（山不可通行），并算出从中心出发要走的传送口。"""
+def _walk_components(runs, cols, rows, tile_size, pois, two_way_ids=None):
+    """按地形把盘面切成连通块（山不可通行），并算出从中心出发要走的传送口。
+
+    游戏 ISIL（IndexPortal / CanPortalEndLaunch）：type 5 为入口、type 6 为出口，
+    two_way=False 的单向门只能从入口到出口，禁止从出口反向启动。
+    """
     grid = bytearray()
     for value, count in runs:
         grid.extend(bytes([value]) * count)
@@ -181,6 +185,17 @@ def _walk_components(runs, cols, rows, tile_size, pois):
                         queue.append(near)
         total += 1
     main = comps[(rows // 2) * cols + cols // 2]
+    if main < 0:
+        # 盘面中心落在山体等非通行格时，回退到离中心最近的通行连通块。
+        best_d = None
+        for index, comp in enumerate(comps):
+            if comp < 0:
+                continue
+            dist = (index % cols - cols // 2) ** 2 + (index // cols - rows // 2) ** 2
+            if best_d is None or dist < best_d:
+                best_d, main = dist, comp
+        if main < 0:
+            main = 0
     poi_comps = []
     for poi in pois:
         x, y = int(poi[6] // tile_size), int(poi[7] // tile_size)
@@ -198,8 +213,10 @@ def _walk_components(runs, cols, rows, tile_size, pois):
                     continue
                 graph.setdefault(ca, []).append(
                     (cb, [pois[a][10], pois[a][6], pois[a][7], pois[b][6], pois[b][7]]))
-                graph.setdefault(cb, []).append(
-                    (ca, [pois[a][10], pois[b][6], pois[b][7], pois[a][6], pois[a][7]]))
+                cfg = pois[a][10]
+                if two_way_ids is None or cfg in two_way_ids:
+                    graph.setdefault(cb, []).append(
+                        (ca, [cfg, pois[b][6], pois[b][7], pois[a][6], pois[a][7]]))
     routes = {str(main): []}
     queue, head = [main], 0
     while head < len(queue):
@@ -236,14 +253,20 @@ def build_pill_map(tables, inspection):
             ]
     item_names = {str(_int(r.get("id"))): _text(r.get("itemName"))
                   for r in _rows(tables.get("tbitem") or []) if isinstance(r, dict)}
+    two_way_ids = set()
     for row in _rows(tables.get("tbpillportal") or []):
         if isinstance(row, dict):
             cost_id = _int(row.get("cost_item_id"))
+            two_way = bool(row.get("two_way"))
+            if two_way:
+                two_way_ids.add(_int(row.get("id")))
             portals[str(_int(row.get("id")))] = [
                 _text(row.get("name")), _int(row.get("element")),
-                bool(row.get("two_way")), _plain(row.get("desc")),
+                two_way, _plain(row.get("desc")),
                 item_names.get(str(cost_id), "") if cost_id else "",
-                _int(row.get("cost_count")) if cost_id else 0,
+                # ResolvePortalCost：cost_count<=0 才免费；cost_item_id=0 且 cost_count>0
+                # 表示消耗任意妖丹 ×cost_count，不能清零成「无需妖丹」。
+                max(0, _int(row.get("cost_count"))),
             ]
     for row in _rows(tables.get("tbpillrecipe") or []):
         if not isinstance(row, dict):
@@ -271,7 +294,7 @@ def build_pill_map(tables, inspection):
                         for h in _rows(tables.get("tbpillherb") or []) if isinstance(h, dict)}}
     maps = []
     for name in sorted(blobs, key=lambda n: (n != PILL_MAP_NAME, n)):
-        data = decode_pill_map(blobs[name])
+        data = decode_pill_map(blobs[name], two_way_ids)
         data["name"] = name
         data.update(shared)
         maps.append(data)
@@ -446,6 +469,10 @@ def build_pill(tables):
             "furnace": _int(row.get("min_furnace")),
             "desc": desc,
             "hint": _text(row.get("unlock_hint")),
+            "condition": _text(row.get("condition_text")),
+            "enabled": bool(row.get("enabled", True)),
+            "x": _int(row.get("destination_x")),
+            "y": _int(row.get("destination_y")),
             "cost": cost,
             "mentions": [{"name": name, "recipe_id": recipe_by_name.get(name)}
                          for name in re.findall(r"「(.+?)」", desc)],

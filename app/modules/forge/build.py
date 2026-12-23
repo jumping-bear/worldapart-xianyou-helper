@@ -3,9 +3,11 @@
 from meta_update import (
     SCHEMA, _int, _plain, _rows, _text, build_realms,
 )
+from ...page.styles import QUALITY_NAMES
 
 
-FORGE_QUALITY_NAMES = ["白", "绿", "蓝", "紫", "橙"]
+# 品质名与游戏 ITEM_QUALITY_DICT 同源（app.page.styles.QUALITY_NAMES），越界由视图回退数字。
+FORGE_QUALITY_NAMES = list(QUALITY_NAMES)
 FORGE_SLOT_NAMES = {"1": "攻击", "2": "防御", "3": "辅助", "4": "速度"}
 
 
@@ -66,6 +68,7 @@ def build_forge(tables):
             pity.append({"realm": _int(row.get("realm_id")),
                          "quality": _int(row.get("affix_quality_id")),
                          "count": _int(row.get("pity_count"))})
+    pity.sort(key=lambda r: (r["realm"], r["quality"]))
     affix_pool = {}
     for row in _rows(tables["tbalchemyartifactaffixpool"]):
         if not isinstance(row, dict) or row.get("id") is None:
@@ -89,7 +92,7 @@ def build_forge(tables):
             material_id = _int(eff.get("material_id"))
             effects.append({
                 "e": _int(eff.get("element_type")), "energy": _int(eff.get("required_energy")),
-                "mat": material_id,
+                "mat": material_id, "pool": _int(eff.get("effect_id")),
                 "mat_name": (materials.get(str(material_id)) or {}).get("name")
                 or "未识别物品",
                 "count": _int(eff.get("material_count"), 1), "sort": _int(eff.get("sort")),

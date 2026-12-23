@@ -4,25 +4,29 @@ const UI_KEY='worldapart.pet.ui.v1';
 const DEFAULTS={
  sub:'grow',
  growSel:0,growOnlyTeam:false,
- dexSel:0,q:'',effect:'',status:'',grade:'',elem:'',species:'',quality:'',
+ dexSel:0,q:'',effect:'',status:'',elem:'',species:'',quality:'',advOpen:false,
  talFilter:'all',dispatchFilter:'all'
 };
 let ui=Object.assign({},DEFAULTS,store.get(UI_KEY,{}));
+delete ui.grade;
 let DATA_REF=null;
 
 function save(){store.set(UI_KEY,ui)}
 // 游戏配置原文（灵技描述、物品/来源名等）按 i18n 约定保持游戏语言，豁免全局词替换以免拼出半中半英。
 function rawText(s,fb){return s?'<span data-loc="raw">'+esc(s)+'</span>':(fb||'')}
+// 降级文案（未识别…）不放进 data-loc="raw"，让界面层正常翻译降级文案。
+function cfgText(s){const v=s?String(s):'';return v.indexOf('未识别')===0?esc(v):rawText(v)}
 function n(v){const x=Number(v);return Number.isFinite(x)?x:0}
 function tMeta(rows){return rows.meta||{}}
 function states(rows){return rows.states||{}}
 function getState(rows,id){return states(rows)[String(id)]||null}
 
-function gradeBadge(st){
- const g=String(st.grade||'');
- const cls=g==='3'?'g-ssr':(g==='2'?'g-sr':(g==='1'?'g-s':''));
- const txt=st.grade_label?`${st.grade_label} 档`:'未识别档位';
- return `<span class="pet-badge ${cls}">${esc(txt)}</span>`;
+// 玩家可见品质（BattlePetQuality → 凡品/玄品/地品/天品，同 FeitaiUi.PetQualityName）；
+// combatGrade(S/SR/SSR) 只是内部灵技倍率档位，游戏 UI 不展示，不再作为品质徽章冒充。
+function qualityBadge(st){
+ const q=st.quality_name||'';
+ if(!q||q==='未识别品质')return `<span class="pet-badge">${esc(q||'未识别品质')}</span>`;
+ return `<span class="pet-badge g-qual">${rawText(q)}</span>`;
 }
 function elemBadge(st){
  const none=st.element<=0;
@@ -128,7 +132,7 @@ function passiveBlockHtml(st){
    hint=`<div class="pet-slot-hint warn-hint">突破已完成，请回游戏内选择本阶被动（不选无法继续突破）。</div>`;
   }
   cards+=`<div class="pet-slot">
-    <div class="pet-slot-head"><span>${esc(slot.rank_name)} · 被动槽 ${idx+1}</span>${badge}</div>
+     <div class="pet-slot-head"><span>${cfgText(slot.rank_name)}<span> · 被动槽 ${idx+1}</span></span>${badge}</div>
     ${hint}
     <div class="pet-opts">${opts}</div>
   </div>`;
@@ -141,22 +145,22 @@ function passiveBlockHtml(st){
 
 function detailHeaderHtml(st,subSuffix){
  const bits=[];
- if(st.race)bits.push(`种类归属 ${esc(st.race)}`);
- if(st.species_name)bits.push(esc(st.species_name));
- if(st.quality_name)bits.push(esc(st.quality_name));
- if(st.intimacy!==null&&st.intimacy!==undefined)bits.push(`好感 ${n(st.intimacy)}`);
+ if(st.race)bits.push(`<span>种族 ${cfgText(st.race)}</span>`);
+ if(st.species_name)bits.push(`<span>种类 ${cfgText(st.species_name)}</span>`);
+ if(st.intimacy!==null&&st.intimacy!==undefined)bits.push(`<span>好感 ${n(st.intimacy)}</span>`);
  const flags=[];
  if(st.owned){
   flags.push(st.deployed?`<span class="pet-badge g-ok">${esc((stMetaTexts().equip_follow)||'随行')}</span>`:'<span class="pet-badge">未随行</span>');
-  flags.push(`<span class="pet-badge ${st.is_max_open?'':'g-info'}">等阶：${esc(st.rank_name)}${st.is_max_open?'（当前满阶）':''}</span>`);
+  flags.push(`<span class="pet-badge ${st.is_max_open?'':'g-info'}"><span>等阶：${cfgText(st.rank_name)}</span>${st.is_max_open?'<span>（当前满阶）</span>':''}</span>`);
  }else{
   const cs=st.contract?st.contract.state:'';
-  const lbl={ready:'信物已齐 · 可结契',missing:'缺结契信物',owned:'已结契',locked:'灵宠功能未开启',invalid:'暂不可结契'}[cs]||'';
-  flags.push(`<span class="pet-badge ${cs==='ready'?'g-ok':(cs==='missing'?'g-warn':'')}">${esc(lbl)}</span>`);
+  let lbl={ready:'信物已齐 · 可结契',missing:'缺结契信物',owned:'已结契',locked:'灵宠功能未开启',invalid:'暂不可结契'}[cs]||'';
+  if(cs==='ready'&&!st.present)lbl='信物已齐 · 灵兽未在场';
+  flags.push(`<span class="pet-badge ${cs==='ready'&&st.present?'g-ok':(cs==='missing'?'g-warn':'')}">${esc(lbl)}</span>`);
  }
  return `<div class="pet-detail-head">
-  <div class="pet-detail-title"><b>${esc(st.name)}</b>${st.grade_label?gradeBadge(st):''}${elemBadge(st)}${flags.join('')}</div>
-  <div class="pet-detail-sub">${bits.map(b=>`<span>${b}</span>`).join(' · ')}${subSuffix||''}</div>
+  <div class="pet-detail-title"><b>${esc(st.name)}</b>${qualityBadge(st)}${elemBadge(st)}${flags.join('')}</div>
+  <div class="pet-detail-sub">${bits.join(' · ')}${subSuffix||''}</div>
  </div>`;
 }
 function stMetaTexts(){
@@ -293,7 +297,7 @@ function dexDetailHtml(st){
    ${redNote}
    ${qsHtml}
    ${acqHtml(c.acq,c)}
-   ${!st.present?'<div class="pet-slot-hint warn-hint">该灵兽当前不在世界激活列表中，可能与任务阶段有关。</div>':''}
+   ${!st.present?`<div class="pet-slot-hint warn-hint">${st.not_activated?'该灵兽尚未登场，登场前无法结契或领抚摸好感。':'该灵兽当前不在世界激活列表中，可能与任务阶段有关。'}</div>`:''}
   </section>`;
  }else{
   return growDetailHtml(st);
@@ -334,10 +338,10 @@ function growListHtml(rows){
   else tag='<span class="pet-tag-mini">培养中</span>';
   const teamTag=st.deployed?'<span class="pet-tag-mini ok">随行</span>':'';
   const on=n(ui.growSel)===n(id)?' on':'';
-  const statusTxt=st.pending_rank?'待选被动':(tag?tag.replace(/<[^>]+>/g,''):'');
-  return `<div class="pet-row pet-row-compact${on}" data-sel="${n(id)}" data-pane="grow">
-    <div class="pet-row-top"><b>${esc(st.name)}</b>${st.grade_label?`<span class="pet-mini-grade ${st.grade===3?'g3':(st.grade===2?'g2':'g1')}">${esc(st.grade_label)}</span>`:''}<span class="pet-elem-txt">${esc(st.element_name)}</span>${teamTag}<span class="pet-row-right ${st.pending_rank?'warn':''}">${esc(st.rank_name)}${statusTxt?` · ${esc(statusTxt)}`:''}</span></div>
-  </div>`;
+   const statusTxt=st.pending_rank?'待选被动':(tag?tag.replace(/<[^>]+>/g,''):'');
+   return `<div class="pet-row pet-row-compact${on}" data-sel="${n(id)}" data-pane="grow">
+     <div class="pet-row-top"><b>${esc(st.name)}</b><span class="pet-qual-txt">${cfgText(st.quality_name)}</span><span class="pet-elem-txt">${cfgText(st.element_name)}</span>${teamTag}<span class="pet-row-right ${st.pending_rank?'warn':''}">${cfgText(st.rank_name)}${statusTxt?`<span> · ${esc(statusTxt)}</span>`:''}</span></div>
+   </div>`;
  }).join('');
 }
 
@@ -354,7 +358,6 @@ function dexFiltered(rows){
    if(ui.status==='ready'&&(st.owned||st.contract.state!=='ready'))return;
    if(ui.status==='touch'&&!st.touch.can)return;
   }
-  if(ui.grade&&String(st.grade)!==String(ui.grade))return;
   if(ui.elem&&st.element_name!==ui.elem)return;
   if(ui.species&&String(st.species)!==String(ui.species))return;
   if(ui.quality&&String(st.quality)!==String(ui.quality))return;
@@ -383,11 +386,12 @@ function dexFiltered(rows){
   }
   list.push({st:st,effNames:effNames,directHit:directHit});
  });
+ const PRI={ready:0,missing:1,locked:2,invalid:3,owned:4};
+ const priOf=s=>Object.prototype.hasOwnProperty.call(PRI,s)?PRI[s]:5;
  list.sort((a,b)=>{
-  const priA={ready:0,missing:1,locked:2,invalid:3,owned:4}[a.st.contract.state]||5;
-  const priB={ready:0,missing:1,locked:2,invalid:3,owned:4}[b.st.contract.state]||5;
-  const priRank=x=>x.effNames.length||x.directHit?0:1;
-  return priRank(a)-priRank(b)||priA-priB||(n(b.st.grade)-n(a.st.grade))||String(a.st.name).localeCompare(String(b.st.name),'zh-CN');
+  const priRank=x=>(x.effNames.length||x.directHit)?0:1;
+  return priRank(a)-priRank(b)||priOf(a.st.contract.state)-priOf(b.st.contract.state)
+   ||(n(b.st.quality)-n(a.st.quality))||(n(b.st.initial_rank)-n(a.st.initial_rank))||String(a.st.name).localeCompare(String(b.st.name),'zh-CN');
  });
  return list;
 }
@@ -414,34 +418,32 @@ function dexToolbarHtml(rows){
   const nm=raw|| (id===0?'无属性':'未识别属性');
   if(nm&&!elems.includes(nm))elems.push(nm);
  });
- const grades=Object.keys(meta.grade_labels||{}).sort((a,b)=>n(a)-n(b));
  const species=Object.keys(meta.species_names||{}).sort((a,b)=>n(a)-n(b));
  const qualities=Object.keys(meta.quality_names||{}).sort((a,b)=>n(a)-n(b));
  const opt=(val,label,cur)=>`<option value="${esc(val)}"${String(cur)===String(val)?' selected':''}>${esc(label)}</option>`;
- const advCount=(ui.species?1:0)+(ui.quality?1:0);
- const anyFilter=(ui.q||ui.effect||ui.status||ui.grade||ui.elem||ui.species||ui.quality)?'<button type="button" class="pet-btn pet-reset-inline" data-act="reset-dex">重置筛选</button>':'';
+ const advCount=(ui.species?1:0);
+ const anyFilter=(ui.q||ui.effect||ui.status||ui.elem||ui.species||ui.quality)?'<button type="button" class="pet-btn pet-reset-inline" data-act="reset-dex">重置筛选</button>':'';
  return `<div class="pet-dex-tools">
-   <input type="text" id="pet-dex-q" class="pet-input grow" placeholder="搜索灵宠 / 信物 / 地点 / 技能（如「暴击」「水」「霜露」）" value="${esc(ui.q||'')}" autocomplete="off">
-   <select id="pet-effect" class="pet-select">${effectOptionsHtml(rows)}</select>
-  </div>
-  <div class="pet-dex-tools sub">
-   <select id="pet-status" class="pet-select">
-    ${opt('','全部状态',ui.status)}${opt('ready','信物已齐可结契',ui.status)}${opt('unowned','未结契',ui.status)}${opt('owned','已结契',ui.status)}${opt('touch','本月可摸领好感',ui.status)}
-   </select>
-   <select id="pet-grade" class="pet-select">
-    ${opt('','全部档位',ui.grade)}${grades.map(g=>opt(g,(meta.grade_labels||{})[g]+' 档',ui.grade)).join('')}
-   </select>
-   <select id="pet-elem" class="pet-select">
-    ${opt('','全部五行',ui.elem)}${elems.map(e=>opt(e,e,ui.elem)).join('')}
-   </select>
-   ${anyFilter}
-   <details class="pet-adv" ${advCount?'open':''}>
-    <summary>更多筛选${advCount?`（${advCount}）`:''}</summary>
-    <div class="pet-adv-body">
-     <label>种类 <select id="pet-species" class="pet-select">${opt('','全部种类',ui.species)}${species.map(s=>opt(s,meta.species_names[s],ui.species)).join('')}</select></label>
-     <label>品质 <select id="pet-quality" class="pet-select">${opt('','全部品质',ui.quality)}${qualities.map(q=>opt(q,meta.quality_names[q],ui.quality)).join('')}</select></label>
-    </div>
-   </details>
+    <input type="text" id="pet-dex-q" class="pet-input grow" placeholder="搜索灵宠 / 信物 / 地点 / 技能（如「暴击」「水」「霜露」）" value="${esc(ui.q||'')}" autocomplete="off">
+    <select id="pet-effect" class="pet-select">${effectOptionsHtml(rows)}</select>
+   </div>
+   <div class="pet-dex-tools sub">
+    <select id="pet-status" class="pet-select">
+     ${opt('','全部状态',ui.status)}${opt('ready','信物已齐可结契',ui.status)}${opt('unowned','未结契',ui.status)}${opt('owned','已结契',ui.status)}${opt('touch','本月可摸领好感',ui.status)}
+    </select>
+    <select id="pet-quality" class="pet-select">
+     ${opt('','全部品质',ui.quality)}${qualities.map(q=>opt(q,meta.quality_names[q],ui.quality)).join('')}
+    </select>
+    <select id="pet-elem" class="pet-select">
+     ${opt('','全部五行',ui.elem)}${elems.map(e=>opt(e,e,ui.elem)).join('')}
+    </select>
+    ${anyFilter}
+    <details class="pet-adv" id="pet-adv" ${(advCount||ui.advOpen)?'open':''}>
+     <summary>更多筛选${advCount?`（${advCount}）`:''}</summary>
+     <div class="pet-adv-body">
+      <label>种类 <select id="pet-species" class="pet-select">${opt('','全部种类',ui.species)}${species.map(s=>opt(s,meta.species_names[s],ui.species)).join('')}</select></label>
+     </div>
+    </details>
   </div>`;
 }
 
@@ -460,7 +462,7 @@ function dexBodyHtml(rows){
   const on=n(ui.dexSel)===n(st.id)?' on':'';
   const effLine=effNames.length?`<div class="pet-row-hit"><span>命中：</span>${rawText(effNames.slice(0,3).join('、'))}</div>`:'';
   return `<div class="pet-row${on}" data-sel="${n(st.id)}" data-pane="dex">
-    <div class="pet-row-top"><b>${esc(st.name)}</b>${st.grade_label?`<span class="pet-mini-grade ${st.grade===3?'g3':(st.grade===2?'g2':'g1')}">${esc(st.grade_label)}</span>`:''}<span class="pet-elem-txt">${esc(st.element_name)}</span>${tag}</div>
+     <div class="pet-row-top"><b>${esc(st.name)}</b><span class="pet-qual-txt">${cfgText(st.quality_name)}</span><span class="pet-elem-txt">${cfgText(st.element_name)}</span>${tag}</div>
     <div class="pet-row-sub">${esc(st.contract.item_name)} ×${n(st.contract.need)}${st.owned?` · ${esc(st.rank_name)}`:` · 持 ${n(st.contract.have)}`}</div>
     ${effLine}
   </div>`;
@@ -498,7 +500,7 @@ function chainCostTo(targetId,nodes){
  return costOf(n(targetId),new Set());
 }
 
-function dispatchMatch(stRow,ownedList){
+function dispatchMatch(stRow,ownedList,crewDef){
  // 单只灵宠对单条词条的 Fits（PetRankNeed/PetQualityNeed/PetSpeciesNeed/PetComboNeed/ElementNeed/WhoNeed 已核语义）
  function petFits(need,p){
   switch(need.type){
@@ -515,64 +517,50 @@ function dispatchMatch(stRow,ownedList){
   }
   return true;
  }
- const crewMin=Math.max(1,n(stRow.crew_min)||1),crewMax=Math.max(crewMin,n(stRow.crew_max)||3);
+ // DispatchCatalog.Crew：row.crewMin/Max > 0 优先，否则回退 HOME_DISPATCH_CREW_PET_MIN/MAX 常量
+ const cd=crewDef||{};
+ const crewMin=Math.max(1,n(stRow.crew_min)||n(cd.min)||1);
+ const crewMax=Math.max(crewMin,n(stRow.crew_max)||n(cd.max)||crewMin);
  const needs=stRow.needs||[];
- if(!ownedList.length)return {best:null,hits:needs.map(()=>false),fitCount:0,total:needs.length};
+ const mustTotal=needs.reduce((s,x)=>s+(x.must?1:0),0);
+ if(!ownedList.length||ownedList.length<crewMin){
+  return {best:[],hits:needs.map(()=>false),fitCount:0,total:needs.length,mustFit:0,mustTotal:mustTotal};
+ }
 
- // 限制候选池规模（<=12 只），枚举 crew_min..crew_max 全部组合至多 C(12,1)+C(12,2)+C(12,3)=298 组，毫秒级完成
+ // 限制候选池规模（<=16 只）：优先保留能满足任一词条的灵宠
  let pool=ownedList;
- if(ownedList.length>12){
+ if(ownedList.length>16){
   const candIds=new Set();
   needs.forEach(nd=>{
-   ownedList.filter(p=>petFits(nd,p)).sort((a,b)=>n(b.rank)-n(a.rank)).slice(0,4).forEach(p=>candIds.add(p.id));
+   ownedList.filter(p=>petFits(nd,p)).forEach(p=>candIds.add(n(p.id)));
   });
-  ownedList.slice().sort((a,b)=>n(b.rank)-n(a.rank)).slice(0,4).forEach(p=>candIds.add(p.id));
-  pool=ownedList.filter(p=>candIds.has(p.id)).slice(0,12);
- }
-
- const best={score:-Infinity,team:[],hits:new Array(needs.length).fill(false),fitCount:0,mustFit:0,mustTotal:0};
- needs.forEach(nd=>{if(nd.must)best.mustTotal++});
-
- function evalTeam(team){
-  // 回溯将不同词条分配给不同灵宠（同一只灵宠在一个队伍里只承担一条词条，求精确最大命中匹配）
-  const curHits=new Array(needs.length).fill(false);
-  const used=new Array(team.length).fill(false);
-  const order=needs.map((nd,i)=>i).sort((a,b)=>{
-   const ca=team.filter(p=>petFits(needs[a],p)).length;
-   const cb=team.filter(p=>petFits(needs[b],p)).length;
-   if(ca!==cb)return ca-cb;
-   return (needs[b].must?1:0)-(needs[a].must?1:0);
-  });
-  function search(k){
-   if(k>=order.length){
-    const fit=curHits.reduce((s,x)=>s+(x?1:0),0);
-    const must=curHits.reduce((s,x,i)=>s+(x&&needs[i].must?1:0),0);
-    const score=must*1000+fit*20-team.length;
-    if(score>best.score){best.score=score;best.team=team.slice();best.hits=curHits.slice();best.fitCount=fit;best.mustFit=must}
-    return;
-   }
-   const ni=order[k],nd=needs[ni];
-   for(let j=0;j<team.length;j++){
-    if(used[j]||!petFits(nd,team[j]))continue;
-    used[j]=true;curHits[ni]=true;
-    search(k+1);
-    curHits[ni]=false;used[j]=false;
-   }
-   search(k+1);
+  pool=ownedList.filter(p=>candIds.has(n(p.id)));
+  if(pool.length>16){
+   pool=pool.slice().sort((a,b)=>n(b.rank)-n(a.rank)).slice(0,16);
   }
-  search(0);
  }
 
- function comb(start,picked){
+ // DispatchNeeds.EvaluateTeam：每条词条独立找队伍内满足它的灵宠，同一灵宠可同时满足多条词条；
+ // chip Ok = 该词条在队伍中有匹配；CanGo 另要求全部 must 词条命中且 crewMin<=人数<=crewMax。
+ const best={score:-Infinity,team:[],hits:new Array(needs.length).fill(false),fitCount:0,mustFit:0};
+ const picked=[];
+ function evalTeam(){
+  const hits=needs.map(nd=>picked.some(p=>petFits(nd,p)));
+  let fit=0,must=0;
+  hits.forEach((h,i)=>{if(h){fit++;if(needs[i].must)must++}});
+  const score=must*100000+fit*1000-picked.length;
+  if(score>best.score){best.score=score;best.team=picked.slice();best.hits=hits;best.fitCount=fit;best.mustFit=must}
+ }
+ function comb(start){
   const L=picked.length;
-  if(L>=crewMin)evalTeam(picked);
+  if(L>=crewMin&&L<=crewMax)evalTeam();
   if(L>=crewMax||L>=pool.length)return;
   for(let i=start;i<pool.length;i++){
-   picked.push(pool[i]);comb(i+1,picked);picked.pop();
+   picked.push(pool[i]);comb(i+1);picked.pop();
   }
  }
- comb(0,[]);
- return {best:best.team,hits:best.hits,fitCount:best.fitCount,total:needs.length,mustFit:best.mustFit,mustTotal:best.mustTotal};
+ comb(0);
+ return {best:best.team,hits:best.hits,fitCount:best.fitCount,total:needs.length,mustFit:best.mustFit,mustTotal:mustTotal};
 }
 
 function talentViewHtml(rows){
@@ -670,38 +658,51 @@ function talentViewHtml(rows){
  }
  const unlockedDesc=uNode?uNode.desc:'';
  const ownedList=(rows.owned_order||[]).map(id=>getState(rows,id)).filter(Boolean);
- // 派遣小工具：根据当前队伍做词条匹配，并提供推荐小队
- const disRows=((rows.meta.dispatch||{}).rows||[]).map(r=>{
-  const m=dispatchMatch(r,ownedList);
-  return {r:r,m:m};
- }).filter(({r,m})=>{
-  if(ui.dispatchFilter==='full')return ownedList.length>0&&m.fitCount===m.total&&m.best&&m.best.length>=Math.max(1,n(r.crew_min));
-  if(ui.dispatchFilter==='who_ok'){
-   const whos=(r.needs||[]).filter(x=>x.type==='who');
-   return whos.length>0&&whos.every(w=>ownedList.some(p=>n(p.id)===n(w.npc)));
-  }
-  return true;
- });
+  // 派遣小工具：按已结契灵宠推荐可出发编队并做词条匹配
+  const metaConsts=(rows.meta.constants||{});
+  const crewDef={min:n(metaConsts.dispatch_crew_min)||1,max:n(metaConsts.dispatch_crew_max)||3};
+  const texts=rows.meta.texts||{};
+  const mustTxt=texts.need_must||'必须';
+  const mustMark=texts.need_must_mark||'必';
+  const disRows=((rows.meta.dispatch||{}).rows||[]).map(r=>{
+   const m=dispatchMatch(r,ownedList,crewDef);
+   return {r:r,m:m};
+  }).filter(({r,m})=>{
+   const cm=Math.max(1,n(r.crew_min)||crewDef.min);
+   if(ui.dispatchFilter==='full')return ownedList.length>=cm&&m.best&&m.best.length>=cm&&m.fitCount===m.total;
+   if(ui.dispatchFilter==='who_ok'){
+    const whos=(r.needs||[]).filter(x=>x.type==='who');
+    return whos.length>0&&whos.every(w=>ownedList.some(p=>n(p.id)===n(w.npc)));
+   }
+   return true;
+  });
 
- const disHtml=disRows.length?disRows.map(({r,m})=>{
-  const needsHtml=(r.needs||[]).map((nd,i)=>{
-   const hit=m.hits?m.hits[i]:(ownedList.length>0&&false);
-   const cls=hit?'ok':(nd.must?'miss':'warn');
-   const whoExtra=nd.type==='who'?(ownedList.some(p=>n(p.id)===n(nd.npc))?'<span class="pet-dim-inline">（已结契）</span>':'<span class="pet-dim-inline">（未结契）</span>'):'';
-   const icon=hit?'✓':'○';
-   return `<span class="pet-need-chip ${cls}" title="${hit?'当前队伍有灵宠可满足此词条':'当前已结契灵宠暂未能满足此词条'}">${icon} ${esc(nd.label)}${whoExtra}</span>`;
-  }).join('');
-  const teamTxt=m.best&&m.best.length
-   ?`推荐小队（${m.best.length}只）：<b>${esc(m.best.map(p=>p.name).join('、'))}</b> · 满足词条 ${n(m.fitCount)}/${n(m.total)}`
-   :(ownedList.length?`已结契灵宠不足最低编队人数（需 ${Math.max(1,n(r.crew_min))} 只）`:'尚未结契灵宠，先参考下方词条去收集');
-  const itemName=(id)=>{const it=(rows.meta.items||{})[String(id)]||{};return it.name||'未识别物品'};
-  const showTxt=(r.show||[]).map(itemName).join('、');
-  const rareTxt=(r.rare||[]).map(itemName).join('、');
-  const fullMark=m.best&&m.fitCount===m.total&&m.best.length>=Math.max(1,n(r.crew_min))?'<span class="pet-badge g-ok">当前可全词条满足</span>':'';
-  return `<div class="pet-dispatch-card">
-   <div class="pet-dispatch-head"><b>${esc(r.name)}</b><span class="pet-dim">编队 ${n(r.crew_min)}~${n(r.crew_max)} 只</span>${fullMark}</div>
+  const disHtml=disRows.length?disRows.map(({r,m})=>{
+   const needsHtml=(r.needs||[]).map((nd,i)=>{
+    const hit=!!(m.hits&&m.hits[i]);
+    const cls=hit?'ok':(nd.must?'miss':'warn');
+    const whoExtra=nd.type==='who'?(ownedList.some(p=>n(p.id)===n(nd.npc))?'<span class="pet-dim-inline">（已结契）</span>':'<span class="pet-dim-inline">（未结契）</span>'):'';
+    const icon=hit?'✓':'○';
+    const tip=nd.must
+     ?(hit?mustTxt+'词条：推荐小队已满足（不满足则不能出发）':mustTxt+'词条：不满足则不能出发，推荐小队暂未满足')
+     :(hit?'加成词条：推荐小队已满足':'加成词条：不影响出发，推荐小队暂未满足');
+    const mustTag=nd.must?`<span class="pet-need-must">${esc(mustMark)}</span>`:'';
+    return `<span class="pet-need-chip ${cls}" title="${esc(tip)}">${icon}${mustTag}<span>${esc(nd.label)}</span>${whoExtra}</span>`;
+   }).join('');
+   const teamTxt=m.best&&m.best.length
+    ?`推荐小队（${m.best.length}只）：<b>${esc(m.best.map(p=>p.name).join('、'))}</b><span> · 满足词条 ${n(m.fitCount)}/${n(m.total)}${m.mustTotal>0?` · ${esc(mustTxt)}词条 ${n(m.mustFit)}/${n(m.mustTotal)}`:''}</span>`
+    :(ownedList.length?`已结契灵宠不足最低编队人数（需 ${Math.max(1,n(r.crew_min)||crewDef.min)} 只）`:'尚未结契灵宠，先参考下方词条去收集');
+   const itemName=(id)=>{const it=(rows.meta.items||{})[String(id)]||{};return it.name||'未识别物品'};
+   const showTxt=(r.show||[]).map(itemName).join('、');
+   const rareTxt=(r.rare||[]).map(itemName).join('、');
+   const cm=Math.max(1,n(r.crew_min)||crewDef.min);
+   const fullMark=m.best&&m.best.length>=cm&&m.fitCount===m.total?'<span class="pet-badge g-ok">当前可全词条满足</span>':'';
+   const cmax=Math.max(cm,n(r.crew_max)||crewDef.max);
+   return `<div class="pet-dispatch-card">
+    <div class="pet-dispatch-head"><b>${esc(r.name)}</b><span class="pet-dim">编队 ${cm}~${cmax} 只</span>${fullMark}</div>
    <div class="pet-dispatch-needs">${needsHtml||'<span class="pet-dim">无额外词条</span>'}</div>
-   <div class="pet-dispatch-team">${teamTxt}</div>
+    <div class="pet-dispatch-team">${teamTxt}</div>
+
    ${showTxt?`<div class="pet-dispatch-reward"><span>产出参考：</span>${rawText(showTxt)}${rareTxt?`<span> · 稀有预览：</span>${rawText(rareTxt)}`:''}</div>`:''}
   </div>`;
  }).join(''):'<div class="pet-empty">没有符合筛选的灵宠差事。</div>';
@@ -719,12 +720,12 @@ function talentViewHtml(rows){
     <div class="pet-dim">${info.evoBonusNode?`稀有奖励「化形秘藏」需天赋「${esc(info.evoBonusNode.name)}」及化形灵宠参与：`:'化形秘藏：'}${nascentLocked?`当前版本${esc(evolvedName)}突破未开放，秘藏稀有奖励暂不可满额获取。`:'以当前化形灵宠数量结算。'}</div>
    </div>
    <div class="pet-dex-tools sub">
-    <select id="pet-dis-filter" class="pet-select">
-     <option value="all"${ui.dispatchFilter==='all'?' selected':''}>全部灵宠差事（${n(((rows.meta.dispatch||{}).rows||[]).length)}）</option>
-     <option value="full"${ui.dispatchFilter==='full'?' selected':''}>当前队伍可全词条满足</option>
-     <option value="who_ok"${ui.dispatchFilter==='who_ok'?' selected':''}>指定灵宠已结契的差事</option>
-    </select>
-    <span class="pet-dim">已结契 ${n(ownedList.length)} 只 · 派遣条件按种类/品质(凡玄地天)/等阶/五行/指定灵宠判定</span>
+     <select id="pet-dis-filter" class="pet-select">
+      <option value="all"${ui.dispatchFilter==='all'?' selected':''}>全部灵宠差事（${n(((rows.meta.dispatch||{}).rows||[]).length)}）</option>
+      <option value="full"${ui.dispatchFilter==='full'?' selected':''}>当前可全词条满足</option>
+      <option value="who_ok"${ui.dispatchFilter==='who_ok'?' selected':''}>指定灵宠已结契的差事</option>
+     </select>
+     <span class="pet-dim">已结契 ${n(ownedList.length)} 只 · 派遣条件按种类/品质/等阶/五行/指定灵宠判定（「必」词条不满足则不能出发）</span>
    </div>
    <div class="pet-dispatch-grid">${disHtml}</div>
   </section>`;
@@ -770,7 +771,7 @@ function growNoticesHtml(rows){
    lines.push(`<div class="pet-notice-line"><b>本月可摸 +${n(ov.touch_gain)} 好感（${total} 只）：</b>${tList.slice(0,5).map(t=>{
      const resName=(rows.meta.texts&&rows.meta.texts.residence)||'灵栖苑';
     const where=t.owned?resName:(t.location||'当前位置');
-    return `<button type="button" class="pet-mini-btn" data-act="touch-info" title="${esc(where)}">${esc(t.name)}·${esc(where)}</button>`;
+     return `<button type="button" class="pet-mini-btn" data-act="touch-info" data-id="${n(t.id)}" title="${esc(where)}">${esc(t.name)}·${esc(where)}</button>`;
    }).join('')}${total>5?`<button type="button" class="pet-mini-btn link" data-act="toggle-touch">${ui.showTouchAll?'收起':'全部 '+total+' 只'}</button>`:''}</div>`);
    if(ui.showTouchAll){
     const allTouch=Object.keys(states(rows)).map(k=>states(rows)[k]).filter(s=>s.touch&&s.touch.can).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
@@ -862,19 +863,24 @@ function bindEvents(box,rows){
    ui.sub=el.getAttribute('data-sub');save();renderFull();return;
   }
   const act=el.getAttribute('data-act');
-  if(act==='goto-dex'){ui.sub='dex';ui.status='unowned';save();renderFull();return}
+  if(act==='goto-dex'){
+   Object.assign(ui,{sub:'dex',status:'unowned',q:'',effect:'',elem:'',species:'',quality:''});
+   save();renderFull();return;
+  }
   if(act==='jump-grow'){
    ui.sub='grow';ui.growOnlyTeam=false;ui.growSel=n(el.getAttribute('data-id'));save();renderFull();return;
   }
   if(act==='touch-info'){
-   // 抚摸条目：切到图鉴并按「本月可摸」过滤，方便点选看具体位置与结契信息
-   ui.sub='dex';ui.status='touch';ui.q='';save();renderFull();return;
+   // 抚摸条目：切到图鉴按「本月可摸」过滤并选中点击的那只（清掉其它筛选避免目标被滤掉）
+   ui.sub='dex';ui.status='touch';ui.q='';ui.effect='';ui.elem='';ui.species='';ui.quality='';
+   if(el.getAttribute('data-id'))ui.dexSel=n(el.getAttribute('data-id'));
+   save();renderFull();return;
   }
   if(act==='toggle-touch'){
    ui.showTouchAll=!ui.showTouchAll;save();renderFull();return;
   }
   if(act==='reset-dex'){
-   Object.assign(ui,{q:'',effect:'',status:'',grade:'',elem:'',species:'',quality:''});save();renderFull();return;
+   Object.assign(ui,{q:'',effect:'',status:'',elem:'',species:'',quality:''});save();renderFull();return;
   }
   if(el.hasAttribute('data-sel')){
    const id=n(el.getAttribute('data-sel')),pane=el.getAttribute('data-pane');
@@ -902,13 +908,14 @@ function bindEvents(box,rows){
   const s=$(id);
   if(s)s.onchange=function(){ui[key]=s.value;save();renderFull()};
  };
- bindSelect('pet-effect','effect');
- bindSelect('pet-status','status');
- bindSelect('pet-grade','grade');
- bindSelect('pet-elem','elem');
- bindSelect('pet-species','species');
- bindSelect('pet-quality','quality');
- bindSelect('pet-dis-filter','dispatchFilter');
+  bindSelect('pet-effect','effect');
+  bindSelect('pet-status','status');
+  bindSelect('pet-elem','elem');
+  bindSelect('pet-species','species');
+  bindSelect('pet-quality','quality');
+  bindSelect('pet-dis-filter','dispatchFilter');
+  const advEl=$('pet-adv');
+  if(advEl)advEl.ontoggle=function(){ui.advOpen=advEl.open;save()};
  const onlyTeam=$('pet-only-team');
  if(onlyTeam)onlyTeam.onchange=function(){
   ui.growOnlyTeam=onlyTeam.checked;save();

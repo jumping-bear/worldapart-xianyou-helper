@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """奇遇扫描：结算、选项条件、属性等级、历史达成与奖励推荐。"""
 import os
+import re
 
 from app import acquire
+from app.tablekit import interact_attr_level as _shared_attr_level
 import time
 
 import meta_update
@@ -50,13 +52,25 @@ def _load_history():
     return data if isinstance(data, dict) else {}
 
 
-def _attr_level(levels, exp):
-    thresholds = [value for value in levels or [] if isinstance(value, int) and value > 0]
+def _attr_level(levels, exp, level_realms=None, realm_id=0):
+    """探索属性等级：统一委托 tablekit.interact_attr_level（PlayerModel ISIL 口径）。"""
+    thresholds = [value for value in levels or [] if isinstance(value, (int, float)) and value > 0]
     if not thresholds:
         return 0, 0
-    level = sum(1 for value in thresholds if exp > value) + 1
-    next_exp = thresholds[level - 1] if level <= len(thresholds) else 0
-    return level, next_exp
+    return _shared_attr_level(thresholds, exp, level_realms, _event_int(realm_id))
+
+
+def _quest_mode_ok(state, mode):
+    """与游戏 QuestSubmitted/QuestHeld 及 acquire.evaluate 口径一致。"""
+    if mode == "任务提交":
+        return state == 3
+    if mode == "任务持有":
+        return state in (1, 2, 6)
+    if mode == "任务进行中":
+        return state == 1
+    if mode == "任务接取":
+        return state >= 0
+    return state in (2, 3)
 
 
 def _score_item(item):
@@ -152,7 +166,8 @@ def scan_event(obj, meta):
         exp = _event_int(raw_attrs.get(attr_id) if isinstance(raw_attrs, dict) else 0)
         if not exp and isinstance(raw_attrs, dict):
             exp = _event_int(raw_attrs.get(_event_int(attr_id)))
-        level, next_exp = _attr_level(info.get("levels") or [], exp)
+        level, next_exp = _attr_level(info.get("levels") or [], exp,
+                                      info.get("level_realms"), realm_id)
         attrs[str(attr_id)] = {
             "name": info.get("name") or "未识别属性",
             "exp": exp, "level": level, "next": next_exp,
@@ -185,6 +200,8 @@ def scan_event(obj, meta):
         "game_time": game_time,
         "sect_id": _event_int(player.get("current_sect_id")),
         "sects": meta.get("sect_names") or {},
+        "attrs": attrs, "attr_check": meta.get("attr_check") or {},
+        "attr_checks": player.get("attr_checks") if isinstance(player.get("attr_checks"), dict) else {},
     }
     # 存档结算可能挂在合成/重复键下（例如石中剑的结局记在 5045999），
     # 必须按 ending → 所属奇遇 归属，不能只查 settlements[event.id]。
@@ -297,12 +314,21 @@ def scan_event(obj, meta):
         prereqs = []
         for item in (event.get("open") or {}).get("prereqs") or []:
             entry = dict(item)
+            check_tree = entry.pop("check_tree", None)
             if entry.get("type") == "quest":
                 quest_id = _event_int(entry.get("quest"))
                 state = quest_states.get(quest_id, -1)
                 entry["state"] = state
                 entry["state_label"] = acquire.quest_state_label(state)
-                entry["ok"] = state in (2, 3)
+                if check_tree:
+                    estate, eval_checks = acquire.evaluate(check_tree, open_ctx)
+                    entry["ok"] = estate == "pass"
+                    if eval_checks and eval_checks[0].get("cur") is not None:
+                        entry["state_label"] = str(eval_checks[0]["cur"])
+                else:
+                    modes = entry.get("modes") or []
+                    entry["ok"] = (any(_quest_mode_ok(state, m) for m in modes)
+                                   if modes else state in (2, 3))
                 entry["held"] = state in (1, 2, 6)
                 entry["in_progress"] = state == 1
                 other = []
@@ -317,6 +343,13 @@ def scan_event(obj, meta):
             prereqs.append(entry)
         open_status, open_checks = acquire.evaluate(
             (event.get("open") or {}).get("checks"), open_ctx)
+        blockers = []
+        for check in open_checks:
+            if check.get("ok") is not False:
+                continue
+            item = dict(check)
+            item["text"] = re.sub(r"「任务\s*\d+」", "「未识别任务」", item.get("text") or "")
+            blockers.append(item)
         row = {key: value for key, value in event.items() if key != "dialogue"}
         row.update({
             "endings": endings, "achieved": achieved,
@@ -326,7 +359,7 @@ def scan_event(obj, meta):
             "sect_ok": (not sect_id) or sect_id == open_ctx.get("sect_id"),
             "open_status": open_status,
             "open_checks": open_checks,
-            "open_blockers": [check for check in open_checks if check.get("ok") is False],
+            "open_blockers": blockers,
             "history_only": bool(history_endings) and not (
                 got_endings or completed or memory_got or repeat_done or quest_done),
             "memory_got": memory_got,
@@ -363,6 +396,18 @@ def scan_event(obj, meta):
                     "min": reward.get("min"), "max": reward.get("max"),
                     "expected": reward.get("expected"), "got": ending.get("got"),
                 })
+
+    # 选项条件实时判定需要的任务状态与物品持有数（只带被引用到的 id，控制体积）。
+    cond_qids, cond_iids = set(), set()
+    for row in rows:
+        for node in ((row.get("tree") or {}).get("nodes") or {}).values():
+            for option in node.get("options") or []:
+                for cond in option.get("conds") or []:
+                    for check in cond.get("checks") or []:
+                        if check.get("t") == "quest" and check.get("q") is not None:
+                            cond_qids.add(_event_int(check.get("q")))
+                        elif check.get("t") == "item" and check.get("i") is not None:
+                            cond_iids.add(_event_int(check.get("i")))
 
     # 把本世结算并入历史账本，突破或换角色后仍能看到曾经达成。
     if settlements:
@@ -416,6 +461,10 @@ def scan_event(obj, meta):
             "realms": realms, "current_realm": realm_id,
             "current_realm_name": realms.get(str(realm_id)) or "",
             "attrs": attrs, "money": money, "character": character,
+            "attr_check": meta.get("attr_check") or {},
+            "attr_checks": player.get("attr_checks") if isinstance(player.get("attr_checks"), dict) else {},
+            "cond_quests": {str(qid): quest_states.get(qid, -1) for qid in cond_qids},
+            "cond_items": {str(iid): owned.get(str(iid), 0) for iid in cond_iids},
             "meta_stats": meta.get("stats") or {},
             "grades": meta.get("grade_names") or meta.get("grades") or {},
             "grade_hint": meta.get("grade_hint") or ""}

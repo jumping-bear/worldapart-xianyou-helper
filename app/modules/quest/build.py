@@ -17,37 +17,41 @@ _LAYER_NUMBERS = {}
 _COND_ALIASES = {}
 # 城镇 id → 城镇名；城镇声望条件必须写清是哪座城，不能只写「城镇声望」。
 _CITY_NAMES = {}
+# 宗门 id → 宗门名（tbsect.sectName），禁止把宗门 id 写进条件文案。
+_SECT_NAMES = {}
 
 
-def _gate_text_en(node, names=None, layer_phases=None):
+def _gate_text_en(node, names=None, layer_phases=None, realms=None):
     """条件叶子在英文数据下的读法；找不到对应说法时退回配置里的中文文案。"""
     node = node or {}
     names = names or {}
     layer_phases = layer_phases or {}
+    realms = realms or {}
     mode = node.get("mode")
     parts = node.get("parts") or []
     if mode in ("all", "any") and parts:
         joiner = " or " if mode == "any" else " and "
-        return joiner.join(_gate_text_en(part, names, layer_phases) for part in parts)
+        return joiner.join(_gate_text_en(part, names, layer_phases, realms) for part in parts)
     kind = node.get("kind") or ""
     need = _int(node.get("need"))
     quest = _int(node.get("quest"))
     if kind == "quest_done":
-        return "completing “%s”" % names.get(quest, quest)
+        return "completing “%s”" % (names.get(quest) or "the prerequisite quest")
     if kind == "quest_hold":
-        return "having “%s” in progress" % names.get(quest, quest)
+        return "having “%s” in progress" % (names.get(quest) or "the required quest")
     if kind == "quest_accepted":
-        return "accepting “%s”" % names.get(quest, quest)
+        return "accepting “%s”" % (names.get(quest) or "the required quest")
     if kind == "quest_active":
-        return "“%s” active" % names.get(quest, quest)
+        return "“%s” active" % (names.get(quest) or "the required quest")
     if kind == "layer":
         layer_name = layer_phases.get(str(need))
-        local = _LAYER_NUMBERS.get(str(need)) or need
-        if layer_name:
+        local = _LAYER_NUMBERS.get(str(need))
+        if layer_name and local:
             return "reaching “%s” (layer %d)" % (layer_name, local)
-        return "reaching cultivation layer %d+" % local
+        return "reaching the required cultivation layer"
     if kind in ("phase", "realm"):
-        return "reaching realm %d+" % need
+        return ("reaching “%s”" % realms[str(need)]) if realms.get(str(need)) \
+            else "reaching the required realm"
     if kind == "money":
         return "Spirit Stones ≥ %d" % need
     if kind == "favor":
@@ -326,8 +330,8 @@ def _left_subject(node, npcs, attr_names=None):
     if name == "玩家" and index:
         if index in ("探索属性等级", "属性等级"):
             attr_id = _int(values[0]) if values else 0
-            return {"label": (attr_names or {}).get(attr_id) or "属性",
-                    "kind": "attr", "attr": attr_id}
+            label = (attr_names or {}).get(attr_id) or ("未识别属性" if attr_id else "属性")
+            return {"label": label, "kind": "attr", "attr": attr_id}
         if index == "境界":
             return {"label": "你的境界", "kind": "realm"}
         if index == "修炼阶段":
@@ -338,6 +342,10 @@ def _left_subject(node, npcs, attr_names=None):
             return {"label": "灵石", "kind": "money"}
         if index == "宗门声望":
             return {"label": "宗门声望", "kind": "sect_rep"}
+        if index == "宗门":
+            return {"label": "宗门", "kind": "sect"}
+        if index == "已加入宗门":
+            return {"label": "已加入宗门", "kind": "joined_sect"}
         return {"label": index, "kind": ""}
     if name == "指定NPC" and index:
         npc_id = _int(values[0]) if values else 0
@@ -458,10 +466,29 @@ def _negate_cond(inner, self_id, exclusive, quest_names):
     return {"kind": "", "need": 0, "text": text, "pos_text": text, "neg_text": text}
 
 
+def _bool_const(node):
+    if isinstance(node, (list, tuple)) and len(node) == 2 and node[0] == "bool" \
+            and isinstance(node[1], dict):
+        return bool(node[1].get("value"))
+    if isinstance(node, dict):
+        func = node.get("func")
+        if isinstance(func, list) and len(func) == 2 and func[0] == "bool" \
+                and isinstance(func[1], dict):
+            return bool(func[1].get("value"))
+    return None
+
+
 def _cond_leaf(node, npcs, quest_names=None, attr_names=None, realms=None,
                self_id=0, exclusive=None, layer_phases=None):
     """单个条件或“且/或”组合，输出可读文本与可判定字段。"""
     node = acquire.resolve_aliases(_unwrap_expr(node), _COND_ALIASES)
+    bool_val = _bool_const(node)
+    if bool_val is True:
+        return None
+    if bool_val is False:
+        text = "当前版本暂不开放接取"
+        return {"kind": "const_false", "need": 1, "text": text,
+                "pos_text": text, "neg_text": "已开放接取"}
     name, index, args = _call_parts(node)
     name = OP_ALIAS.get(name, name)
     values = _const_args(args)
@@ -511,6 +538,11 @@ def _cond_leaf(node, npcs, quest_names=None, attr_names=None, realms=None,
         return {"kind": "favor", "npc": npc_id, "need": need,
                 "text": text, "pos_text": text, "neg_text": "不满足：%s" % text}
 
+    if name == "玩家" and index == "已加入宗门":
+        text, neg = "已加入宗门", "尚未加入宗门"
+        return {"kind": "joined_sect", "need": 1, "text": text,
+                "pos_text": text, "neg_text": neg}
+
     if name == "玩家" and isinstance(index, str) and values:
         if index == "城镇声望至少" and len(values) >= 2:
             need = _int(values[1])
@@ -525,22 +557,28 @@ def _cond_leaf(node, npcs, quest_names=None, attr_names=None, realms=None,
         if index in ("达到修炼层数", "修炼层数"):
             # 只写「层数 ≥ 7」玩家看不懂；有阶段名就写成「修为达到炼气后期」。
             layer_name = (layer_phases or {}).get(str(need))
-            local = _LAYER_NUMBERS.get(str(need)) or need
-            text = ("修为达到「%s」（第 %d 层）" % (layer_name, local)) if layer_name \
-                else ("修炼层数 ≥ %d" % local)
+            local = _LAYER_NUMBERS.get(str(need))
+            text = (("修为达到「%s」（第 %d 层）" % (layer_name, local)) if (layer_name and local)
+                    else ("修炼层数 ≥ %d 层" % local if local else "修为达到指定层数"))
             return {"kind": "layer", "need": need, "text": text,
                     "pos_text": text, "neg_text": "不满足：%s" % text}
         if index in ("修炼阶段", "境界"):
             kind = "phase" if index == "修炼阶段" else "realm"
             realm_name = (realms or {}).get(str(need))
             # 修炼阶段 id 本身就是境界 id；统一说“境界达到”，别让玩家猜“阶段”是什么。
-            text = ("境界达到「%s」" % realm_name) if realm_name else ("境界 ≥ %d" % need)
+            text = ("境界达到「%s」" % realm_name) if realm_name else "未识别境界"
             return {"kind": kind, "need": need, "text": text,
                     "pos_text": text, "neg_text": "不满足：%s" % text}
         if index == "灵石":
             text = "灵石 ≥ %d" % need
             return {"kind": "money", "need": need, "text": text,
                     "pos_text": text, "neg_text": "不满足：%s" % text}
+        if index == "宗门":
+            sect_name = _SECT_NAMES.get(str(need)) or ""
+            text = ("加入「%s」" % sect_name) if sect_name else "加入指定宗门"
+            neg = ("未加入「%s」" % sect_name) if sect_name else "未加入指定宗门"
+            return {"kind": "sect", "need": need, "text": text,
+                    "pos_text": text, "neg_text": neg}
 
     if name in CMP_SYMBOL and args:
         op = CMP_SYMBOL[name]
@@ -551,22 +589,49 @@ def _cond_leaf(node, npcs, quest_names=None, attr_names=None, realms=None,
             left_name, left_index, _left_args = _call_parts(left)
             subject = {"label": str(left_index or left_name or "条件"), "kind": ""}
         text = "%s %s %d" % (subject["label"], op, need)
+        if subject.get("kind") == "sect":
+            sect_name = _SECT_NAMES.get(str(need)) or ""
+            text = ("加入「%s」" % sect_name) if sect_name else "加入指定宗门"
+            neg = ("未加入「%s」" % sect_name) if sect_name else "未加入指定宗门"
+            return {"kind": "sect", "need": need, "text": text,
+                    "pos_text": text, "neg_text": neg, "op": op}
+        if subject.get("kind") == "joined_sect":
+            text = "已加入宗门" if op in ("≥", "=") else "未加入宗门"
+            neg = "尚未加入宗门" if text == "已加入宗门" else "已加入宗门"
+            return {"kind": "joined_sect", "need": 1, "text": text,
+                    "pos_text": text, "neg_text": neg, "op": op}
         if subject.get("kind") in ("realm", "phase"):
             realm_name = (realms or {}).get(str(need))
             if realm_name:
-                # 玩家境界统一说“境界达到”，不要出现“你的修炼阶段 ≥ 筑基期”。
-                text = "境界达到「%s」" % realm_name
+                # 玩家境界只有 ≥ 才说“境界达到”；= / < 等比较保留原符号，不能误读。
+                if op == "≥":
+                    text = "境界达到「%s」" % realm_name
+                else:
+                    text = "%s %s %s" % (subject["label"], op, realm_name)
+            else:
+                text = "未识别境界"
         elif subject.get("kind") == "npc_realm":
             realm_name = (realms or {}).get(str(need))
             if realm_name:
-                if need == 0:
+                if need == 0 and op in ("=", "≥"):
                     text = "%s仍是凡人（尚未开始修炼）" % subject["label"].replace("的境界", "")
                 else:
                     text = "%s %s %s" % (subject["label"], op, realm_name)
-        elif subject.get("kind") == "layer" and need == 0:
-            text = "%s尚未开始修炼" % subject["label"].replace("的修炼层数", "")
+            else:
+                text = "%s %s 未识别境界" % (subject["label"], op)
+        elif subject.get("kind") == "layer":
+            local = _LAYER_NUMBERS.get(str(need))
+            layer_name = (layer_phases or {}).get(str(need))
+            if layer_name and local and op == "≥":
+                text = "修为达到「%s」（第 %d 层）" % (layer_name, local)
+            elif local and need > 0:
+                text = "%s %s %d 层" % (subject["label"], op, local)
+            elif need == 0 and op in ("=", "≤"):
+                text = "%s尚未开始修炼" % subject["label"].replace("的修炼层数", "")
+            else:
+                text = "修炼层数满足条件"
         leaf = {"kind": subject.get("kind") or "", "need": need,
-                "text": text, "pos_text": text, "neg_text": "不满足：%s" % text}
+                "text": text, "pos_text": text, "neg_text": "不满足：%s" % text, "op": op}
         for key in ("attr", "npc"):
             if key in subject:
                 leaf[key] = subject[key]
@@ -578,11 +643,26 @@ def _cond_leaf(node, npcs, quest_names=None, attr_names=None, realms=None,
         return {"kind": "", "need": 0, "text": text, "pos_text": text,
                 "neg_text": "不满足：%s" % text}
 
-    # 兜底也要是人话：绝不出现裸比较、无主语数字或“任务 123”。
+    # 场景/战宠等上下文条件：写清中文含义，绝不拼内部 NPC/战宠编号。
+    if name == "当前场景NPC为" or index == "当前场景NPC为":
+        npc_name = (npcs or {}).get(_int(values[0])) if values else ""
+        text = ("当前对话角色为「%s」" % npc_name) if npc_name else "当前对话角色符合要求"
+        neg = ("当前对话角色不是「%s」" % npc_name) if npc_name else "当前对话角色不符合要求"
+        return {"kind": "", "need": 0, "text": text, "pos_text": text, "neg_text": neg}
+    if (name == "NPC" and index == "在NPC场景中"):
+        text = "当前在角色场景内"
+        return {"kind": "", "need": 0, "text": text, "pos_text": text,
+                "neg_text": "当前不在角色场景内"}
+    if name == "战宠" and index == "已结契":
+        pet_name = (npcs or {}).get(_int(values[0])) if values else ""
+        text = ("%s已结契" % pet_name) if pet_name else "已与指定战宠结契"
+        neg = ("%s未结契" % pet_name) if pet_name else "尚未与指定战宠结契"
+        return {"kind": "", "need": 0, "text": text, "pos_text": text, "neg_text": neg}
+
+    # 兜底也要是人话：绝不输出裸参数编号（常见为 NPC / 物品 / 条件内部 id）。
     label = index if isinstance(index, str) and index else (name or "条件")
-    if values:
-        label = "%s 达到 %s" % (label, " / ".join(str(value) for value in values
-                                                  if isinstance(value, int)))
+    if label in ("条件", "玩家", "NPC", "非"):
+        label = "条件"
     return {"kind": "", "need": 0, "text": label, "pos_text": label,
             "neg_text": "不满足：%s" % label}
 
@@ -607,7 +687,7 @@ def _expr_string(node):
 def _cond_tree(node, npcs, quest_names=None, attr_names=None, realms=None,
                self_id=0, exclusive=None, layer_phases=None):
     """保留条件表达式的完整嵌套树，供逐条勾叉判定；文本一律人话。"""
-    node = _unwrap_expr(node)
+    node = _unwrap_expr(acquire.resolve_aliases(_unwrap_expr(node), _COND_ALIASES))
     name, index, args = _call_parts(node)
     name = OP_ALIAS.get(name, name)
     names = quest_names or {}
@@ -650,7 +730,12 @@ def _cond_tree(node, npcs, quest_names=None, attr_names=None, realms=None,
             leaf = _negate_leaf(child.get("leaf") or {})
             return {"op": "", "children": [], "leaf": leaf, "text": leaf["text"]}
         leaf = _negate_cond(child, self_id, exclusive, names)
-        return {"op": "", "children": [], "leaf": leaf, "text": leaf["text"]}
+        if leaf.get("kind"):
+            # 已能直接判定的合并项（如 quest_none）继续走单叶判定。
+            return {"op": "", "children": [], "leaf": leaf, "text": leaf["text"]}
+        # 复合条件取反保留 not 节点与原子子树，避免压成无法判定的 kind="" 叶子。
+        return {"op": "not", "children": [child],
+                "text": "并非（%s）" % (child.get("text") or "上述条件")}
     leaf = _cond_leaf(node, npcs, names, attr_names, realms, self_id, exclusive,
                       layer_phases)
     if not leaf:
@@ -1113,13 +1198,19 @@ def build_quests(tables):
     for row in _rows(tables.get("tbconditionexpr")):
         if isinstance(row, dict) and row.get("alias") and row.get("condition"):
             _COND_ALIASES[str(row["alias"])] = row["condition"]
-    global _CITY_NAMES
+    global _CITY_NAMES, _SECT_NAMES
     _CITY_NAMES = {}
     for row in _rows(tables.get("tbtown")):
         if isinstance(row, dict) and row.get("id") is not None:
             name = _text(row.get("townName"))
             if name:
                 _CITY_NAMES[str(_int(row["id"]))] = name
+    _SECT_NAMES = {}
+    for row in _rows(tables.get("tbsect")):
+        if isinstance(row, dict) and row.get("id") is not None:
+            name = _text(row.get("sectName")) or _text(row.get("name"))
+            if name:
+                _SECT_NAMES[str(_int(row["id"]))] = name
 
     type_names = {}
     for row in _rows(tables.get("tbquesttype")):
@@ -1173,14 +1264,17 @@ def build_quests(tables):
                 currency.add(_int(row["id"]))
     attr_names = {}
     attr_levels = {}
+    attr_level_realms = {}
     for row in _rows(tables.get("tbinteractattribute")):
         if isinstance(row, dict) and row.get("id") is not None:
             attr_id = _int(row["id"])
             attr_names[attr_id] = _text(row.get("name")) or ("未识别属性")
-            thresholds = [_int(c.get("maxExp")) for c in (row.get("levelConfigs") or [])
-                          if isinstance(c, dict) and isinstance(c.get("maxExp"), (int, float))
+            configs = [c for c in (row.get("levelConfigs") or []) if isinstance(c, dict)]
+            thresholds = [_int(c.get("maxExp")) for c in configs
+                          if isinstance(c.get("maxExp"), (int, float))
                           and _int(c.get("maxExp")) > 0]
             attr_levels[str(attr_id)] = thresholds
+            attr_level_realms[str(attr_id)] = [_int(c.get("realmId")) for c in configs]
 
     spaces = build_spaces(tables)
     realms = build_realms(tables)
@@ -1238,7 +1332,7 @@ def build_quests(tables):
                 node = node["parts"][0]
             open_node = node
             if str(tablekit.TEXT_LANGUAGE).lower().startswith("en"):
-                open_text = _clip(_gate_text_en(node, full_quest_names, layer_phases), 90)
+                open_text = _clip(_gate_text_en(node, full_quest_names, layer_phases, realms), 90)
             else:
                 open_text = _clip((node or {}).get("text") or "", 90)
         spot = _plain(row.get("textInteract"))
@@ -1489,7 +1583,8 @@ def build_quests(tables):
             "branch": False,
             "branch_with": [],
             "rewards": rewards,
-            "reward_stone": sum(_int(x.get("max")) for x in rewards if _int(x.get("item")) == 50000),
+            "reward_stone": sum(_int(x.get("max")) for x in rewards
+                                if _int(x.get("item")) in currency),
             "acq_cond": acq_cond,
             "gate": gate,
             "trigger_detail": (gate or {}).get("trigger_detail"),
@@ -1522,20 +1617,27 @@ def build_quests(tables):
             side_children = [child_id for child_id in children if child_id in quests]
             if not side_children:
                 continue
+            gate_tree = None
             if cond_row:
                 leaf = _cond_leaf(cond_row.get("condition"), npcs, full_quest_names, attr_names,
                                   realms, side_children[0], exclusive, layer_phases)
-                text = _clip((leaf or {}).get("text") or "无额外条件", 120)
+                gate_tree = _cond_tree(cond_row.get("condition"), npcs, full_quest_names,
+                                       attr_names, realms, side_children[0], exclusive,
+                                       layer_phases)
+                text = _clip((leaf or {}).get("text")
+                             or (gate_tree or {}).get("text") or "无额外条件", 120)
             else:
                 # 没有条件门槛的接取选项也要保留：玩家记住的是选项原文，不是任务名。
                 leaf = {}
                 text = "无额外条件"
             hint = _text(option.get("optionGreyText"))
             opt_text = _text(option.get("optionText"))
+            has_condition = bool(text and text != "无额外条件")
             gate = {"cond": cond_id, "text": text,
                     "dialogue": dialogue_id, "sub": sub_id, "option": opt_text,
-                    "hint": hint, "hint_missing": not bool(hint), "children": children,
-                    "leaf": leaf or {}, "context": _dialogue_context(
+                    "hint": hint, "hint_missing": has_condition and not bool(hint),
+                    "children": children, "leaf": leaf or {}, "tree": gate_tree,
+                    "context": _dialogue_context(
                         dialogue_id, sub_id, dialogue_index, npcs)}
             option_gates[(dialogue_id, sub_id, cond_id, opt_text)] = gate
             for child_id in side_children:
@@ -1553,7 +1655,7 @@ def build_quests(tables):
                     opener = hit.get("open") or ""
                     cond_text = text if (text and text != "无额外条件") else ""
                     if str(tablekit.TEXT_LANGUAGE).lower().startswith("en"):
-                        cond_text = _gate_text_en(leaf, full_quest_names, layer_phases) if cond_text else ""
+                        cond_text = _gate_text_en(leaf, full_quest_names, layer_phases, realms) if cond_text else ""
                         if spot and place:
                             where = "at “%s” in %s, " % (spot, place)
                         elif spot:
@@ -2086,6 +2188,8 @@ def build_quests(tables):
             "egg_notes": _build_egg_notes(items, quests, edges),
             "attr_names": {str(key): value for key, value in attr_names.items()},
             "attr_levels": attr_levels,
+            "attr_level_realms": attr_level_realms,
+            "sect_names": dict(_SECT_NAMES),
             "currency": sorted(currency) or [50000],
             "states": {str(k): v for k, v in QUEST_STATE_NAMES.items()},
             "types": {str(k): v for k, v in type_names.items()}, "stats": stats}

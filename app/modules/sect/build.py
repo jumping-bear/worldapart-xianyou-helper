@@ -75,7 +75,11 @@ def _strip_type_prefix(name):
 
 
 def _quest_objective(row):
-    """任务目标 → 目标文本、地点、目标物/怪物/NPC、数量、品质。"""
+    """任务目标 → 目标文本、地点、目标物/怪物/NPC、数量、品质。
+
+    无分隔符的地点（如「目标位于城主府」）用「位于」识别；炼丹/炼器的丹方或法宝名
+    属于目标物而非地点，不能回填到 location 冒充顺路地点。
+    """
     raw_texts = []
     for objective in row.get("objectives") or []:
         if isinstance(objective, dict):
@@ -87,9 +91,12 @@ def _quest_objective(row):
                   re.findall(r"<color=[^>]+>(.*?)</color>", raw, re.S)]
     places = [text for text in highlights if "." in text or "·" in text]
     location = "、".join(places)
-    target = next((text for text in highlights if text not in places), "")
-    if not places and highlights:
-        location, target = highlights[0], (highlights[-1] if len(highlights) > 1 else "")
+    if not location:
+        loc_match = re.search(r"位于([^。，,；;]+)", _plain("；".join(raw_texts)))
+        if loc_match:
+            location = loc_match.group(1).strip()
+    others = [text for text in highlights if text and text not in location]
+    target = others[0] if others else ""
     objective = "；".join(_plain(text) for text in raw_texts)
     count = 0
     match = re.search(r"(?:采集|收集|击败|击杀|讨伐|提交|准备|炼制|筹备|赠送|窃取|偷窃|说服|行医|疏经)\s*(\d+)\s*(?:个|只|名|位|株|份|枚|张|件)", objective)
@@ -184,6 +191,54 @@ def _sum_drop(entries, rep_map, item_names):
     return stones, contribution, sect_rep, town_rep, extra
 
 
+def _ast_label(node):
+    if isinstance(node, list) and len(node) >= 2 and isinstance(node[1], dict):
+        return str(node[1].get("name") or node[1].get("value") or "")
+    return ""
+
+
+def _condition_pos_realm(condition, by_alias, seen=None):
+    """解析 tbconditionexpr 的「且 / 大于等于」条件树，返回 (职位等级下限, 境界下限, 是否完全识别)。
+
+    兑换解锁以 dealCondId 求值为准（NpcDealPanel.IsNpcItemDealUnlocked 直接
+    Evaluate(tbConditionExpr)）；previewRequiredPositionId/RealmId 仅用于预览提示，
+    与真实门槛存在不一致（如 SECT_SHOP_R3_BASE 实为职位≥6 且 境界≥3）。
+    """
+    seen = set() if seen is None else set(seen)
+    if isinstance(condition, dict):
+        func_name = _ast_label(condition.get("func"))
+        args = condition.get("args") or []
+        if func_name == "且" and args:
+            pos, realm, ok_all = 0, 0, True
+            for arg in args:
+                p, r, ok = _condition_pos_realm(arg, by_alias, seen)
+                pos, realm, ok_all = max(pos, p), max(realm, r), (ok_all and ok)
+            return pos, realm, ok_all
+        if func_name == "大于等于" and len(args) >= 2:
+            left, right = args[0], args[1]
+            if isinstance(left, list) and left and left[0] == "index" and isinstance(left[1], dict):
+                idx = left[1]
+                target, key = _ast_label(idx.get("target")), _ast_label(idx.get("index"))
+                value = 0
+                if isinstance(right, list) and len(right) >= 2 and right[0] == "int" and isinstance(right[1], dict):
+                    value = _int(right[1].get("value"))
+                if target == "玩家" and value > 0:
+                    if key == "宗门职位":
+                        return value, 0, True
+                    if key == "境界":
+                        return 0, value, True
+            return 0, 0, False
+        return 0, 0, False
+    if isinstance(condition, list) and condition and condition[0] == "index" and isinstance(condition[1], dict):
+        info = condition[1]
+        if _ast_label(info.get("target")) == "条件":
+            alias = _ast_label(info.get("index"))
+            row = by_alias.get(alias)
+            if row is not None and alias not in seen:
+                return _condition_pos_realm(row.get("condition"), by_alias, seen | {alias})
+    return 0, 0, False
+
+
 def _position_text(ids, names):
     """职位门槛显示：连续段用「A ~ B」，否则顿号分隔。"""
     names = [name for name in names if name]
@@ -253,6 +308,7 @@ def build(tables):
         positions.append(item)
         position_by_id[position_id] = item
     positions.sort(key=lambda item: (item["level"], item["id"]))
+    position_by_level = {item["level"]: item for item in positions if item["level"] > 0}
     # 玩家可晋升的职位链由职位表 is_player_promotable 决定；其余职位（执事、首座、宗主等）只作职级展示。
     career = [item for item in positions if item.get("promotable")]
 
@@ -285,7 +341,11 @@ def build(tables):
 
     promo_rows = _rows_of(tables, "tbsectpositionquest")
 
-    # 藏经阁：按 NPC 收集带贡献价的兑换项。
+    # 藏经阁：按 NPC 收集带贡献价的兑换项；职位/境界门槛取 dealCondId 条件表达式。
+    condition_by_alias = {str(row.get("alias")): row for row in _rows_of(tables, "tbconditionexpr")
+                          if row.get("alias")}
+    condition_by_id = {_int(row.get("id")): row for row in _rows_of(tables, "tbconditionexpr")
+                       if _int(row.get("id"))}
     exchange_by_sect = {}
     for rule in _rows_of(tables, "tbnpcbagrule"):
         npc_id = _int(rule.get("npcId"))
@@ -297,9 +357,18 @@ def build(tables):
             item_id = _int(supply.get("itemId"))
             item = item_rows.get(item_id) or {}
             price = _int(supply.get("scriptoriumContributionPrice"))
-            pos_need = _int(supply.get("previewRequiredPositionId")) \
-                or _position_need(aliases.get(_int(supply.get("dealCondId")), ""))
-            realm_need = _int(supply.get("previewRequiredRealmId"))
+            cond_id = _int(supply.get("dealCondId"))
+            cond_row = condition_by_id.get(cond_id)
+            pos_need, realm_need = 0, 0
+            cond_ok = False
+            if cond_row:
+                pos_need, realm_need, cond_ok = _condition_pos_realm(
+                    cond_row.get("condition"), condition_by_alias)
+            if not cond_ok:
+                pos_id = _int(supply.get("previewRequiredPositionId"))
+                pos_need = _int((position_by_id.get(pos_id) or {}).get("level"), pos_id) \
+                    or _position_need(aliases.get(cond_id, ""))
+                realm_need = _int(supply.get("previewRequiredRealmId"))
             type_id = _int(item.get("itemType"))
             group = "功法招式" if type_id in (3, 95) else "灵果灵物"
             entry = {
@@ -308,7 +377,8 @@ def build(tables):
                 "count": _int(supply.get("count"), 1),
                 "price": price,
                 "position": pos_need,
-                "position_name": (position_by_id.get(pos_need) or {}).get("name", ""),
+                "position_name": (position_by_level.get(pos_need)
+                                  or position_by_id.get(pos_need) or {}).get("name", ""),
                 "realm": realm_need,
                 "realm_name": realms.get(str(realm_need), ""),
                 "group": group,
@@ -440,7 +510,7 @@ def build(tables):
             "high_npc_name": npcs.get(high_npc, ""),
             "playable": bool(exchange),
             "exchange": exchange,
-            "exchange_total": sum(entry["price"] for entry in exchange),
+            "exchange_total": sum(entry["price"] * max(1, entry["count"]) for entry in exchange),
             "commission": commission,
             "promotions": promotions,
         })

@@ -7,7 +7,7 @@ from .scan import enrich, meta, post, prepare, scan, summary
 
 KEY, LABEL = "quest", "支线"
 KEY, LABEL_EN = "quest", "Side Quests"
-ORDER, SELECT, SCHEMA = 30, "latest", 54  # 模块自有缓存版本，改数据结构时只递增这里
+ORDER, SELECT, SCHEMA = 30, "latest", 55  # 模块自有缓存版本，改数据结构时只递增这里
 SNAPSHOT = "quest_meta.json"
 TABLES = frozenset({
     "tbquest", "tbquesttype", "tbrewarddrop", "tbitem", "tbitemtype",
@@ -15,6 +15,7 @@ TABLES = frozenset({
     "tbcultivatephase", "tbcultivatelayer", "tbinitialspacenpc",
     "tbconditionexpr", "tbdialogue", "tbinteractattribute",
     "tbinteractaction", "tbspaceinteractui", "tbnpcinteractgameentry", "tbtown",
+    "tbsect",
 })
 
 
@@ -27,5 +28,6 @@ def empty():
             "dup_names": {}, "edges": [], "diagnostics": {},
             "realms": {"0": "凡人"}, "layer_phases": {}, "phase_names": {},
             "phase_order": {}, "layer_phase": {},
+            "sect_names": {}, "attr_level_realms": {},
             "states": {str(k): v for k, v in QUEST_STATE_NAMES.items()},
             "types": {}, "stats": {"quests": 0, "with_rewards": 0, "storylines": 0}}

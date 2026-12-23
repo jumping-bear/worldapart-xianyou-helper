@@ -94,6 +94,9 @@
 .martial-same{color:var(--text-dim);font-size:11px;line-height:1.8;margin-top:4px}
 .martial-same b{color:var(--text-soft);font-weight:600;margin-right:4px}
 .martial-same-note{color:var(--text-faint);font-size:11px;line-height:1.7;margin-top:4px}
+.martial-res-tools{max-width:360px;margin:0 0 10px}
+.martial-res-search{margin-bottom:0}
+.martial-desc,.martial-trait-desc,.martial-same{overflow-wrap:anywhere;word-break:break-word}
 .martial-res-filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
 .martial-res-filter{background:var(--surface-alt);border:1px solid var(--border-subtle);border-radius:8px;color:var(--text-soft);padding:4px 12px;font-size:12px;cursor:pointer;font-variant-numeric:tabular-nums;transition:background .12s,color .12s,border-color .12s}
 .martial-res-filter:hover{background:var(--surface-raised);border-color:var(--border-strong)}

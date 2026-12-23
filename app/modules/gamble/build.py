@@ -9,6 +9,7 @@
 
 快照内只放展示与推算需要的字段，不保存原始配置表的全部列。
 """
+import math
 import random
 
 from meta_update import _int, _plain, _rows, _text, build_realms, build_spaces
@@ -17,6 +18,13 @@ QUALITY_NAMES = ["白", "绿", "蓝", "紫", "橙"]
 SLOT_NAMES = {"1": "攻击", "2": "防御", "3": "辅助", "4": "速度"}
 RISK_ORDER = {"稳健": 0, "均衡": 1, "波动": 2, "高风险": 3}
 _TEMPLATE_SAMPLES = 9000
+_BLOOM_WEIGHT_KEYS = ("w_white", "w_green", "w_blue", "w_purple", "w_orange")
+# 以下为游戏代码内的固定规则参数（GambleStoneRuntime.CurrentValue / BuildCracks / BuildBlooms ISIL）。
+_CRACK_FACTOR_FLOOR = 0.15
+_LEGEND_FLOOR_CRACK_FACTOR = 0.5
+_THROUGH_CRACK_ID = 403
+_MAX_CRACKS = 4
+_MAX_BLOOMS = 5
 
 
 def _num(value, default=0.0):
@@ -50,24 +58,88 @@ def _pick(rng, rows, weights):
     return rows[min(_weighted_index(rng, weights), len(rows) - 1)]
 
 
-def compute_value(flesh, blooms, cracks):
-    """按配置权重推算一块璞石的满解估值。
+def _bloom_weight(row, quality):
+    """玉纹权重按璞石品质（1=白…5=橙）取 w_white…w_orange，不用玉肉 id 或物品品质。"""
+    index = _int(quality) - 1
+    if 0 <= index < len(_BLOOM_WEIGHT_KEYS):
+        return _num(row.get(_BLOOM_WEIGHT_KEYS[index]))
+    return 0.0
 
-    公式来自游戏内“基础估值 / 80% 起算 / 玉纹加成 / 整石折损 / 天成倍率”的展示文案，
-    与存档里的 current_value 在 0% 刮开时对齐（等于璞石基础价）。
+
+def _roll_flesh(rng, template, flesh_rows):
+    """游戏 RollFlesh：WeightedRoll 返回下标，查 id=下标+1，缺失回退表首行。"""
+    rows = flesh_rows or []
+    if not rows:
+        return None
+    target_id = _weighted_index(rng, template.get("flesh_quality_weights") or []) + 1
+    for row in rows:
+        if _int(row.get("id")) == target_id:
+            return row
+    return rows[0]
+
+
+def _bloom_pool(bloom_rows, quality):
+    rows, weights = [], []
+    for row in bloom_rows or []:
+        weight = _bloom_weight(row, quality)
+        if weight > 0:
+            rows.append(row)
+            weights.append(weight)
+    return rows, weights
+
+
+def _crack_pool(crack_rows, weights):
+    """游戏 PickCrack：按表 DataList 顺序对齐 crack_type_weights，剔除 0 权重项再抽下标。"""
+    rows, picked_weights = [], []
+    for row, weight in zip(crack_rows or [], weights or []):
+        weight = _num(weight)
+        if weight > 0:
+            rows.append(row)
+            picked_weights.append(weight)
+    return rows, picked_weights
+
+
+def _draw_pool(rng, pool):
+    rows, weights = pool
+    if not rows:
+        return None
+    return rows[min(_weighted_index(rng, weights), len(rows) - 1)]
+
+
+def compute_value(flesh, blooms, cracks, price_factor=1.0):
+    """单块璞石满解价值（不含天赋），对应游戏 CurrentValue 在全部可见时的口径。
+
+    满解：玉肉基础价 + Σmax(玉纹 floor_add, 玉肉基础价×ratio_add)，乘模板 price_factor，
+    再乘裂痕折损系数 Π(1-base_loss)（最低不低于游戏下限）；有玉纹天成时乘 legend_factor
+    并保底 legend_floor（含贯穿裂时保底折半），最终向上取整且至少为 1。
+    配置里的 anchor_ratio / open_float 未参与游戏 CurrentValue 计算，不在这里乘 80%。
     """
-    base = _num((flesh or {}).get("base_value")) * _num((flesh or {}).get("anchor_ratio"), 0.8)
-    ratio = 1.0
-    for bloom in blooms or []:
-        ratio += _num(bloom.get("ratio_add"))
-    loss = 1.0
-    for crack in cracks or []:
-        loss *= max(0.0, 1.0 - _num(crack.get("base_loss")))
-    legend = 1.0
+    flesh = flesh or {}
+    if not flesh:
+        return 0
+    base_value = _num(flesh.get("base_value"))
+    bloom_add = 0.0
+    legend_mult = 1.0
+    legend_floor = 0.0
+    has_legend = False
     for bloom in blooms or []:
         if bloom.get("is_legend"):
-            legend *= _num(bloom.get("legend_factor"), 1.0) or 1.0
-    return base * ratio * loss * legend
+            has_legend = True
+            legend_mult *= _num(bloom.get("legend_factor"), 1.0)
+            legend_floor = max(legend_floor, _num(bloom.get("legend_floor")))
+        else:
+            bloom_add += max(_num(bloom.get("floor_add")), base_value * _num(bloom.get("ratio_add")))
+    loss_factor = 1.0
+    has_through_crack = False
+    for crack in cracks or []:
+        loss_factor *= 1.0 - _num(crack.get("base_loss"))
+        if _int(crack.get("id")) == _THROUGH_CRACK_ID:
+            has_through_crack = True
+    value = (base_value + bloom_add) * _num(price_factor, 1.0) * max(_CRACK_FACTOR_FLOOR, loss_factor)
+    if has_legend:
+        floor_value = legend_floor * (_LEGEND_FLOOR_CRACK_FACTOR if has_through_crack else 1.0)
+        value = max(value * legend_mult, floor_value)
+    return max(1, int(math.ceil(value)))
 
 
 def allowed_bands(bands, quality, item_id=0):
@@ -81,36 +153,29 @@ def allowed_bands(bands, quality, item_id=0):
     return sorted(result, key=lambda band: (_int(band.get("min_value")), _int(band.get("id"))))
 
 
-def _sample_value(rng, template, flesh_rows, bloom_rows, crack_rows):
-    flesh = None
-    weights = template.get("flesh_quality_weights") or []
-    if weights:
-        index = _weighted_index(rng, weights)
-        flesh = flesh_rows[min(index, len(flesh_rows) - 1)] if flesh_rows else None
-    if flesh is None and flesh_rows:
-        flesh = flesh_rows[0]
-    flesh_id = _int((flesh or {}).get("id"), 1)
+def _sample_value(rng, template, flesh_rows, bloom_rows, crack_rows, pools=None):
+    flesh = _roll_flesh(rng, template, flesh_rows)
+    quality = _int(template.get("quality"))
+    if pools is not None and "crack" not in pools:
+        pools["crack"] = _crack_pool(crack_rows, template.get("crack_type_weights") or [])
+    crack_pool = pools["crack"] if pools is not None else _crack_pool(crack_rows, template.get("crack_type_weights") or [])
+    bloom_key = ("bloom", quality)
+    if pools is not None and bloom_key not in pools:
+        pools[bloom_key] = _bloom_pool(bloom_rows, quality)
+    bloom_pool = pools[bloom_key] if pools is not None else _bloom_pool(bloom_rows, quality)
 
-    bloom_key = {1: "w_white", 2: "w_green", 3: "w_blue", 4: "w_purple", 5: "w_orange"}.get(flesh_id, "w_white")
-    eligible = [bloom for bloom in bloom_rows if _num(bloom.get(bloom_key)) > 0]
-    bloom_weights = [_num(bloom.get(bloom_key)) for bloom in eligible]
-    bloom_count = _weighted_index(rng, template.get("bloom_count_weights") or [])
-    blooms = [_pick(rng, eligible, bloom_weights) for _ in range(bloom_count)]
-    blooms = [bloom for bloom in blooms if bloom]
-
-    crack_count = _weighted_index(rng, template.get("crack_count_weights") or [])
-    crack_type_weights = template.get("crack_type_weights") or []
-    cracks = []
-    for _ in range(crack_count):
-        index = _weighted_index(rng, crack_type_weights)
-        if crack_rows:
-            cracks.append(crack_rows[min(index, len(crack_rows) - 1)])
-    return compute_value(flesh, blooms, cracks)
+    bloom_count = min(_MAX_BLOOMS, max(0, _weighted_index(rng, template.get("bloom_count_weights") or [])))
+    crack_count = min(_MAX_CRACKS, max(0, _weighted_index(rng, template.get("crack_count_weights") or [])))
+    blooms = [_draw_pool(rng, bloom_pool) for _ in range(bloom_count)]
+    cracks = [_draw_pool(rng, crack_pool) for _ in range(crack_count)]
+    return compute_value(flesh, [row for row in blooms if row], [row for row in cracks if row],
+                         _num(template.get("price_factor"), 1.0))
 
 
 def _stats(template, flesh_rows, bloom_rows, crack_rows, bands):
     rng = random.Random(0x5A17 + _int(template.get("item_id")))
-    values = [_sample_value(rng, template, flesh_rows, bloom_rows, crack_rows)
+    pools = {}
+    values = [_sample_value(rng, template, flesh_rows, bloom_rows, crack_rows, pools)
               for _ in range(_TEMPLATE_SAMPLES)]
     values.sort()
     count = len(values) or 1
@@ -228,7 +293,7 @@ def build(tables):
             "base_value": _int(row.get("base_value")),
             "anchor_ratio": round(_num(row.get("anchor_ratio"), 0.8), 4),
         })
-    flesh_rows.sort(key=lambda row: row["id"])
+    # 保持配置表 DataList 顺序：玉肉缺省回退首行、裂痕权重按下标对齐表顺序。
 
     crack_rows = []
     for row in _rows(tables.get("tbgamblestonecrack")):
@@ -238,7 +303,6 @@ def build(tables):
             "id": _int(row.get("id")), "name": _text(row.get("name")) or "未识别裂痕",
             "base_loss": round(_num(row.get("base_loss")), 4),
         })
-    crack_rows.sort(key=lambda row: row["id"])
 
     bloom_rows = []
     for row in _rows(tables.get("tbgamblestonebloom")):
@@ -257,7 +321,6 @@ def build(tables):
             "w_blue": _int(row.get("w_blue")), "w_purple": _int(row.get("w_purple")),
             "w_orange": _int(row.get("w_orange")),
         })
-    bloom_rows.sort(key=lambda row: row["id"])
 
     prototypes = {}
     for row in _rows(tables.get("tbalchemyprototype")):
@@ -320,6 +383,7 @@ def build(tables):
             "quality": _int(row.get("quality")), "base_price": _int(row.get("base_price")) or info.get("price"),
             "open_float": round(_num(row.get("open_float")), 4),
             "price_factor": round(_num(row.get("price_factor"), 1.0), 4),
+            "sale_ratio": round(_num((items_raw.get(str(item_id)) or {}).get("saleFixRatio"), 1.0), 4),
             "buy_offer_rule_id": _int(row.get("buy_offer_rule_id")),
             "can_gather_drop": bool(row.get("can_gather_drop")),
             "flesh_quality_weights": [_int(value) for value in (row.get("flesh_quality_weights") or [])],
@@ -343,14 +407,19 @@ def build(tables):
             continue
         npc_id = _int(row.get("npc_id"))
         base = base_npcs.get(str(npc_id)) or {}
-        buyer = buyers.setdefault(npc_id, {
-            "id": npc_id,
-            "name": _text(base.get("npcName")) or "未识别收购商",
-            "title": _text(base.get("npcTitle")),
-            "offer_min": 100, "offer_max": 100, "variants": 0,
-        })
-        buyer["offer_min"] = min(buyer["offer_min"], _int(row.get("offer_min_percent"), 100))
-        buyer["offer_max"] = max(buyer["offer_max"], _int(row.get("offer_max_percent"), 100))
+        lo = _int(row.get("offer_min_percent"), 100)
+        hi = _int(row.get("offer_max_percent"), 100)
+        buyer = buyers.get(npc_id)
+        if buyer is None:
+            buyers[npc_id] = {
+                "id": npc_id,
+                "name": _text(base.get("npcName")) or "未识别收购商",
+                "title": _text(base.get("npcTitle")),
+                "offer_min": lo, "offer_max": hi, "variants": 1,
+            }
+            continue
+        buyer["offer_min"] = min(buyer["offer_min"], lo)
+        buyer["offer_max"] = max(buyer["offer_max"], hi)
         buyer["variants"] += 1
     buyers_out = sorted(buyers.values(), key=lambda buyer: (-buyer["offer_max"], -buyer["offer_min"], buyer["name"]))
 

@@ -7,13 +7,23 @@
 import re
 
 from meta_update import _call_parts, _const_args, _expr_ints, _int, _plain, _text
+from .tablekit import attr_check_rate, interact_attr_level
 
 _OP_NAMES = {">=", ">", "<=", "<", "==", "!=",
              "大于等于", "大于", "小于等于", "小于", "等于"}
+_OP_SYMBOLS = {">=": "≥", ">": ">", "<=": "≤", "<": "<", "==": "=", "!=": "≠",
+               "大于等于": "≥", "大于": ">", "小于等于": "≤", "小于": "<", "等于": "=",
+               "≥": "≥", "≤": "≤", "≠": "≠", "=": "="}
 _LOGIC_AND = {"&&", "且", "and"}
 _LOGIC_OR = {"||", "或", "or"}
 _NOT = {"!", "非", "not"}
 _SELF_STATES = {"任务提交", "任务持有", "任务接取", "任务进行中"}
+
+
+def _cmp_ok(op, cur, need):
+    symbol = _OP_SYMBOLS.get(op, op or ">=")
+    return {">=": cur >= need, ">": cur > need, "≤": cur <= need, "<": cur < need,
+            "=": cur == need, "≠": cur != need}.get(symbol)
 
 
 def _unwrap(node):
@@ -23,36 +33,50 @@ def _unwrap(node):
 
 
 def _left_key(node):
-    """解析「玩家.境界」这类索引表达式，返回 (拥有者, 字段)。"""
-    node = _unwrap(node)
-    if not isinstance(node, dict):
-        return "", ""
-    owner = ""
-    target = node.get("target")
-    if isinstance(target, list) and len(target) > 1 and isinstance(target[1], dict):
-        owner = str(target[1].get("name") or "")
-    key = ""
-    index = node.get("index")
-    if isinstance(index, list) and len(index) > 1 and isinstance(index[1], dict):
-        key = str(index[1].get("value") or "")
-    return owner, key
+    """解析「玩家.境界」「玩家.探索属性等级(id)」左值，兼容 list/dict 与嵌套 target 形态。"""
+    raw = node
+    if isinstance(raw, (list, tuple)) and len(raw) == 2 and raw[0] == "index" and isinstance(raw[1], dict):
+        raw = raw[1]
+    if isinstance(raw, dict) and raw.get("index") is not None and raw.get("func") is None:
+        target = raw.get("target")
+        owner = ""
+        if isinstance(target, list) and len(target) > 1 and isinstance(target[1], dict):
+            owner = str(target[1].get("name") or "")
+        elif isinstance(target, dict):
+            owner = str(target.get("name") or "")
+        idx = raw.get("index")
+        if isinstance(idx, list) and len(idx) > 1 and isinstance(idx[1], dict):
+            key = idx[1].get("value")
+        elif isinstance(idx, dict):
+            key = idx.get("value")
+        else:
+            key = idx if isinstance(idx, str) else ""
+        if key:
+            return owner, str(key)
+    name, index, _args = _call_parts(node)
+    if index:
+        return str(name or ""), str(index)
+    return "", ""
 
 
 def _layer_local(ctx, layer_id):
-    """层数显示用“本境界第几层”，不暴露表里的全局 id（筑基 9 层，而不是第 29 层）。"""
-    value = (ctx.get("layer_local") or {}).get(str(layer_id))
-    return value or layer_id
+    """层数显示用“本境界第几层”；查不到映射时返回 None，不拿全局层 id 冒充层数。"""
+    return (ctx.get("layer_local") or {}).get(str(layer_id))
 
 
 def _layer_label(ctx, layer_id):
     name = (ctx.get("layer_phases") or {}).get(str(layer_id))
+    local = _layer_local(ctx, layer_id)
+    if name and local is not None:
+        return "「%s」（第 %s 层）" % (name, local)
     if name:
-        return "「%s」（第 %s 层）" % (name, _layer_local(ctx, layer_id))
-    return "第 %s 层" % _layer_local(ctx, layer_id)
+        return "「%s」" % name
+    return ("第 %s 层" % local) if local is not None else "未识别修为层数"
 
 
 def _realm_label(ctx, realm_id):
-    return "「%s」" % ((ctx.get("realms") or {}).get(str(realm_id)) or ("境界 %s" % realm_id))
+    name = (ctx.get("realms") or {}).get(str(realm_id))
+    return "「%s」" % name if name else "未识别境界"
 
 
 _QUEST_STATE_LABELS = {1: "进行中", 2: "已完成", 3: "已提交", 5: "已放弃", 6: "待提交"}
@@ -62,12 +86,80 @@ def quest_state_label(state):
     """存档 questComponent.quests[id].state 的玩家可读状态。"""
     if state is None or _int(state, -1) < 0:
         return "未获得"
-    return _QUEST_STATE_LABELS.get(_int(state), "状态 %s" % state)
+    return _QUEST_STATE_LABELS.get(_int(state), "未识别状态")
 
 
 def _quest_name(ctx, quest_id):
     names = ctx.get("quest_names") or {}
-    return names.get(quest_id) or names.get(str(quest_id)) or ("任务 %s" % quest_id)
+    return names.get(quest_id) or names.get(str(quest_id)) or "未识别任务"
+
+
+def _attr_name(ctx, attr_id):
+    info = (ctx.get("attrs") or {}).get(str(attr_id))
+    if isinstance(info, dict) and info.get("name"):
+        return str(info["name"])
+    if isinstance(info, str) and info:
+        return info
+    names = ctx.get("attr_names") or {}
+    return names.get(str(attr_id)) or names.get(attr_id) or "未识别属性"
+
+
+def _attr_level_in_ctx(ctx, attr_id):
+    info = (ctx.get("attrs") or {}).get(str(attr_id))
+    if isinstance(info, dict) and info.get("level") is not None:
+        return _int(info.get("level"))
+    raw_exp = ctx.get("attr_exp")
+    if raw_exp is None:
+        raw_exp = ctx.get("interact_attributes")
+    exp = None
+    if isinstance(raw_exp, dict):
+        exp = raw_exp.get(str(attr_id), raw_exp.get(attr_id))
+    if exp is None and isinstance(info, dict):
+        exp = info.get("exp")
+    levels_map = ctx.get("attr_levels") or {}
+    levels = levels_map.get(str(attr_id)) or levels_map.get(attr_id)
+    if exp is None or not levels:
+        return None
+    level, _next = interact_attr_level(
+        levels, exp, (ctx.get("attr_level_realms") or {}).get(str(attr_id)), ctx.get("realm") or 0)
+    return level
+
+
+def _attr_left_info(ctx, left_node):
+    """从比较式左值取 (attr_id, 属性名)；非探索属性左值返回 (0, '')。"""
+    _owner, key = _left_key(left_node)
+    if key not in ("探索属性等级", "属性等级"):
+        return 0, ""
+    vals = _const_args(_call_parts(left_node)[2]) or _expr_ints(left_node)
+    attr_id = _int(vals[0]) if vals else 0
+    return attr_id, (_attr_name(ctx, attr_id) if attr_id else "未识别属性")
+
+
+def _attr_check_cached(ctx, attr_id, need):
+    raw = ctx.get("attr_checks")
+    if not isinstance(raw, dict):
+        return None
+    records = raw.get("records") or raw.get("Records")
+    if records is None:
+        records = raw
+    if not isinstance(records, dict):
+        return None
+    space_id = ctx.get("space_id")
+    found = []
+    for key, rec in records.items():
+        if not isinstance(rec, dict):
+            continue
+        r_attr = _int(rec.get("attrId", rec.get("attr_id")), -1)
+        r_need = _int(rec.get("requireLevel", rec.get("require_level")), -1)
+        ok = rec.get("ok", rec.get("Ok", rec.get("success")))
+        if r_attr != attr_id or r_need != need or ok is None:
+            continue
+        if space_id and str(key).startswith("G:") and str(key) != "G:%s:%s:%s" % (space_id, attr_id, need):
+            continue
+        found.append(bool(ok))
+    if found and all(v == found[0] for v in found):
+        return found[0]
+    return None
 
 
 def _merge_quest_pending(parts):
@@ -238,18 +330,34 @@ def gate_text(node, ctx, self_id=0):
         return ("不满足：%s" % text) if text else ""
     op = call if call in _OP_NAMES else (index if index in _OP_NAMES else "")
     values = _const_args(args)
+    if "检定探索属性等级" in (call, index) and len(values) >= 2:
+        attr_id, need_level = _int(values[0]), _int(values[-1])
+        name = _attr_name(ctx, attr_id)
+        level = _attr_level_in_ctx(ctx, attr_id)
+        if level is not None:
+            rate = attr_check_rate(level, need_level, ctx.get("attr_check"))
+            return "%s检定（要求 Lv%s，成功率 %s%%）" % (name, need_level, rate)
+        return "%s检定（要求 Lv%s）" % (name, need_level)
     if op and len(args) >= 2:
         left = _left_key(args[0])
+        symbol = _OP_SYMBOLS.get(op, op)
         value = values[-1] if values else None
         if left[0] == "玩家" and left[1] in ("境界", "修炼阶段") and value is not None:
-            return "境界达到%s" % _realm_label(ctx, value)
+            if symbol == "≥":
+                return "境界达到%s" % _realm_label(ctx, value)
+            return "境界 %s %s" % (symbol, _realm_label(ctx, value))
         if left[0] == "玩家" and left[1] in ("达到修炼层数", "修炼层数") and value is not None:
-            return "修为达到%s" % _layer_label(ctx, value)
+            if symbol == "≥":
+                return "修为达到%s" % _layer_label(ctx, value)
+            return "修为 %s %s" % (symbol, _layer_label(ctx, value))
+        attr_id, attr_label = _attr_left_info(ctx, args[0])
+        if attr_id and value is not None:
+            return "%s等级 %s %s" % (attr_label, symbol, value)
         if left[0] == "玩家" and left[1] == "宗门" and value is not None:
-            name = (ctx.get("sects") or {}).get(str(_int(value))) or value
+            name = (ctx.get("sects") or {}).get(str(_int(value))) or "未识别宗门"
             return "加入「%s」" % name
         if left[1] == "灵石" and value is not None:
-            return "灵石 %s %s" % (op.replace(">=", "≥").replace("<=", "≤"), value)
+            return "灵石 %s %s" % (symbol, value)
         if not left[1]:
             return ""
     player_key = index if call == "玩家" else (call if index == "玩家" else "")
@@ -393,17 +501,26 @@ def collect(node, ctx, self_id=0):
         return {"kind": "not", "part": part}
     op = call if call in _OP_NAMES else (index if index in _OP_NAMES else "")
     values = _const_args(args)
+    if "检定探索属性等级" in (call, index) and len(values) >= 2:
+        attr_id, need_level = _int(values[0]), _int(values[-1])
+        return {"kind": "attr_check", "attr": attr_id, "need": need_level,
+                "text": gate_text(node, ctx, self_id)}
     if op and len(args) >= 2:
         left = _left_key(args[0])
         value = values[-1] if values else None
+        symbol = _OP_SYMBOLS.get(op, op)
         if left[0] == "玩家" and left[1] in ("境界", "修炼阶段") and value is not None:
-            return {"kind": "realm", "need": _int(value)}
+            return {"kind": "realm", "need": _int(value), "op": symbol}
         if left[0] == "玩家" and left[1] in ("达到修炼层数", "修炼层数") and value is not None:
-            return {"kind": "layer", "need": _int(value)}
+            return {"kind": "layer", "need": _int(value), "op": symbol}
+        attr_id, attr_label = _attr_left_info(ctx, args[0])
+        if attr_id and value is not None:
+            text = "%s等级 %s %s" % (attr_label, symbol, value)
+            return {"kind": "attr", "attr": attr_id, "need": _int(value), "op": symbol, "text": text}
         if left[0] == "玩家" and left[1] == "宗门" and value is not None:
             return {"kind": "sect", "need": _int(value)}
         if left[1] == "灵石" and value is not None:
-            return {"kind": "money", "need": _int(value)}
+            return {"kind": "money", "need": _int(value), "op": symbol}
         if left[1] == "当前场景Id" or left[0] == "当前场景":
             return None  # 地点，不是开启门槛
         if left[0] == "玩家" and not left[1]:
@@ -498,34 +615,67 @@ def evaluate(tree, ctx):
     if kind == "realm":
         need = _int(tree.get("need"))
         cur = _int(ctx.get("realm"))
-        name = (ctx.get("realms") or {}).get(str(need)) or need
-        cur_name = (ctx.get("realms") or {}).get(str(cur)) or ("境界 %s" % cur)
-        return ("pass" if cur >= need else "fail"), [
-            {"text": "境界达到「%s」" % name, "cur": cur, "cur_label": cur_name,
-             "need": need, "ok": cur >= need}]
+        ok = _cmp_ok(tree.get("op"), cur, need)
+        name = (ctx.get("realms") or {}).get(str(need)) or "未识别境界"
+        cur_name = (ctx.get("realms") or {}).get(str(cur)) or "未识别境界"
+        text = ("境界达到「%s」" % name) if (tree.get("op") or "≥") == "≥" else ("境界 %s %s" % (_OP_SYMBOLS.get(tree.get("op"), tree.get("op")), name))
+        return ("pass" if ok else "fail"), [
+            {"text": text, "cur": cur, "cur_label": cur_name,
+             "need": need, "ok": ok}]
     if kind == "layer":
         need = _int(tree.get("need"))
         cur = _int(ctx.get("layer"))
-        name = (ctx.get("layer_phases") or {}).get(str(need)) or ""
-        local = _layer_local(ctx, need)
-        label = ("「%s」（第 %s 层）" % (name, local)) if name else ("第 %s 层" % local)
-        cur_name = (ctx.get("layer_phases") or {}).get(str(cur)) or ("第 %s 层" % _layer_local(ctx, cur))
-        return ("pass" if cur >= need else "fail"), [
-            {"text": "修为达到%s" % label,
-             "cur": cur, "cur_label": cur_name, "need": need, "ok": cur >= need}]
+        ok = _cmp_ok(tree.get("op"), cur, need)
+        label = _layer_label(ctx, need)
+        cur_name = (ctx.get("layer_phases") or {}).get(str(cur)) or _layer_label(ctx, cur)
+        text = ("修为达到%s" % label) if (tree.get("op") or "≥") == "≥" else ("修为 %s %s" % (_OP_SYMBOLS.get(tree.get("op"), tree.get("op")), label))
+        return ("pass" if ok else "fail"), [
+            {"text": text,
+             "cur": cur, "cur_label": cur_name, "need": need, "ok": ok}]
     if kind == "sect":
         need = _int(tree.get("need"))
         cur = _int(ctx.get("sect_id"))
-        name = (ctx.get("sects") or {}).get(str(need)) or need
+        name = (ctx.get("sects") or {}).get(str(need)) or "未识别宗门"
         ok = cur == need
         return ("pass" if ok else "fail"), [
-            {"text": "加入「%s」" % name, "cur": cur or "未加入宗门",
+            {"text": "加入「%s」" % name, "cur": (ctx.get("sects") or {}).get(str(cur)) or "未加入宗门",
              "need": name, "ok": ok}]
     if kind == "money":
         need = _int(tree.get("need"))
         cur = _int(ctx.get("money"))
-        return ("pass" if cur >= need else "fail"), [
-            {"text": "灵石 ≥ %s" % need, "cur": cur, "need": need, "ok": cur >= need}]
+        ok = _cmp_ok(tree.get("op"), cur, need)
+        symbol = _OP_SYMBOLS.get(tree.get("op") or ">=", "≥")
+        return ("pass" if ok else "fail"), [
+            {"text": "灵石 %s %s" % (symbol, need), "cur": cur, "need": need, "ok": ok}]
+    if kind == "attr":
+        attr_id = _int(tree.get("attr"))
+        need = _int(tree.get("need"))
+        level = _attr_level_in_ctx(ctx, attr_id)
+        symbol = _OP_SYMBOLS.get(tree.get("op") or ">=", "≥")
+        live_text = "%s等级 %s %s" % (_attr_name(ctx, attr_id), symbol, need)
+        text = live_text if "未识别属性" not in live_text else (tree.get("text") or live_text)
+        if level is None:
+            return "unknown", [{"text": text, "ok": None}]
+        ok = _cmp_ok(tree.get("op"), level, need)
+        return ("pass" if ok else "fail"), [
+            {"text": text, "cur": level, "cur_label": "Lv%s" % level,
+             "need": need, "ok": ok}]
+    if kind == "attr_check":
+        attr_id = _int(tree.get("attr"))
+        need = _int(tree.get("need"))
+        name = _attr_name(ctx, attr_id)
+        level = _attr_level_in_ctx(ctx, attr_id)
+        if level is None:
+            return "unknown", [{"text": tree.get("text") or ("%s检定" % name), "ok": None}]
+        rate = attr_check_rate(level, need, ctx.get("attr_check"))
+        cached = _attr_check_cached(ctx, attr_id, need)
+        if cached is not None:
+            ok = cached
+            text = "%s检定（已检定：%s，要求 Lv%s）" % (name, "成功" if ok else "失败", need)
+            return ("pass" if ok else "fail"), [
+                {"text": text, "cur": level, "need": need, "rate": rate, "ok": ok}]
+        text = "%s检定（要求 Lv%s，当前 Lv%s，成功率 %s%%）" % (name, need, level, rate)
+        return "unknown", [{"text": text, "cur": level, "need": need, "rate": rate, "ok": None}]
     if kind == "quest":
         quest_id = _int(tree.get("quest"))
         quests = ctx.get("quests") or {}

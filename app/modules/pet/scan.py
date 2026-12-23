@@ -9,7 +9,7 @@ import re
 from meta_update import _int
 from app.game_data.inventory import bag_slots, item_id
 
-SNAPSHOT_SCHEMA = 3
+SNAPSHOT_SCHEMA = 4
 
 # BattlePetPerks.ApplyValue 的累加/取最大规则（kind 6 BeastMightTier 取 Math.Max，其余累加）
 _PERK_MAX_KINDS = ("beast_might",)
@@ -37,6 +37,9 @@ def _bag_counts(bag):
     entries = bag.get("items") if isinstance(bag, dict) else bag
     for key, val in bag_slots(entries):
         if isinstance(val, dict):
+            # BagModel.HasConsumableItem 跳过 IsEquipped 为 true 的物品格
+            if val.get("is_equipped"):
+                continue
             iid = item_id(val, key)
             cnt = val.get("count", val.get("num"))
             cnt = _as_int(cnt, 1) if cnt is not None else 1
@@ -110,15 +113,16 @@ def _cultivation_costs(stage, reduction_pct):
     """复刻 PetStage.GetCultivationCosts(reductionPercent, waiveBreakthrough=False)。
 
     凝华露（material）按减免百分比向上取整且至少 1；突破材料（breakthroughMaterial）不减；
-    两者相同时合并数量。配置数量非正时返回 None（游戏视为不可培养）。
+    两者相同时合并数量。配置数量非正或 passiveA==passiveB 时返回 None（游戏视为不可培养）。
     """
     material = _as_int(stage.get("material"))
     mat_count = _as_int(stage.get("material_count"))
     break_item = _as_int(stage.get("break_item"))
     break_count = _as_int(stage.get("break_count"))
+    pa, pb = _as_int(stage.get("pa")), _as_int(stage.get("pb"))
     if material <= 0 or mat_count <= 0 or break_item <= 0 or break_count <= 0:
         return None
-    if _as_int(stage.get("pa")) <= 0 or _as_int(stage.get("pb")) <= 0:
+    if pa <= 0 or pb <= 0 or pa == pb:
         return None
     pct = max(0, min(100, _as_int(reduction_pct)))
     reduced_mat = max(1, (mat_count * (100 - pct) + 99) // 100)
@@ -135,6 +139,8 @@ def _passive_slots(meta, pet_cfg, owned, rank, passives, pending_rank, grade_fac
     stages = pet_cfg.get("stages") or {}
     max_stage = _as_int(meta.get("max_stage_rank"), 3)
     texts = meta.get("texts") or {}
+    # PetProfileExtrasViewModel 传 pet.Rank 给 PetProfileSkill（非槽位 rank），用于非 PetRealm_ 被动的 RealmSkillFactor
+    pet_rank_factor = float(((meta.get("ranks") or {}).get(str(rank)) or {}).get("factor", 1.0))
     out = []
     for r in sorted(_as_int(k) for k in stages if _as_int(k) >= 1):
         if r > max(max_stage, 3):
@@ -145,7 +151,7 @@ def _passive_slots(meta, pet_cfg, owned, rank, passives, pending_rank, grade_fac
             continue
         r_info = (meta.get("ranks") or {}).get(str(r)) or {}
         rank_name = r_info.get("name") or "未识别等阶"
-        rank_factor = float(r_info.get("factor", 1.0))
+        rank_factor = pet_rank_factor
         unlocked = bool(owned and r <= rank and r <= len(passives))
         chosen = passives[r - 1] if (unlocked and 0 <= r - 1 < len(passives)) else 0
         if chosen <= 0 and r <= _as_int(pet_cfg.get("initial_rank")):
@@ -352,7 +358,8 @@ def _build_acquisition(meta, c_item, pre, player_ctx, quests_sv):
         for d in (pre or {}).get("demand", []):
             if not can_demand_item or cost <= 0:
                 continue
-            layer_ok = (player_layer_id >= req_layer) if req_layer > 0 else True
+            # NpcItemDemandTool.CheckItemDemand：required_cultivation 必须 > 0 且 playerLayerId >= required_cultivation
+            layer_ok = bool(req_layer > 0 and player_layer_id >= req_layer)
             intimacy = _as_int(d.get("intimacy"), 0)
             max_int = _as_int(d.get("max_intimacy"), 0)
             if max_int <= 0:
@@ -598,7 +605,7 @@ def scan(obj, meta, state=None):
             if _as_int(rec.get("worldStatus")) == 2 or cfg_id in pet_ids:
                 continue
             bag = rec.get("bag") if isinstance(rec.get("bag"), dict) else {}
-            entries = bag.get("items") if isinstance(bag.get("items"), list) else []
+            entries = bag.get("items")
             where = _space_label_of(rec)
             npc_name = (meta.get("npc_names") or {}).get(str(cfg_id)) or "未识别角色"
             npc_totals = {}
@@ -619,11 +626,11 @@ def scan(obj, meta, state=None):
             if npc_max_int <= 0:
                 npc_max_int = initial_max_int
 
-            for e in entries:
-                val = e[1] if isinstance(e, (list, tuple)) and len(e) >= 2 else e
+            for e_key, e_val in bag_slots(entries):
+                val = e_val
                 if not isinstance(val, dict):
                     continue
-                iid = _as_int(val.get("item_id", val.get("itemId")))
+                iid = _as_int(item_id(val, e_key))
                 if iid not in contract_items_needed:
                     continue
                 cnt = _as_int(val.get("count"), 1)
@@ -719,8 +726,12 @@ def scan(obj, meta, state=None):
         pending_rank = _pending_rank(pet_cfg, rank, passives) if owned else 0
         is_max_open = bool(owned and rank >= max_open_rank)
         npc_rec = npc_by_cfg.get(nid)
-        gone = bool(npc_rec and _as_int(npc_rec.get("worldStatus")) == 2)
-        present = bool(npc_rec and not gone)
+        world_status = _as_int(npc_rec.get("worldStatus"), 0) if npc_rec else None
+        # WorldEntityStatus: Active=0, NotActivated=1（尚未登场）, Retired=2（退隐/寿终）；
+        # NpcModel.get_IsWorldActive 要求 WorldStatus==0，PetEncounterService.Owns 还要求 IsWorldActive。
+        gone = bool(npc_rec and world_status == 2)
+        present = bool(npc_rec and world_status == 0)
+        not_activated = bool(npc_rec and world_status == 1)
         cur_loc = _space_label_of(npc_rec)
         init_locs = pet_cfg.get("init_spaces") or []
         location = cur_loc or (init_locs[0] if init_locs else "")
@@ -730,8 +741,12 @@ def scan(obj, meta, state=None):
         bonds = battle_pets.get("bonds") if isinstance(battle_pets.get("bonds"), dict) else {}
         b_rec = bonds.get(str(nid)) or bonds.get(nid)
         last_touch_month = _as_int(b_rec.get("touch_month"), None) if isinstance(b_rec, dict) and b_rec.get("touch_month") is not None else None
-        if gone or not present:
+        if gone:
             can_touch, touch_label = False, "已不在当前世界"
+        elif not_activated:
+            can_touch, touch_label = False, "尚未登场"
+        elif not present:
+            can_touch, touch_label = False, "当前未在世界激活"
         elif not feature_unlocked:
             can_touch, touch_label = False, "功能未开启"
         elif touch_months <= 0 or touch_gain <= 0:
@@ -743,7 +758,8 @@ def scan(obj, meta, state=None):
         elif (abs_month - last_touch_month) >= touch_months:
             can_touch, touch_label = True, "本月可抚摸"
         else:
-            can_touch, touch_label = False, "冷却中（下个月可摸）"
+            rem_m = max(1, touch_months - (abs_month - last_touch_month))
+            can_touch, touch_label = False, ("冷却中（下个月可摸）" if touch_months <= 1 else "冷却中（还需 %d 个月）" % rem_m)
 
         # 结契状态（EvaluateContract + ContractItemCount）
         c_item = _as_int(pet_cfg.get("contract_item"))
@@ -799,24 +815,21 @@ def scan(obj, meta, state=None):
             if pending_rank > 0:
                 next_info["state"] = "choose_first"
                 next_info["label"] = "需先完成已突破阶段的被动领悟（选完后才能继续培养）"
-                ref_stage = nxt_stage if (nxt_stage and rank < max_open_rank) else (pet_cfg.get("stages") or {}).get(str(pending_rank))
-                ref_costs = _cultivation_costs(ref_stage, perks["cult_cost_reduction"]) if ref_stage else None
-                if ref_costs:
-                    for c in ref_costs:
-                        c["name"] = _item_name(meta, c["item"])
-                        c["have"] = bag_counts.get(c["item"], 0)
-                        c["enough"] = c["have"] >= c["need"]
-                    next_info["costs"] = ref_costs
             elif rank >= max_open_rank:
                 next_info["state"] = "max"
-                max_rname = rank_names.get(str(max_open_rank)) or rank_name
-                if max_open_rank < max_stage_rank and not nascent_unlocked:
-                    ev_name = rank_names.get(str(evolved_rank)) or ""
-                    extra = ("（%s突破暂未开放）" % ev_name) if ev_name else ""
-                    next_info["label"] = "当前版本最高等阶：%s%s" % (max_rname, extra)
-                else:
+                if rank > max_open_rank or rank >= max_stage_rank:
+                    # 存档等阶已超过当前版本开放上限（如 GM/旧档）或已达最高配置阶时按自身等阶报满阶
                     next_info["label"] = (meta.get("texts") or {}).get("max_rank_text") or "已达最高等阶"
-                next_info["to_rank_name"] = max_rname
+                    next_info["to_rank_name"] = rank_name
+                else:
+                    max_rname = rank_names.get(str(max_open_rank)) or rank_name
+                    if max_open_rank < max_stage_rank and not nascent_unlocked:
+                        ev_name = rank_names.get(str(evolved_rank)) or ""
+                        extra = ("（%s突破暂未开放）" % ev_name) if ev_name else ""
+                        next_info["label"] = "当前版本最高等阶：%s%s" % (max_rname, extra)
+                    else:
+                        next_info["label"] = (meta.get("texts") or {}).get("max_rank_text") or "已达最高等阶"
+                    next_info["to_rank_name"] = max_rname
             else:
                 if next_rank == evolved_rank and not nascent_unlocked:
                     next_info["state"] = "locked"
@@ -860,7 +873,8 @@ def scan(obj, meta, state=None):
             "owned": owned, "deployed": nid in deployed_set,
             "rank": rank, "rank_name": rank_name or "未识别等阶", "is_max_open": is_max_open,
             "pending_rank": pending_rank,
-            "present": present, "gone": gone, "location": location, "cur_location": cur_loc,
+            "present": present, "gone": gone, "not_activated": not_activated,
+            "world_status": world_status, "location": location, "cur_location": cur_loc,
             "init_spaces": init_locs, "intimacy": intimacy,
             "contract": contract_info,
             "slots": slots, "active": active_view, "next_active": next_active_view,
@@ -889,13 +903,10 @@ def scan(obj, meta, state=None):
 
     owned_list.sort(key=_owned_sort_key)
 
-    # 结契图鉴列表顺序：可直接结契 > 信物不足但未结契 > 已结契，同组按档位（SSR/SR/S）与初始等阶
-    grade_order = {"3": 3, "2": 2, "1": 1}
-
+    # 结契图鉴列表顺序：可直接结契 > 信物不足但未结契 > 已结契，同组按品质数值与初始等阶（动态字段，不写死档位表）
     def _dex_sort_key(st):
         pri = {"ready": 0, "missing": 1, "locked": 2, "invalid": 3, "owned": 4}.get(st["contract"]["state"], 5)
-        g_score = grade_order.get(str(st.get("grade")), 0)
-        return (pri, -g_score, -_as_int(st.get("quality")), -_as_int(st.get("initial_rank")), st.get("name") or "")
+        return (pri, -_as_int(st.get("quality")), -_as_int(st.get("initial_rank")), st.get("name") or "")
 
     dex_list = sorted(all_list, key=_dex_sort_key)
     contractible_now = sum(1 for st in all_list if not st["owned"] and st["contract"]["state"] == "ready")
@@ -913,20 +924,25 @@ def scan(obj, meta, state=None):
         "upgrade_ready_count": len(ready_breakthroughs),
     }
 
-    # 过滤主表 list 返回状态精简副本（避免重复带大字段，详情全部从 states 取）
-    def _brief(st):
-        return {
-            "id": st["id"], "name": st["name"], "owned": st["owned"], "deployed": st["deployed"],
-            "grade_label": st["grade_label"], "grade": st["grade"], "element": st["element"],
-            "element_name": st["element_name"], "rank": st["rank"], "rank_name": st["rank_name"],
-            "is_max_open": st["is_max_open"], "pending_rank": st["pending_rank"],
-            "next": st["next"], "contract": st["contract"], "touch": st["touch"],
-            "location": st["location"], "quality_name": st["quality_name"], "species_name": st["species_name"],
-            "intimacy": st["intimacy"],
-        }
+    # 旧内置快照（schema<4）曾把派遣 who 词条 must 写死为 True；兼容降级为 False（当前配置 needWhoMust 全 false），
+    # 新快照按 needWhoMust 配置原值，重建快照后精确到每行。
+    out_meta = meta
+    if _as_int(meta.get("schema"), 0) < 4 and isinstance(meta.get("dispatch"), dict):
+        disp = dict(meta["dispatch"])
+        disp_rows = []
+        for dr in (meta["dispatch"].get("rows") or []):
+            if isinstance(dr, dict):
+                dr2 = dict(dr)
+                dr2["needs"] = [dict(nd, must=False) if isinstance(nd, dict) and nd.get("type") == "who"
+                                else nd for nd in (dr.get("needs") or [])]
+                disp_rows.append(dr2)
+            else:
+                disp_rows.append(dr)
+        disp["rows"] = disp_rows
+        out_meta = dict(meta, dispatch=disp)
 
     return {
-        "meta": meta,
+        "meta": out_meta,
         "talent_nodes": talent_nodes_meta,
         "spirit_point_remain": _as_int(talent_state.get("spirit_point_remain"), 0),
         "perks": perks,
@@ -946,7 +962,6 @@ def scan(obj, meta, state=None):
         "owned_order": [st["id"] for st in owned_list],
         "dex_order": [st["id"] for st in dex_list],
         "all_order": [st["id"] for st in all_list],
-        "briefs": {str(st["id"]): _brief(st) for st in all_list},
         "states": states,
         "alerts": {
             "pending_choices": pending_choices,

@@ -7,7 +7,7 @@ from .scan import enrich, meta, post, prepare, scan, summary
 
 KEY, LABEL = "forge", "炼器"
 KEY, LABEL_EN = "forge", "Forging"
-ORDER, SELECT, SCHEMA = 85, "latest", 22  # 模块自有缓存版本，改数据结构时只递增这里
+ORDER, SELECT, SCHEMA = 85, "latest", 23  # 模块自有缓存版本，改数据结构时只递增这里
 SNAPSHOT = "forge_meta.json"
 TABLES = frozenset({
     "tbalchemyprototype", "tbalchemymaterial", "tbalchemylayout", "tbalchemylevel",

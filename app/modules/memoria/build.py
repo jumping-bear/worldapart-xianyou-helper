@@ -141,14 +141,12 @@ def _shooting_quests(tables, quest_rows):
 
 
 def _shooting_entries(tables):
-    """NPC 互动菜单里的「留影石」入口：{shooting_id: row}。"""
+    """NPC 互动菜单里的留影石入口（interactGameType=1 MAKEUP_PHOTO）：{shooting_id: row}。"""
     result = {}
     for row in _rows(tables.get("tbnpcinteractgameentry")):
         if not isinstance(row, dict):
             continue
         if _int(row.get("interactGameType")) != 1:  # MAKEUP_PHOTO
-            continue
-        if _clean(row.get("interactButtonName")) != "留影石":
             continue
         shooting_id = _int(row.get("interactGameParam"))
         if shooting_id:
@@ -160,7 +158,7 @@ def _shooting_unlock(entry_row, quest_info, npc_id, entry_by_npc_sub, shooting_t
     """单段留影的解锁条件：互动入口、前置段、好感、精力、支线。"""
     result = {
         "entry": bool(entry_row), "sub": 0, "dep": 0, "after": "",
-        "intimacy": 0, "stamina": 0, "quality": "", "tag": "",
+        "intimacy": 0, "stamina": 0, "max_success": 0, "quality": "", "tag": "",
         "quest": 0, "quest_name": "", "reachable": False, "note": "",
     }
     if entry_row:
@@ -168,6 +166,7 @@ def _shooting_unlock(entry_row, quest_info, npc_id, entry_by_npc_sub, shooting_t
             "sub": _int(entry_row.get("subId")),
             "dep": _int(entry_row.get("dependsSubId")),
             "intimacy": _int(entry_row.get("UnlockIntimacy")),
+            "max_success": _int(entry_row.get("maxSuccessCount"), 0),
             "stamina": _int(entry_row.get("costStamina")),
             "quality": _clean(entry_row.get("rewardDesc")),
             "tag": _clean(entry_row.get("stateTagName")),
@@ -313,6 +312,12 @@ def _quest_cg_meta(tables):
             "dlg_only": bool((not quest_id) and _int(node.get("unlock_dialogue_id"), 0)),
         }
 
+    def ordered_nodes(rows):
+        # 按条目 sort 排序，游戏更新在表尾追加节点时主干/分支展示仍保持剧情顺序
+        return sorted(rows, key=lambda r: (
+            _int((raw_entries.get(_int(r.get("entry_id"), 0)) or {}).get("sort"), 0),
+            _int(r.get("entry_id"), 0)))
+
     chains, seen_chain_ids = [], set()
     for row in chain_rows:
         cid = _int(row.get("id"), 0)
@@ -324,7 +329,7 @@ def _quest_cg_meta(tables):
             "npc": _int(row.get("npc_id"), 0) or 0,
             "sort": _int(row.get("sort"), 0) or 0,
             "terminal_quest": _int(row.get("terminal_quest_id"), 0) or 0,
-            "nodes": [build_node(node) for node in nodes_by_chain.get(cid, [])],
+            "nodes": [build_node(node) for node in ordered_nodes(nodes_by_chain.get(cid, []))],
         })
     # 配置若出现未挂在 tbmemoriaquestcgchain 的节点，也不静默丢弃
     for cid, rows in sorted(nodes_by_chain.items()):
@@ -332,7 +337,7 @@ def _quest_cg_meta(tables):
             continue
         chains.append({
             "id": cid, "title": "未识别篇章", "sub_group": 0, "npc": 0, "sort": 0,
-            "terminal_quest": 0, "nodes": [build_node(node) for node in rows],
+            "terminal_quest": 0, "nodes": [build_node(node) for node in ordered_nodes(rows)],
         })
 
     return {"labels": labels, "chains": chains}

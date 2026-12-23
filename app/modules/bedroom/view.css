@@ -1,16 +1,50 @@
-/* 仙居楼互动：仙友头像列。 */
-.bedwho{display:flex;align-items:center;gap:9px}
-.bed-avatar{width:36px;height:36px;border-radius:50%;background:var(--accent-bg);border:1px solid var(--ok-border);color:var(--ok-pale);display:inline-flex;align-items:center;justify-content:center;font-size:15px;font-weight:600;flex:none;position:relative;overflow:hidden}
-.bed-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
-.bed-avatar.has-img{background:var(--surface-alt)}
-/* 6 段进度块：实心＝已获得，空心＝还缺 */
-.bed-controls{margin:0 0 12px}
-.bseg{width:16px;height:16px;border-radius:6px;display:inline-block;background:transparent;border:1px solid var(--info-border)}
-.bseg.on{background:var(--ok-solid);border-color:var(--ok)}
-.bseg.miss{background:var(--surface-soft);border-color:var(--btn-border)}
-.part .pl em{font-style:normal;color:var(--text-faint);font-size:11px;margin-left:6px}
-tr.full-row td:first-child{box-shadow:inset 2px 0 0 var(--ok-solid)}
+/* 仙居楼互动：仅作用于本模块面板 #bedroom，避免污染共享类。 */
+#bedroom .bed-ach{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 14px;margin:0 0 10px}
+#bedroom .bed-ach-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}
+#bedroom .bed-ach-title{font-size:13px;font-weight:600;color:var(--text-soft);white-space:nowrap}
+#bedroom .bed-ach-stats{display:flex;align-items:baseline;gap:8px 16px;flex-wrap:wrap;font-size:12px;color:var(--text-muted)}
+#bedroom .bed-stat-main{font-size:20px;font-weight:600;color:var(--text)}
+#bedroom .bed-stat-main small{font-size:12px;font-weight:400;color:var(--text-muted)}
+#bedroom .bed-goals{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:8px}
+#bedroom .bed-goal{border:1px solid var(--border);border-radius:8px;padding:5px 9px;background:var(--surface-alt)}
+#bedroom .bed-goal.on{border-color:var(--ok-border)}
+#bedroom .bed-goal-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px}
+#bedroom .bed-goal-name{font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bedroom .bed-goal-val{color:var(--text-muted);font-size:11px;white-space:nowrap}
+#bedroom .bed-goal.on .bed-goal-val{color:var(--ok)}
+#bedroom .bed-goal-bar{height:3px;border-radius:3px;background:var(--border);overflow:hidden;margin-top:5px}
+#bedroom .bed-goal-bar i{display:block;height:100%;background:var(--ok-solid)}
+#bedroom .bed-goal-desc{font-size:11px;color:var(--text-faint);margin-top:6px;line-height:1.5}
 
-/* 三列固定宽度：不同仙友的部位名不一样（脸/腰/足 vs 脸/足/腿），固定列位才不会一列一列歪。 */
-tr.row .parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 18px}
-.part .pl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bedroom .bed-controls{display:flex;align-items:center;gap:7px 10px;margin:0 0 8px}
+#bedroom .bed-q{width:180px;max-width:32%;background:var(--surface-alt);border:1px solid var(--border-strong);border-radius:18px;color:var(--text);padding:5px 11px;font-size:12px;outline:none;font-family:inherit}
+#bedroom .bed-q:focus{border-color:var(--ok-border)}
+#bedroom .bed-legend{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--text-faint);margin-left:2px;white-space:nowrap}
+#bedroom .bed-legend .bseg{width:11px;height:11px;border-radius:3px;margin-left:4px}
+#bedroom .bed-count{margin-left:auto;font-size:11px;color:var(--text-faint);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+#bedroom .bed-table th{position:static}
+#bedroom .bed-who-th{width:190px}
+#bedroom .bed-prog-th{width:136px}
+#bedroom .bed-prog-td{width:136px}
+#bedroom .bed-row td{background:var(--surface-alt);padding:8px 12px;vertical-align:middle;border-radius:0}
+#bedroom .bed-row td:first-child{border-radius:10px 0 0 10px}
+#bedroom .bed-row td:last-child{border-radius:0 10px 10px 0}
+#bedroom .bed-row:hover td{background:var(--surface-soft)}
+#bedroom .bed-row.full-row td:first-child{box-shadow:inset 2px 0 0 var(--ok-solid)}
+#bedroom .bedwho{display:flex;align-items:center;gap:9px}
+#bedroom .bed-who-txt{min-width:0}
+#bedroom .bed-who-txt .who{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bedroom .bed-avatar{width:32px;height:32px;border-radius:50%;background:var(--accent-bg);border:1px solid var(--ok-border);color:var(--ok-pale);display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;flex:none;position:relative;overflow:hidden}
+#bedroom .bed-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+#bedroom .bed-avatar.has-img{background:var(--surface-alt)}
+#bedroom .bed-table .parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 16px}
+#bedroom .bed-table .part{min-width:0}
+#bedroom .bed-table .part .pl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:4px}
+#bedroom .bed-table .part .pl em{font-style:normal;color:var(--text-faint);font-size:11px;margin-left:4px}
+#bedroom .bed-table .dots{display:flex;gap:4px}
+#bedroom .bseg{width:15px;height:15px;border-radius:5px;display:inline-block;background:transparent;border:1px solid var(--info-border);flex:none}
+#bedroom .bseg.on{background:var(--ok-solid);border-color:var(--ok)}
+#bedroom .bseg.miss{background:var(--surface-soft);border-color:var(--btn-border)}
+#bedroom .tip-more{margin-top:10px}
+#bedroom .tip-more div{color:var(--text-faint)}

@@ -47,13 +47,16 @@ function heroHtml(r){
  if(cur){
   const dl=Math.max(0,N(cur.days_left));
   const finished=cur.status==='done'||cur.done_this_year;
-  main={k:T('当前节日','Current festival'),name:cur.name||T('未识别节日','Unknown festival'),play:cur.play_name||'',
+  main={k:T('当前节日','Current festival'),name:cur.name||T('未识别节日','Unknown festival'),nameRaw:!!cur.name,play:cur.play_name||'',
    sub:(finished?T('已过节','Celebrated'):T('进行中','Ongoing'))+(dl?` · ${T('活动期还剩','ends in')} ${dayWord(dl)}`:'')};
  }else if(nxt){
-  main={k:T('下一个节日','Next festival'),name:nxt.name||T('未识别节日','Unknown festival'),play:nxt.play_name||'',
+  main={k:T('下一个节日','Next festival'),name:nxt.name||T('未识别节日','Unknown festival'),nameRaw:!!nxt.name,play:nxt.play_name||'',
    sub:`${dateText(nxt.month,nxt.day)}${nxt.next_year?T('（明年）',' (next year)'):''} · ${T('还有','in')} ${dayWord(nxt.days_until)}`};
+ }else if((r.topics||[]).length){
+  main={k:T('节日','Festivals'),name:T('节日倒计时待计算','Festival countdown unavailable'),nameRaw:false,play:'',
+   sub:game.year?T('暂无可预览的节日窗口','No upcoming window'):T('未读取到有效游戏日期，无法计算倒计时','Game date unavailable; cannot compute countdown')};
  }else{
-  main={k:T('节日','Festivals'),name:T('暂无节日','No festivals'),play:'',
+  main={k:T('节日','Festivals'),name:T('暂无节日','No festivals'),nameRaw:false,play:'',
    sub:T('尚未读取到节日配置','No festival data yet')};
  }
  let houseValue=T('无','None'),houseSub=T('暂无待领奖励','No pending rewards');
@@ -73,7 +76,7 @@ function heroHtml(r){
  return `<div class="hall-summary">
   <div class="hall-stat hall-primary">
    <div class="k">${esc(main.k)}</div>
-   <div class="v"><span data-loc="raw">${esc(main.name)}</span>${main.play?`<small data-loc="raw">${esc(main.play)}</small>`:''}</div>
+   <div class="v">${main.nameRaw?`<span data-loc="raw">${esc(main.name)}</span>`:esc(main.name)}${main.play?`<small data-loc="raw">${esc(main.play)}</small>`:''}</div>
    <div class="s">${esc(main.sub)}</div>
   </div>
   <div class="hall-stat">
@@ -83,7 +86,7 @@ function heroHtml(r){
   </div>
   <div class="hall-stat">
    <div class="k">${T('洞府加成','Residence bonus')}</div>
-   <div class="v ${r.house&&r.house.name?'':'hall-muted'}"><span data-loc="raw">${esc(houseValue)}</span></div>
+   <div class="v ${r.house&&r.house.name?'':'hall-muted'}">${r.house&&r.house.name?`<span data-loc="raw">${esc(r.house.name)}</span>`:esc(houseValue)}</div>
    <div class="s">${esc(houseSub)}</div>
   </div>
  </div>`;
@@ -91,11 +94,13 @@ function heroHtml(r){
 
 function festsHtml(rows,sel){
  if(!rows.length)return `<div class="empty">${T('尚未读取到节日配置','No festival data yet')}</div>`;
- return `<div class="hall-fests" role="tablist" aria-label="${T('节日活动','Festival activities')}">`+rows.map(row=>{
+ const cols=Math.max(1,Math.min(rows.length,8));
+ return `<div class="hall-fests" style="--hall-cols:${cols}" role="tablist" aria-label="${T('节日活动','Festival activities')}">`+rows.map(row=>{
   const on=sel&&row.id===sel.id;
+  const sub=(row.play_name?`<span data-loc="raw">${esc(row.play_name)}</span> · `:'')+`${esc(dateText(row.month,row.day))} · ${esc(dayWord(row.days))}`;
   return `<button type="button" class="hall-fest${on?' on':''}" data-hall-topic="${esc(row.id)}" role="tab" aria-selected="${on?'true':'false'}">
    <span class="hall-fest-top"><span class="hall-fest-name" data-loc="raw">${esc(row.name)}</span><span class="hall-badge ${statusClass(row)}">${esc(statusLabel(row))}</span></span>
-   <span class="hall-fest-sub" title="${esc(row.play_name||'')}"><span data-loc="raw">${esc(row.play_name||'')}</span> · ${esc(dateText(row.month,row.day))} · ${esc(dayWord(row.days))}</span>
+   <span class="hall-fest-sub">${sub}</span>
   </button>`;
  }).join('')+`</div>`;
 }
@@ -198,9 +203,9 @@ function lookupHtml(t){
   const rows=items.map(it=>{
    if(isRiddle){
     const alts=(it.alts||[]).filter(x=>x&&x!==it.answer);
-    return `<div class="hall-lookup-item">
-     <div class="hall-lk-q" data-loc="raw">${esc(it.text||'')}</div>
-     <div class="hall-lk-a"><b>${T('谜底','Answer')}</b><span data-loc="raw">${esc(it.answer||'')}</span>${alts.length?`<span class="hall-lk-alt">${T('也算对','also ok')}：<span data-loc="raw">${esc(alts.join('、'))}</span></span>`:''}</div>
+   return `<div class="hall-lookup-item">
+    <div class="hall-lk-q" data-loc="raw">${esc(it.text||'')}</div>
+    <div class="hall-lk-a"><b>${T('谜底','Answer')}</b><span data-loc="raw">${esc(it.answer||'')}</span>${alts.length?`<span class="hall-lk-alt">${T('也算对','also ok')}：<span data-loc="raw">${esc(alts.join(EN?', ':'、'))}</span></span>`:''}</div>
      ${it.hint?`<div class="hall-lk-hint"><b>${T('提示','Hint')}</b><span data-loc="raw">${esc(it.hint)}</span></div>`:''}
      ${it.npc?`<div class="hall-lk-npc">${T('出题人','Setter')}：<span data-loc="raw">${esc(it.npc)}</span></div>`:''}
     </div>`;
@@ -208,7 +213,7 @@ function lookupHtml(t){
    const refs=(it.refs||[]).filter(Boolean);
    return `<div class="hall-lookup-item">
     <div class="hall-lk-q" data-loc="raw">${esc(it.text||'')}</div>
-    <div class="hall-lk-a"><b>${T('参考下联','Ref.')}</b><span data-loc="raw">${esc(refs[0]||'')}</span>${refs.length>1?`<span class="hall-lk-alt">${T('又对','also')}：<span data-loc="raw">${esc(refs[1])}</span></span>`:''}</div>
+    <div class="hall-lk-a"><b>${T('参考下联','Ref.')}</b><span data-loc="raw">${esc(refs[0]||'')}</span>${refs.length>1?`<span class="hall-lk-alt">${T('另一参考','Alt.')}：<span data-loc="raw">${esc(refs.slice(1).join(EN?'; ':'；'))}</span></span>`:''}</div>
     ${it.npc?`<div class="hall-lk-npc">${T('出题人','Setter')}：<span data-loc="raw">${esc(it.npc)}</span></div>`:''}
    </div>`;
   }).join('');
@@ -237,10 +242,7 @@ function remindersHtml(t){
   if(rem.type==='kite_wisdom'){
    const names=(rem.names||[]).slice(0,3);
    const more=(rem.names||[]).length>names.length?T(' 等',' etc.'):'';
-   return `<div class="hall-remind"><b>${T('待结算悟性','Pending wisdom')}</b><span>${esc(T(`${N(rem.count)} 位仙友 · 共 ${N(rem.total)} 点`,`${N(rem.count)} kindred · ${N(rem.total)} total`))}${names.length?` · <span data-loc="raw">${esc(names.join('、')+more)}</span>`:''}</span></div>`;
-  }
-  if(rem.type==='pending_rewards'){
-   return `<div class="hall-remind"><b>${T('待领奖励','Pending rewards')}</b><span>${esc(T(`${N(rem.items)} 件 · ${N(rem.groups)} 组`,`${N(rem.items)} item(s) · ${N(rem.groups)} group(s)`))}</span></div>`;
+   return `<div class="hall-remind"><b>${T('待结算悟性','Pending wisdom')}</b><span>${esc(T(`${N(rem.count)} 位仙友 · 共 ${N(rem.total)} 点`,`${N(rem.count)} kindred · ${N(rem.total)} total`))}${names.length?` · <span data-loc="raw">${esc(names.join(EN?', ':'、'))}</span>${esc(more)}`:''}</span></div>`;
   }
   return '';
  }).join('')+`</div>`;
@@ -261,18 +263,26 @@ function curHtml(t){
 
 function dateLine(t){
  const bits=[`${dateText(t.month,t.day)} · ${dayWord(t.days)}`];
- if(N(t.effective_days)&&N(t.effective_days)!==N(t.days)&&t.effective_end_month){
-  bits.push(T(`实际可玩至 ${dateText(t.effective_end_month,t.effective_end_day)}（${dayWord(t.effective_days)}）`,
-   `Playable through ${dateText(t.effective_end_month,t.effective_end_day)} (${dayWord(t.effective_days)})`));
+ if(t.effective_days!=null&&Number.isFinite(Number(t.effective_days))&&N(t.effective_days)!==N(t.days)){
+  bits.push(T(`窗口内可玩 ${dayWord(t.effective_days)}`,`${dayWord(t.effective_days)} playable in window`));
  }
  if(t.status==='active'&&N(t.days_left))bits.push(T(`活动期还剩 ${dayWord(t.days_left)}`,`${dayWord(t.days_left)} left`));
- if(t.status==='done'&&t.done_this_year)bits.push(T('今年已过节','Celebrated this year'));
- if(t.last_done_year)bits.push(T(`上次完成 ${N(t.last_done_year)} 年`,`Last celebrated year ${N(t.last_done_year)}`));
- if(t.status==='past'&&N(t.days_until)){
+ if(t.done_this_year)bits.push(T('今年已过节','Celebrated this year'));
+ else if(t.last_done_year)bits.push(T(`上次完成 ${N(t.last_done_year)} 年`,`Last celebrated year ${N(t.last_done_year)}`));
+ if((t.status==='past'||t.status==='done')&&N(t.days_until)){
   const prefix=t.next_year?T('明年','next year')+' ':'';
   bits.push(T(`下次 ${prefix}${dateText(t.month,t.day)}，还有 ${dayWord(t.days_until)}`,`Next ${prefix}${dateText(t.month,t.day)}, in ${dayWord(t.days_until)}`));
  }
  return bits.join(' · ');
+}
+
+function stepsHtml(t){
+ const steps=(Array.isArray(t.steps)?t.steps:[]).filter(s=>s&&s.title);
+ const list=steps.length
+  ?`<div class="hall-steps">${steps.map((s,i)=>`<div class="hall-step"><i>${i+1}</i><div class="hall-step-body"><b data-loc="raw">${esc(s.title)}</b>${s.tip?`<span data-loc="raw">${esc(s.tip)}</span>`:''}</div></div>`).join('')}</div>`
+  :'';
+ const theme=t.theme?`<div class="hall-theme">${T('话题参考','Chat topics')}：<span data-loc="raw">${esc(t.theme)}</span></div>`:'';
+ return list||theme?`<div class="hall-howto">${list}${theme}</div>`:'';
 }
 
 function detailHtml(t){
@@ -289,6 +299,7 @@ function detailHtml(t){
    <div class="hall-detail-main">
     ${remindersHtml(t)}
     ${guideHtml(t)}
+    ${stepsHtml(t)}
     ${curHtml(t)}
    </div>
    ${hasSide?`<div class="hall-detail-side">${side}</div>`:''}

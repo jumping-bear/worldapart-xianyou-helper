@@ -1,15 +1,22 @@
-/* 炼器：页面渲染。分区锚点导航 + 主次分明的卡片分区，器胚目录按境界/部位两级折叠。 */
+/* 炼器：洗练保底优先（首屏回答「还剩多少次保底」）+ 法宝洗练与器胚灵蕴库存。 */
 (function(){
 const FORGE_ELEM_COLORS=['#8b93a1','#e6dcae','#8ccf92','#7fc0ee','#ee9a86','#d8b273'];
 const FORGE_FILTER_KEY='worldapart.forge.filters.v1';
+const L=(zh,en)=>window.XY_LANG==='en'?en:zh;
+const rawTag=s=>s?'<span data-loc="raw">'+esc(s)+'</span>':'';
 function initForge(){
  const m=DATA.modules&&DATA.modules.forge;if(!m)return;const host=$('forge'),st=m.rows||{};
- const elem=id=>(m.elements||{})[String(id)]||'';
+ const rawElem=id=>(m.elements||{})[String(id)]||'';
+ const rawRealm=id=>(m.realms||{})[String(id)]||'';
+ const elemRaw=id=>rawTag(rawElem(id))||esc(L('未识别元素','Unknown element'));
+ const elemPlain=id=>rawElem(id)||L('未识别元素','Unknown element');
  const slotName=id=>(m.slots||{})[String(id)]||'';
- const realmName=id=>(m.realms||{})[String(id)]||('境界 '+id);
- const attrName=id=>(m.attributes||{})[String(id)]||('属性 '+id);
- const tierName=id=>((m.score_tiers||[]).find(x=>Number(x.id)===Number(id))||{}).name||(id+' 阶');
- const ratio=(a,b)=>b?Math.min(100,Math.round(a*100/b)):0;
+ const realmName=id=>rawRealm(id)||L('未识别境界','Unknown realm');
+ const attrName=id=>(m.attributes||{})[String(id)]||L('未识别属性','Unknown attribute');
+ const qLabel=q=>{const v=typeof qName==='function'?qName(q):'';return v||''};
+ const tierRow=id=>(m.score_tiers||[]).find(x=>Number(x.id)===Number(id));
+ const tierLabel=id=>{const r=tierRow(id);return (r&&r.name)||(Number(id)?L('未识别品阶','Unknown tier'):'')};
+ const ratio=(a,b)=>b>0?Math.max(0,Math.min(100,Math.round(a*100/b))):0;
  function grid(p){
   const n=Number(p.board)||5,blocked=new Set((p.blocked||[]).map(c=>c[0]+','+c[1])),bonus={};
   (p.bonus||[]).forEach(c=>bonus[c[0]+','+c[1]]=c[2]);
@@ -18,83 +25,115 @@ function initForge(){
    const key=x+','+y;let cls='fcell',style='';
    if(blocked.has(key))cls+=' block';
    else if(bonus[key])style='background:'+(FORGE_ELEM_COLORS[bonus[key]]||'#3a4652')+';opacity:.55';
-   cells+='<i class="'+cls+'" style="'+style+'" title="'+x+','+y+'"></i>';
+   cells+='<i class="'+cls+'" style="'+style+'"></i>';
   }
   return '<div class="fgrid" style="grid-template-columns:repeat('+n+',20px)">'+cells+'</div>';
  }
+ const pityList=st.pity||[];
+ const notReady=pityList.filter(p=>!p.next);
+ const nearest=notReady.length?notReady.reduce((a,b)=>Number(a.left)<Number(b.left)?a:b):null;
+ const readyCount=pityList.filter(p=>p.next).length;
+ const pityText=p=>p.next?L('下一次必出','Next wash'):L('再洗 '+p.left+' 次','In '+p.left+' washes');
+ const pityCardVal=readyCount?L(readyCount+' 档下次必出',readyCount+' tiers ready'):(nearest?pityText(nearest):L('暂无','N/A'));
+ const pityCardSub=nearest?L('最快：','Soonest: ')+rawTag(nearest.realm_name)+(qLabel(nearest.quality)||nearest.quality_name?' · '+esc(qLabel(nearest.quality)||nearest.quality_name):''):(pityList.length?L('全部档位已达触发线','All tiers ready'):L('暂无保底配置','No pity config'));
+ const expText=st.is_max_level?L('已满级','Max level'):((st.exp||0)+' / '+(st.exp_need||'—'));
+ const expSub=st.is_max_level?L('已达配置最高等级','Highest configured level'):(st.exp_need&&st.exp>=st.exp_need?L('已达升级线','Ready to level up'):L('继续炼制积累','Keep refining'));
+ const lvSub=(st.level_title?rawTag(st.level_title):'')+(st.true_fire?L(' · 基础真火 ',' · True fire ')+st.true_fire:'');
  const cards=[
-  ['炼器等级','Lv'+(st.level||0),'',st.level_title||''],
-  ['经验',st.exp+' / '+(st.exp_need||'—'),'',st.exp_need&&st.exp>=st.exp_need?'已达升级线':'继续炼制积累'],
-  ['真火',st.true_fire,'','本级基础值'],
-  ['天赋点',st.talent_points,'','已解锁 '+(st.unlocked||[]).length+' · 已领悟 '+(st.learned||[]).length],
-  ['最高器契',st.best_score,'',st.best_tier_name||'—'],
-  ['器胚库存',(st.embryo_total||0),'件',(st.embryos||[]).length+' 种'],
- ].map(([k,v,u,s])=>'<div class="card"><div class="k">'+esc(k)+'</div><div class="v">'+esc(v)+(u?'<span> '+esc(u)+'</span>':'')+'</div>'+(s?'<div class="s">'+esc(s)+'</div>':'')+'</div>').join('');
- // 分区标题：卡片包裹，区块之间视觉分层
- function fzone(id,title,sub,body){
-  return '<details class="fzone" id="'+id+'"><summary class="fzone-head">'+esc(title)+'<span>'+esc(sub)+'</span></summary><div class="fzone-body">'+body+'</div></details>';
+  [L('洗练保底','Wash pity'),pityCardVal,'',pityCardSub],
+  [L('炼器等级','Refining level'),'Lv'+(st.level||0),'',lvSub],
+  [L('经验','EXP'),expText,'',esc(expSub)],
+  [L('天赋点','Talent points'),st.talent_points||0,'',esc(L('已解锁 ','Unlocked ')+(st.unlocked||[]).length+L(' · 已领悟 ',' · Learned ')+(st.learned||[]).length)],
+  [L('最高器契','Best pact score'),st.best_score||0,'',st.best_tier_name?rawTag(st.best_tier_name):esc(L('未定阶','Unranked'))],
+  [L('器胚库存','Embryo stock'),st.embryo_total||0,L('件','pcs'),esc((st.embryos||[]).length+L(' 种',' types'))],
+ ].map(([k,v,u,s])=>'<div class="card"><div class="k">'+esc(k)+'</div><div class="v">'+esc(v)+(u?'<span> '+esc(u)+'</span>':'')+'</div>'+(s?'<div class="s">'+s+'</div>':'')+'</div>').join('');
+ function fzone(id,title,sub,body,open){
+  return '<details class="fzone" id="'+id+'"'+(open?' open':'')+'><summary class="fzone-head">'+esc(title)+'<span>'+esc(sub)+'</span></summary><div class="fzone-body">'+body+'</div></details>';
  }
- // 我的器胚：有五行缺口的排最前并标「缺料」
- const embryoMissing=e=>(e.need||[]).some(r=>r.gap>0);
- const embryosSorted=(st.embryos||[]).slice().sort((a,b)=>(embryoMissing(b)?1:0)-(embryoMissing(a)?1:0)||Number(b.realm)-Number(a.realm)||Number(a.slot)-Number(b.slot)||Number(a.id)-Number(b.id));
+ const embryoLack=e=>!e.can_reach||(e.need||[]).some(r=>r.gap>0);
+ const embryosSorted=(st.embryos||[]).slice().sort((a,b)=>(embryoLack(b)?1:0)-(embryoLack(a)?1:0)||Number(b.realm)-Number(a.realm)||Number(a.slot)-Number(b.slot)||Number(a.id)-Number(b.id));
  const embryoRows=embryosSorted.map(e=>{
-  const missing=embryoMissing(e);
-  const need=(e.need||[]).map(r=>esc(elem(r.e))+'×'+r.need+(r.gap?' <span class="fgap">缺 '+r.gap+'</span>':' <span class="fok">足</span>')).join(' · ');
-  const wash=(e.effects||[]).map(x=>esc(elem(x.e))+' '+x.energy+' · '+esc(x.mat_name)+'×'+x.count).join('；')||'—';
-  return '<tr class="row'+(missing?' fmiss-row':'')+'"><td><div class="who">'+esc(e.name)+(missing?'<span class="badge fmiss">缺料</span>':'')+'</div><div class="bed">'+esc(e.realm_name)+' · '+esc(e.slot_name)+' · '+e.board+'×'+e.board+'</div></td>'+
-   '<td style="width:56px">×'+e.count+'</td><td>'+need+'</td><td class="muted">'+wash+'</td><td style="width:84px">'+e.rec_total+' 灵性</td></tr>';
+  const need=(e.need||[]).map(r=>elemRaw(r.e)+' '+r.need+'/'+r.have+(r.gap?' <span class="fgap">'+L('缺 ','-')+r.gap+'</span>':'')).join(' · ')||esc(L('无指定','None'));
+  const wash=(e.effects||[]).map(x=>elemRaw(x.e)+' '+x.energy+' · '+(x.mat_name?rawTag(x.mat_name):esc(L('未识别物品','Unknown item')))+'×'+x.count).join('；')||esc(L('无','None'));
+  const reachBadge=e.can_reach?'<span class="badge fok-badge">'+L('灵蕴可达','Spirit OK')+'</span>':'<span class="badge fmiss">'+L('灵蕴不足','Spirit low')+'</span>';
+  const hasCountGap=(e.need||[]).some(r=>r.gap>0);
+  return '<tr class="row'+(!e.can_reach?' fmiss-row':'')+'"><td><div class="who">'+rawTag(e.name)+(hasCountGap?'<span class="badge fmiss">'+L('件数缺口','Qty short')+'</span>':'')+'</div><div class="bed">'+esc(e.realm_name||'')+' · '+esc(e.slot_name||'')+' · '+e.board+'×'+e.board+'</div></td>'+
+   '<td style="width:52px">×'+e.count+'</td><td>'+need+'</td><td>'+e.reach_spirit+' / '+e.rec_total+' '+reachBadge+'</td><td class="muted">'+wash+'</td></tr>';
  }).join('');
- const pityRows=(st.pity||[]).map(p=>{
-  const left=Math.max(0,p.total-p.count);
-  return '<tr class="row"><td>'+esc(p.realm_name)+'</td><td>'+esc(p.quality_name)+'：'+p.count+' / '+p.total+'</td>'+
-   '<td class="muted">'+(left?'还差 '+left+' 次':'下一次必出')+'</td><td style="width:150px"><div class="bar"><i style="width:'+ratio(p.count,p.total)+'%"></i></div></td></tr>';
+ const pityQs=uniq(pityList.map(p=>Number(p.quality)));
+ const pityByKey={};pityList.forEach(p=>{pityByKey[p.realm+'|'+p.quality]=p});
+ const pityRealmIds=[];pityList.forEach(p=>{if(!pityRealmIds.includes(Number(p.realm)))pityRealmIds.push(Number(p.realm))});
+ pityRealmIds.sort((a,b)=>a-b);
+ const pityTrs=pityRealmIds.map(rid=>{
+  const cells=pityQs.map(qid=>{
+   const p=pityByKey[rid+'|'+qid];
+   if(!p)return '<td class="muted">—</td>';
+   return '<td><div class="fpity-cell"><b class="fpity-v2'+(p.next?' fready':'')+'">'+esc(pityText(p))+'</b><span class="fpity-cnt">'+p.count+' / '+p.total+'</span></div></td>';
+  }).join('');
+  const sample=pityList.find(p=>Number(p.realm)===rid)||{};
+  return '<tr class="row"><td class="fpity-rname">'+rawTag(sample.realm_name||realmName(rid))+'</td>'+cells+'</tr>';
  }).join('');
- const elemCards=(st.elements||[]).map(e=>'<div class="card"><div class="k">'+esc(elem(e.element))+'行材料</div><div class="v">'+e.count+'<span> 件</span></div><div class="s">灵性 '+e.spirit+'</div></div>').join('')||'<div class="card"><div class="k">材料</div><div class="v">0 <span>件</span></div></div>';
- const matRows=(st.materials||[]).map(r=>'<tr class="row"><td><div class="who fq'+r.quality+'">'+esc(r.name)+'</div><div class="bed">'+esc(elem(r.element))+' · '+esc(realmName(r.realm))+'</div></td>'+
-  '<td style="width:56px">×'+r.count+'</td><td style="width:60px">'+r.spirit+'</td><td class="muted">灵性合计 '+(r.count*r.spirit)+'</td></tr>').join('');
+ function itemQualityFallback(qid){const row=pityList.find(p=>Number(p.quality)===Number(qid));return (row&&row.quality_name)||''}
+ const pityTable='<table class="fptable"><thead><tr><th>'+L('境界','Realm')+'</th>'+pityQs.map(qid=>'<th>'+esc(qLabel(qid)||itemQualityFallback(qid))+'</th>').join('')+'</tr></thead><tbody>'+pityTrs+'</tbody></table>';
+ const pityBody=(pityList.length?
+  pityTable+
+  '<div class="fpity-note">'+esc(L('按法宝境界共享计数（非单件法宝或法宝品阶分开），品质名与游戏 ITEM_QUALITY_DICT 同源。','Counters are shared per artifact realm; quality names follow ITEM_QUALITY_DICT.'))+
+  (st.has_wash_counter?'':esc(L(' 当前存档无洗练保底计数记录，按 0 次累积展示。',' No wash counter records in save; showing counters from 0.')))+'</div>'
+  :'<div class="empty">'+L('暂无洗练保底数据','No wash pity data')+'</div>');
+ const elemCards=(st.elements||[]).map(e=>'<div class="card"><div class="k">'+elemRaw(e.element)+L('行材料',' materials')+'</div><div class="v">'+e.count+'<span> '+L('件','pcs')+'</span></div><div class="s">'+L('灵性 ','Spirit ')+e.spirit+'</div></div>').join('')||'<div class="card"><div class="k">'+L('材料','Materials')+'</div><div class="v">0</div></div>';
+ const materialRowsHtml=(st.materials||[]).map(r=>'<tr class="row"><td><div class="who '+qClass(r.quality,'fq')+'" style="color:var(--tier-fg)">'+rawTag(r.name)+'</div><div class="bed">'+(qLabel(r.quality)?esc(qLabel(r.quality))+' · ':'')+elemRaw(r.element)+' · '+rawTag(rawRealm(r.realm))+(rawRealm(r.realm)?'':esc(realmName(r.realm)))+'</div></td>'+
+  '<td style="width:56px">×'+r.count+'</td><td style="width:60px">'+r.spirit+'</td><td class="muted">'+L('灵性合计 ','Total spirit ')+(r.count*r.spirit)+'</td></tr>').join('');
  const artRows=(st.artifacts||[]).map(a=>{
-  const affixes=(a.affixes||[]).map(x=>'<span class="fchip fq'+x.quality+'">'+esc(x.text)+(x.pending?'（未激活）':'')+'</span>').join('')||'<span class="muted">无词条</span>';
-  const attrs=(a.attrs||[]).map(pair=>esc(pair[0])+' +'+pair[1]).join(' · ')||'—';
-  const wash=(a.wash||[]).map(w=>esc(elem(w.e))+' '+esc(w.material)+'×'+w.count).join('；')||'—';
-  const pity=(a.pity||[]).map(p=>esc(p.name)+' '+p.count+'/'+p.total).join(' · ')||'—';
-  return '<details class="fart"><summary><span class="fname">'+esc(a.name)+'</span>'+
-   (a.equipped?'<span class="badge dao">已装备</span>':'')+
+  const affixes=(a.affixes||[]).map(x=>{
+   const cls='fchip '+qClass(x.quality,'fq'),style=' style="color:var(--tier-fg)"',title=qLabel(x.quality)?' title="'+esc(qLabel(x.quality))+'"':'';
+   const body=x.raw?'<span data-loc="raw">'+esc(x.text)+'</span>':esc(x.text);
+   return '<span class="'+cls+'"'+style+title+'>'+body+(x.pending?'<span class="fpending"> · '+L('待替换','to replace')+'</span>':'')+'</span>';
+  }).join('')||'<span class="muted">'+L('无词条','No affixes')+'</span>';
+  const attrs=(a.attrs||[]).map(pair=>(pair[0]==='未识别属性'?esc(pair[0]):rawTag(pair[0]))+' +'+pair[1]).join(' · ')||'—';
+  const wash=(a.wash||[]).map(w=>elemRaw(w.e)+' '+rawTag(w.material)+'×'+w.count).join('；')||'—';
+  const pityRowsHtml=(a.pity||[]).map(p=>'<div class="fline">'+esc(qLabel(p.quality)||p.quality_name||'')+'：<b class="'+(p.next?'fready':'')+'">'+esc(pityText(p))+'</b> <span class="muted">（'+L('已累积 ','count ')+p.count+' / '+p.total+'）</span></div>').join('')||'<div class="fline muted">'+L('当前境界无保底配置','No pity for this realm')+'</div>';
+  const pityMini=(a.pity||[]).map(p=>'<span class="fpity-mini'+(p.next?' fready':'')+'">'+esc(qLabel(p.quality)||p.quality_name||'')+'·'+esc(p.next?L('下次必出','ready'):L('再洗 '+p.left,'in '+p.left))+'</span>').join('');
+  return '<details class="fart"><summary><span class="fname">'+rawTag(a.name)+'</span>'+
+   (a.equipped?'<span class="badge dao">'+L('已装备','Equipped')+'</span>':'')+
    (a.slot_name?'<span class="badge">'+esc(a.slot_name)+'</span>':'')+
-   '<span class="badge">'+esc(a.realm_name)+'</span>'+
-   '<span class="badge">'+(a.crafted?esc(a.tier_name||'未定阶'):'非炼器所得')+'</span>'+
-   '<span class="fstat">器契 '+a.score+' · '+(a.affixes||[]).length+' 条词条</span></summary>'+
-   '<div class="fbody"><div class="fline"><b>基础属性</b>'+attrs+'</div>'+
-   '<div class="fline"><b>词条</b><span class="fchips">'+affixes+'</span></div>'+
-   '<div class="fline"><b>洗练材料</b>'+wash+'</div>'+
-   '<div class="fline"><b>洗练保底</b>'+pity+'</div></div></details>';
- }).join('')||'<div class="empty">还没有法宝数据</div>';
+   '<span class="badge">'+(rawRealm(a.realm)?rawTag(rawRealm(a.realm)):esc(a.realm_name))+'</span>'+
+   '<span class="badge">'+(a.crafted?(a.tier_name?rawTag(a.tier_name):L('未定阶','Unranked')):L('非炼器所得','Not self-crafted'))+'</span>'+
+   '<span class="fstat">'+L('器契 ','Score ')+a.score+'</span>'+pityMini+'</summary>'+
+   '<div class="fbody"><div class="fline"><b>'+L('基础属性','Base attributes')+'</b>'+attrs+'</div>'+
+   '<div class="fline"><b>'+L('灵纹词条','Affixes')+'</b><span class="fchips">'+affixes+'</span></div>'+
+   '<div class="fline"><b>'+L('洗练材料','Wash materials')+'</b>'+wash+'</div>'+
+   '<div class="fline"><b>'+L('洗练保底','Wash pity')+'</b></div>'+pityRowsHtml+
+   '</div></details>';
+ }).join('')||'<div class="empty">'+L('还没有法宝数据','No artifact data')+'</div>';
  const realms=uniq((m.catalog||[]).map(p=>String(p.realm)));
  const slots=uniq((m.catalog||[]).map(p=>String(p.slot)));
- let state=Object.assign({q:'',realm:'',slot:''},store.get(FORGE_FILTER_KEY,{}));
+ const savedFilter=store.get(FORGE_FILTER_KEY,{});
+ let state=Object.assign({q:'',realm:'',slot:''},savedFilter&&typeof savedFilter==='object'?savedFilter:{});
+ if(typeof state.q!=='string')state.q='';
  function protoCard(p){
-  const need=(p.need||[]).map(r=>elem(r.e)+'×'+r.v).join(' · ')||'无指定';
-  const rec=(p.rec||[]).map(r=>elem(r.e)+' '+r.v).join(' · ')||'—';
-  const washSlots=(p.effects||[]).map(x=>'<span class="fchip fq3">'+esc(elem(x.e))+' '+x.energy+' · '+esc(x.mat_name)+'×'+x.count+'</span>').join('')||'<span class="muted">无词条槽</span>';
-  const tierHtml=(p.tiers||[]).map(t=>'<div class="fline"><b>'+esc(tierName(t.t))+'</b>门槛 '+t.min+' · '+((t.attrs||[]).map(pair=>esc(attrName(pair[0]))+' +'+pair[1]).join(' / ')||'—')+'</div>').join('');
-  const tiers=(p.tiers||[]).map(t=>tierName(t.t)+' '+t.min).join(' / ');
-  return '<details class="fproto"><summary><span class="fname">'+esc(p.name)+'</span>'+
-   '<span class="badge">'+esc(realmName(p.realm))+'</span>'+
-   '<span class="badge">'+esc(slotName(p.slot))+'</span>'+
+  const need=(p.need||[]).map(r=>elemPlain(r.e)+' '+r.v).join(' · ')||L('无指定','None');
+  const rec=(p.rec||[]).map(r=>elemPlain(r.e)+' '+r.v).join(' · ')||'—';
+  const washSlots=(p.effects||[]).map(x=>'<span class="fchip">'+(rawElem(x.e)?rawTag(rawElem(x.e)):esc(elemPlain(x.e)))+' '+x.energy+' · '+(x.mat_name?rawTag(x.mat_name):esc(L('未识别物品','Unknown item')))+'×'+x.count+'</span>').join('')||'<span class="muted">'+L('无词条槽','No affix slots')+'</span>';
+  const tr=id=>{const r=tierRow(id);return r&&r.name?rawTag(r.name):esc(L('未识别品阶','Unknown tier'))};
+  const tierHtml=(p.tiers||[]).map(t=>'<div class="fline"><b>'+tr(t.t)+'</b>'+L('门槛 ','Min ')+t.min+' · '+((t.attrs||[]).map(pair=>esc(attrName(pair[0]))+' +'+pair[1]).join(' / ')||'—')+'</div>').join('');
+  const tiers=(p.tiers||[]).map(t=>tierLabel(t.t)+' '+t.min).join(' / ');
+  return '<details class="fproto"><summary><span class="fname">'+rawTag(p.name)+'</span>'+
+   '<span class="badge">'+(rawRealm(p.realm)?rawTag(rawRealm(p.realm)):esc(realmName(p.realm)))+'</span>'+
+   (slotName(p.slot)?'<span class="badge">'+esc(slotName(p.slot))+'</span>':'')+
    '<span class="badge">'+p.board+'×'+p.board+'</span>'+
-   '<span class="badge">需 '+esc(need)+'</span>'+
+   '<span class="badge">'+L('需 ','Req ')+esc(need)+'</span>'+
    '<span class="ftiers">'+esc(tiers)+'</span></summary>'+
    '<div class="fbody"><div class="fcols">'+
-   '<div class="fcol"><div class="fcol-t">棋盘（虚线＝封炉格，带色格＝聚灵格）</div>'+grid(p)+'</div>'+
-   '<div class="fcol"><div class="fcol-t">炼制要求</div><div class="fline">五行需求 <b>'+esc(need)+'</b></div>'+
-   '<div class="fline">推荐灵蕴 '+esc(rec)+'（合计 '+p.rec_total+'）</div><div class="fline">真火消耗 '+p.energy+'</div></div>'+
-   '<div class="fcol"><div class="fcol-t">词条槽 · 洗练材料</div><div class="fchips">'+washSlots+'</div></div>'+
-   '<div class="fcol"><div class="fcol-t">四阶门槛</div>'+tierHtml+'</div>'+
+   '<div class="fcol"><div class="fcol-t">'+L('棋盘（虚线＝封炉格，带色格＝聚灵格）','Board (dashed = blocked, colored = bonus)')+'</div>'+grid(p)+'</div>'+
+   '<div class="fcol"><div class="fcol-t">'+L('炼制要求','Requirements')+'</div><div class="fline">'+L('五行需求 ','Element req ')+'<b>'+esc(need)+'</b></div>'+
+   '<div class="fline">'+L('推荐灵蕴 ','Rec spirit ')+esc(rec)+'（'+L('合计 ','total ')+p.rec_total+'）</div><div class="fline">'+L('真火消耗 ','True fire ')+p.energy+'</div></div>'+
+   '<div class="fcol"><div class="fcol-t">'+L('词条槽 · 洗练材料','Affix slots · wash materials')+'</div><div class="fchips">'+washSlots+'</div></div>'+
+   '<div class="fcol"><div class="fcol-t">'+L('品阶门槛','Score tier thresholds')+'</div>'+tierHtml+'</div>'+
    '</div></div></details>';
  }
  function groupCatalog(list){
   const byRealm={};
   list.forEach(p=>{(byRealm[String(p.realm)]=byRealm[String(p.realm)]||[]).push(p)});
-  // 有筛选/搜索时自动展开命中分组；默认全部收起，避免几百件器胚一次性铺开
   const activeFilter=state.realm!==''||state.slot!==''||state.q.trim()!=='';
   return Object.keys(byRealm).sort((a,b)=>Number(b)-Number(a)).map(r=>{
    const items=byRealm[r];
@@ -104,50 +143,58 @@ function initForge(){
     const protos=bySlot[s];
     return '<div class="fgrp-slot"><div class="fgrp-slot-h">'+esc(slotName(s))+'<i>'+protos.length+'</i></div>'+protos.map(protoCard).join('')+'</div>';
    }).join('');
-   return '<details class="fgrp"'+(activeFilter?' open':'')+'><summary>'+esc(realmName(r))+'<span class="fgrp-n">'+items.length+' 件</span></summary><div class="fgrp-body">'+slotHtml+'</div></details>';
+   return '<details class="fgrp"'+(activeFilter?' open':'')+'><summary>'+esc(realmName(r))+'<span class="fgrp-n">'+items.length+L(' 件',' items')+'</span></summary><div class="fgrp-body">'+slotHtml+'</div></details>';
   }).join('');
  }
  function renderList(){
-  const q=state.q.trim();
-  const list=(m.catalog||[]).filter(p=>(state.realm===''||String(p.realm)===state.realm)&&
-   (state.slot===''||String(p.slot)===state.slot)&&
-   (!q||p.name.includes(q)||(p.tiers||[]).some(t=>String(t.out_name||'').includes(q))));
-  $('fgcount').textContent='筛选结果：'+list.length+' / '+(m.catalog||[]).length+' 件器胚';
-  $('fglist').innerHTML=groupCatalog(list)||'<div class="empty">没有符合条件的器胚</div>';
+  const q=state.q.trim().toLowerCase();
+  const list=(m.catalog||[]).filter(p=>{
+   if(state.realm!==''&&String(p.realm)!==state.realm)return false;
+   if(state.slot!==''&&String(p.slot)!==state.slot)return false;
+   if(!q)return true;
+   if(String(p.name||'').toLowerCase().includes(q))return true;
+   if((p.tiers||[]).some(t=>String(t.out_name||'').toLowerCase().includes(q)||(t.attrs||[]).some(pair=>attrName(pair[0]).toLowerCase().includes(q))))return true;
+   return (p.effects||[]).some(x=>String(x.mat_name||'').toLowerCase().includes(q)||elemPlain(x.e).toLowerCase().includes(q));
+  });
+  $('fgcount').textContent=L('筛选结果：','Results: ')+list.length+' / '+(m.catalog||[]).length+L(' 件器胚',' embryos');
+  $('fglist').innerHTML=groupCatalog(list)||'<div class="empty">'+L('没有符合条件的器胚','No matching embryos')+'</div>';
  }
- function renderRealmChips(){realmBox.innerHTML='<span class="chip-label">境界</span>'+[['','全部']].concat(realms.map(r=>[r,realmName(r)])).map(
+ function renderRealmChips(){$('fgrealm').innerHTML='<span class="chip-label">'+L('境界','Realm')+'</span>'+[['',L('全部','All')]].concat(realms.map(r=>[r,realmName(r)])).map(
    ([value,label])=>'<button class="chip'+(state.realm===value?' on':'')+'" data-realm="'+esc(value)+'">'+esc(label)+'</button>').join('');
  }
- function renderSlotChips(){slotBox.innerHTML='<span class="chip-label">部位</span>'+[['','全部']].concat(slots.map(s=>[s,slotName(s)])).map(
+ function renderSlotChips(){$('fgslot').innerHTML='<span class="chip-label">'+L('部位','Slot')+'</span>'+[['',L('全部','All')]].concat(slots.map(s=>[s,slotName(s)])).map(
    ([value,label])=>'<button class="chip'+(state.slot===value?' on':'')+'" data-slot="'+esc(value)+'">'+esc(label)+'</button>').join('');
  }
  const navItems=[
-  ['fg-my-embryo','我的器胚',(st.embryos||[]).length],
-  ['fg-my-artifact','我的法宝',(st.artifacts||[]).length],
-  ['fg-catalog','全部器胚',(m.catalog||[]).length],
-  ['fg-materials','材料盘点',(st.materials||[]).length],
-  ['fg-pity','洗练保底',(st.pity||[]).length],
+  ['fg-pity',L('洗练保底','Wash pity'),pityList.length],
+  ['fg-my-artifact',L('我的法宝','My artifacts'),(st.artifacts||[]).length],
+  ['fg-my-embryo',L('我的器胚','My embryos'),(st.embryos||[]).length],
+  ['fg-catalog',L('全部器胚','All embryos'),(m.catalog||[]).length],
+  ['fg-materials',L('材料盘点','Materials'),(st.materials||[]).length],
  ];
  const nav='<nav class="fnav">'+navItems.map(([id,label,n])=>'<a class="fnav-item" href="#'+id+'">'+esc(label)+'<i>'+n+'</i></a>').join('')+'</nav>';
- const myEmbryoBody=(st.embryos||[]).length?'<table><thead><tr><th>器胚</th><th>数量</th><th>五行需求 / 缺口</th><th>洗练材料</th><th>推荐灵性</th></tr></thead><tbody>'+embryoRows+'</tbody></table>':'<div class="empty">背包里没有器胚</div>';
- const myArtifactBody=artRows;
- const catalogBody='<div class="search-panel"><div class="search-fields" style="grid-template-columns:1fr"><label class="search-field"><span>找器胚 / 法宝</span><input id="fgq" placeholder="输入器胚或法宝名称"></label></div></div>'+
+ const myEmbryoBody=(st.embryos||[]).length?'<table><thead><tr><th>'+L('器胚','Embryo')+'</th><th>'+L('数量','Qty')+'</th><th>'+L('五行件数 需/有','Element need/have')+'</th><th>'+L('预估取料灵性 / 推荐','Est. spirit / rec')+'</th><th>'+L('洗练材料','Wash materials')+'</th></tr></thead><tbody>'+embryoRows+'</tbody></table>':'<div class="empty">'+L('背包里没有器胚','No embryos in bag')+'</div>';
+ const qLegend=(typeof QUALITY_NAMES!=='undefined'?QUALITY_NAMES:[]).map((n,i)=>'<span><i style="background:var(--q'+i+')"></i>'+esc(n)+'</span>').join('');
+ const myArtifactBody=artRows+(qLegend?'<div class="legend flegend"><span>'+L('品质色阶：','Quality colors: ')+'</span>'+qLegend+'</div>':'');
+ const catalogBody='<div class="search-panel"><div class="search-fields" style="grid-template-columns:1fr"><label class="search-field"><span>'+L('找器胚 / 法宝 / 功效','Find embryo / artifact / effect')+'</span><input id="fgq" placeholder="'+esc(L('输入名称、法宝名或属性功效','Enter name or attribute effect'))+'"></label></div></div>'+
   '<div class="chips" id="fgrealm"></div><div class="chips" id="fgslot"></div><div id="fgcount" class="result-info"></div><div id="fglist"></div>';
- const materialsBody='<div class="cards">'+elemCards+'</div>'+((st.materials||[]).length?'<table><thead><tr><th>材料</th><th>数量</th><th>灵性</th><th></th></tr></thead><tbody>'+matRows+'</tbody></table>':'<div class="empty">背包里没有炼器材料</div>');
- const pityBody=(st.pity||[]).length?'<table><tbody>'+pityRows+'</tbody></table>':'<div class="empty">暂无洗练保底数据</div>';
- host.innerHTML=sourceHtml(m)+nav+'<div class="cards">'+cards+'</div>'+
-  fzone('fg-my-embryo','我的器胚','按五行缺口排序 · 缺料置顶',myEmbryoBody)+
-  fzone('fg-my-artifact','我的法宝','已炼成 · 器契分数 / 词条 / 洗练',myArtifactBody)+
-  fzone('fg-catalog','全部器胚','按境界 + 部位折叠 · 高境界在前',catalogBody)+
-  fzone('fg-materials','材料盘点','按五行统计件数与灵性',materialsBody)+
-  fzone('fg-pity','洗练保底','同境界、同品质法宝共享计数',pityBody)+
-  '<div class="legend"><span>法宝品阶(白~橙)：</span><span><i style="background:#8b8b8b"></i>白</span><span><i style="background:#4e9a6a"></i>绿</span><span><i style="background:#4a8fc4"></i>蓝</span><span><i style="background:#9a6cc0"></i>紫</span><span><i style="background:#d5a03f"></i>橙</span></div>'+
-  '<div class="tip">五行需求按“该五行精粹需占几格”计算；缺口＝背包该五行材料总件数－需求格数，只作库存参考，实际摆盘还受封炉格与聚灵格影响。器契达到凡/玄/地/天四档门槛即对应阶，天阶最高。</div>';
- const realmBox=$('fgrealm'),slotBox=$('fgslot');
+ const materialsBody='<div class="cards">'+elemCards+'</div>'+((st.materials||[]).length?'<table><thead><tr><th>'+L('材料','Material')+'</th><th>'+L('数量','Qty')+'</th><th>'+L('灵性','Spirit')+'</th><th></th></tr></thead><tbody>'+materialRowsHtml+'</tbody></table>':'<div class="empty">'+L('背包里没有炼器材料','No refining materials in bag')+'</div>');
+ const tierNamesText=(m.score_tiers||[]).map(t=>t.name).filter(Boolean).join(' / ');
+ const tipBody='<div class="tip ftip">'+esc(L(
+  '保底规则：同一法宝境界的所有法宝共享计数；每次洗练该境界各保底档位计数 +1，当「当前计数 + 1 ≥ 保底次数」且洗练池包含该品质词条时触发（多档同时触发取最高档），洗出词条后将其品质及以下档位的计数清零。剩余次数为不提前洗出对应或更高品质词条时的保底洗练次数。器胚预估取料灵性按游戏保守口径（各需求五行取单件灵性较低的前 N 件）估算，不含摆盘与聚灵格加成。',
+  'Pity: counters are shared per artifact realm. Each wash adds 1 to configured tiers of that realm, triggers when counter + 1 >= pity count and the pool contains that quality (highest triggered tier wins), then clears tiers at or below the resulting affix quality. Spirit estimate follows the game conservative check.'
+ ))+(tierNamesText?'<br>'+esc(L('器契品阶门槛：','Score tier thresholds: '))+rawTag(tierNamesText):'')+'</div>';
+ host.innerHTML=sourceHtml(m)+nav+'<div class="cards ftop-cards">'+cards+'</div>'+
+  fzone('fg-pity',L('洗练保底','Wash pity'),L('还剩多少次保底 · 同境界共享','Washes left to guaranteed affix · shared per realm'),pityBody,true)+
+  fzone('fg-my-artifact',L('我的法宝','My artifacts'),L('已炼成 · 器契 / 灵纹 / 洗练保底','Crafted · score / affixes / pity'),myArtifactBody,true)+
+  fzone('fg-my-embryo',L('我的器胚','My embryos'),L('按灵蕴可达与缺口排序','Sorted by spirit readiness'),myEmbryoBody,true)+
+  fzone('fg-catalog',L('全部器胚','All embryos'),L('按境界 + 部位折叠 · 高境界在前','Grouped by realm and slot'),catalogBody,false)+
+  fzone('fg-materials',L('材料盘点','Materials'),L('按五行统计件数与灵性','Count and spirit by element'),materialsBody,false)+
+  '<details class="tip-more"><summary>'+L('保底与材料计算口径说明','Pity and material calculation rules')+'</summary>'+tipBody+'</details>';
  $('fgq').value=state.q;
- $('fgq').oninput=e=>{state.q=e.target.value;renderList()};
- realmBox.onclick=e=>{const btn=e.target.closest('[data-realm]');if(!btn)return;state.realm=btn.dataset.realm;store.set(FORGE_FILTER_KEY,state);renderRealmChips();renderList()};
- slotBox.onclick=e=>{const btn=e.target.closest('[data-slot]');if(!btn)return;state.slot=btn.dataset.slot;store.set(FORGE_FILTER_KEY,state);renderSlotChips();renderList()};
+ $('fgq').oninput=e=>{state.q=e.target.value;store.set(FORGE_FILTER_KEY,state);renderList()};
+ $('fgrealm').onclick=e=>{const btn=e.target.closest('[data-realm]');if(!btn)return;state.realm=btn.dataset.realm;store.set(FORGE_FILTER_KEY,state);renderRealmChips();renderList()};
+ $('fgslot').onclick=e=>{const btn=e.target.closest('[data-slot]');if(!btn)return;state.slot=btn.dataset.slot;store.set(FORGE_FILTER_KEY,state);renderSlotChips();renderList()};
  renderRealmChips();renderSlotChips();renderList();
  document.querySelectorAll('.fnav a').forEach(a=>a.addEventListener('click',()=>{
   const t=document.getElementById((a.getAttribute('href')||'#').slice(1));

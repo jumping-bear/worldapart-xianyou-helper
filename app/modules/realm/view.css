@@ -1,10 +1,10 @@
 /* 境界修为：当前进度、突破清单、材料图鉴与境界路线图。 */
-.rhero{display:grid;grid-template-columns:1fr;gap:14px;margin:4px 0 12px}
-.rhero-main{background:linear-gradient(135deg,var(--ok-bg),var(--surface-alt) 62%);border:1px solid #2d4a3d;border-radius:12px;padding:16px 18px}
+.rhero{display:grid;grid-template-columns:1fr;gap:14px;margin:2px 0 8px}
+.rhero-main{background:linear-gradient(135deg,var(--ok-bg),var(--surface-alt) 62%);border:1px solid #2d4a3d;border-radius:12px;padding:11px 14px}
 .rrealm{font-size:20px;font-weight:650;color:var(--text);display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .rrealm span{font-size:14px;color:var(--ok-text);font-weight:500}
 .rrealm em{font-style:normal;margin-left:auto;color:var(--text-muted);font-size:12px;font-weight:400}
-.rexp{color:var(--text-body);font-size:13px;margin-top:12px}
+.rexp{color:var(--text-body);font-size:13px;margin-top:6px}
 .rexp b{color:var(--text-faint);font-weight:400;margin-right:6px}
 .rbar{height:9px;border-radius:6px;background:var(--surface-track);overflow:hidden;margin-top:7px}
 .rbar i{display:block;height:100%;background:linear-gradient(90deg,var(--ok),var(--ok-solid))}
@@ -21,6 +21,7 @@
 .rcard b{display:block;color:var(--text);font-size:18px;font-weight:600;margin-top:4px}
 .rcard em{display:block;color:var(--text-faint);font-style:normal;font-size:11px;margin-top:3px;line-height:1.6}
 .rsec{display:flex;align-items:baseline;gap:9px;margin:24px 0 10px}
+.rsec.rsec-top{margin-top:10px;margin-bottom:8px}
 .rsec h2{font-size:16px;font-weight:650;color:var(--ink-strong)}
 .rsec-hint{color:var(--text-faint);font-size:11px;margin-left:auto}
 .rsubsec{display:flex;align-items:baseline;gap:9px;margin:16px 0 8px}
@@ -52,6 +53,7 @@ details.rmon[open]>summary:before{transform:rotate(90deg)}
 .rmon-tag{font-size:10px;color:var(--text-dim);border:1px solid var(--border-subtle);border-radius:6px;padding:0 5px}
 .rmon-tag.rare{color:var(--gold-strong);border-color:var(--gold-line);background:var(--gold-bg)}
 .rmon-mat{color:var(--text-dim);font-size:11px;margin-left:auto}
+.rmon-places{flex:1 1 100%;color:var(--text-faint);font-size:11px;line-height:1.5}
 .rmon-none{color:var(--text-muted);font-size:11px;line-height:1.8;background:var(--input-bg);border-radius:6px;padding:7px 9px;margin-top:7px}
 .rmon-miss{color:#e8a17c;font-size:11px;line-height:1.7;margin-top:7px}
 .rmon-note{color:var(--text-faint);font-size:10px;line-height:1.7;margin-top:8px}
@@ -138,7 +140,7 @@ details.rmon[open]>summary:before{transform:rotate(90deg)}
 .rsearch{width:100%;background:var(--bg);border:1px solid var(--btn-border);border-radius:8px;color:var(--text);padding:10px 12px;font-size:13px;outline:none;font-family:inherit}
 .rsearch:focus{border-color:#527c69;box-shadow:0 0 0 2px var(--accent-bg)}
 .rtools .chips{margin-top:10px}
-.chip.action{border-style:dashed;color:var(--text-muted)}
+#realm .chip.action{border-style:dashed;color:var(--text-muted)}
 .rtools-note{display:block;color:var(--text-faint);font-size:11px;margin-top:8px}
 .rmats{display:flex;flex-direction:column;gap:7px}
 .rmat{background:var(--surface-alt);border:1px solid var(--border);border-radius:12px;overflow:hidden}
@@ -149,6 +151,7 @@ details.rmon[open]>summary:before{transform:rotate(90deg)}
 .rmat>summary:hover{background:var(--surface-soft)}
 .rm-dot{width:10px;height:10px;border-radius:50%;flex:none;background:var(--tier-fg,#556)}
 .rm-name{color:var(--text);font-size:14px;font-weight:600}
+.rm-quality{font-size:10px;color:var(--tier-fg)}
 .rm-type{color:var(--text-muted);font-size:10px;border:1px solid var(--border-subtle);border-radius:6px;padding:1px 6px}
 .rm-used{color:var(--text-faint);font-size:11px}
 .rm-src{color:var(--text-dim);font-size:11px;border:1px solid var(--border-subtle);border-radius:6px;padding:0 6px;white-space:nowrap;flex:none}
@@ -204,7 +207,7 @@ details.rmon[open]>summary:before{transform:rotate(90deg)}
 .rwarn{margin-top:9px;color:#e8a17c;font-size:11px;line-height:1.7;background:var(--danger-bg-soft);border:1px solid var(--gold-line);border-radius:6px;padding:6px 9px}
 
 /* 境界路线图 */
-.rmap{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.rmap{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
 .rmap-realm{background:var(--surface-alt);border:1px solid var(--border-raised);border-radius:12px;padding:10px 11px;text-align:left;cursor:pointer;font-family:inherit;color:inherit;transition:.15s}
 .rmap-realm:hover{border-color:var(--accent);background:var(--surface)}
 .rmap-realm.now{border-color:#b08a45;background:var(--danger-bg-soft)}
@@ -217,6 +220,7 @@ details.rmon[open]>summary:before{transform:rotate(90deg)}
 .rdots{display:flex;gap:3px;flex-wrap:wrap}
 .rdot{width:9px;height:9px;border-radius:6px;background:var(--surface-raised);display:inline-block;border:1px solid transparent}
 .rdot.past{background:#2f6b4c;border-color:#3d8a63}
+.rdot.locked{background:var(--surface-raised);border-color:var(--btn-border);opacity:.7}
 .rdot.now{background:var(--gold-strong);border-color:#f5de9a;box-shadow:0 0 0 2px #3a3320}
 .rdot:hover{border-color:#9fc3e8}
 

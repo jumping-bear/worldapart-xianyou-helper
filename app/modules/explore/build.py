@@ -24,15 +24,15 @@ def _rows_of(tables, key):
     return [row for row in _rows(value) if isinstance(row, dict)]
 
 
-def _levels(row):
-    levels = []
+def _level_configs(row):
+    """完整保留 levelConfigs（含末尾 maxExp=0 哨兵行）及对应 realmId，与游戏升级/封顶循环一致。"""
+    levels, realms = [], []
     for item in row.get("levelConfigs") or []:
         if not isinstance(item, dict):
             continue
-        need = _int(item.get("maxExp"))
-        if need > 0:
-            levels.append(need)
-    return levels
+        levels.append(_int(item.get("maxExp")))
+        realms.append(_int(item.get("realmId")))
+    return levels, realms
 
 
 def _collect_drop(drop_id, drops, bag, depth=0):
@@ -73,6 +73,7 @@ def _entry(row, drops, attr_ids):
         "tag": _plain(row.get("stateTagName")),
         "desc": _plain(row.get("stateTagDesc")),
         "stamina": _int(row.get("costStamina")),
+        "unlock_intimacy": _int(row.get("UnlockIntimacy")),
         "attr": attr,
         "exp": exp,
         "drops": drops_out,
@@ -122,11 +123,13 @@ def build_explore(tables):
         attr_id = _int(row.get("id"))
         if not attr_id:
             continue
+        levels, level_realms = _level_configs(row)
         attributes.append({
             "id": attr_id,
-            "name": _plain(row.get("name")) or str(attr_id),
+            "name": _plain(row.get("name")) or "未识别属性",
             "desc": _plain(row.get("desc")),
-            "levels": _levels(row),
+            "levels": levels,
+            "level_realms": level_realms,
         })
     attributes.sort(key=lambda item: item["id"])
     attr_ids = [item["id"] for item in attributes]
@@ -196,6 +199,15 @@ def build_explore(tables):
         path = spaces.get(str(space_id)) or []
         return " / ".join(path) or "未知地点"
 
+    phase_realms = {_int(row.get("id")): _int(row.get("realm"))
+                    for row in _rows_of(tables, "tbcultivatephase")}
+    layer_realms = {}
+    for row in _rows_of(tables, "tbcultivatelayer"):
+        layer_id = _int(row.get("id"))
+        realm_id = phase_realms.get(_int(row.get("phase")), 0)
+        if layer_id and realm_id:
+            layer_realms[str(layer_id)] = realm_id
+
     quests = {_int(row.get("id")): row for row in _rows_of(tables, "tbquest")}
     flows = {_int(row.get("id")): row for row in _rows_of(tables, "tbgameactionflow")}
     forces = {_int(row.get("id")): row for row in _rows_of(tables, "tbcommissionforce")}
@@ -225,7 +237,7 @@ def build_explore(tables):
             "action": action,
             "attr": attr_id,
             "npc": npc_id,
-            "kind": "宗门" if _int(force.get("force_type")) == 2 else "城镇",
+            "kind": {1: "城镇", 2: "宗门"}.get(_int(force.get("force_type"))) or "委托",
             "board_place": space_text(_int(refresh.get("entry_scene_id"))),
             "board_npc": (npc_names.get(board_npc) or {}).get("name") or "未识别 NPC",
             "board_enabled": bool(refresh.get("enabled")),
@@ -249,6 +261,7 @@ def build_explore(tables):
         "spaces": spaces,
         "tasks": tasks,
         "item_names": item_names,
+        "layer_realms": layer_realms,
         # 经验区间从配置实际掉落里收集，新增一档会直接出现在筛选里。
         "exp_ranges": [[low, high] for low, high in
                        sorted(exp_ranges, key=lambda item: (-item[1], -item[0]))],

@@ -4,21 +4,23 @@
 只从 meta_update 导入公共纯函数，不 import 任何其它模块。
 档位说明等共享文本只放 meta（一份），NPC 卡只存档位 id，控制快照体积。
 
-境界全称链路：propLayerId → tbcultivatelayer(phase,layer) →
-tbcultivatephase(phase_name,realm) → tbcultivaterealm(realm_name)，
-合成"炼气后期·十二层"这类展示文本；层 0 视为凡人。
+境界展示与游戏 CultivateLayerNameUtils.GetPhaseName 同源：propLayerId →
+tbcultivatelayer(phase) → tbcultivatephase(phase_name)；层 0 / 无映射回退
+NPC 自带 layerZeroShowText 或 tbstrconfig.DEFAULT_NPC_PROP_LAYTER_NAME，不拼假层数。
 
 位置不在构建期推断：tbspace 只导出 id → "父地点 / 子地点" 的路径表，
 真正的"当前所在"由 scan 期用存档 spaces[].spaceId 查这张表得出。
 """
 from meta_update import SCHEMA, _int, _plain, _rows, _text, build_spaces
 
-# 善恶值映射到中轴色带的取值范围（evil 越小越恶）
-_EVIL_MIN, _EVIL_MAX = -500, 500
-
 _SEX = {1: "男", 2: "女", 3: "其他", 0: "未知"}
-_ELEMENT_KEYS = (1, 2, 3, 4, 5)
 _CN = "零一二三四五六七八九"
+
+
+def _evil_pos(evil, lo, hi):
+    """色带点位置按动态区间 evil_range 计算（不写死 -500..500）。"""
+    span = max(1, hi - lo)
+    return max(0, min(100, int(round((evil - lo) / float(span) * 100))))
 
 
 def _cn_num(n):
@@ -49,27 +51,37 @@ def _tier(rows, value, min_key, fallback_index=0):
 
 
 def _name_map(rows, name_key):
+    """id → 配置名；无名返回空串，绝不拼字段名+id（面向玩家禁内部编号/代号）。"""
     out = {}
     for row in _rows(rows):
         if isinstance(row, dict) and row.get("id") is not None:
-            out[str(row["id"])] = _text(row.get(name_key)) or ("%s %s" % (name_key, row["id"]))
+            out[str(row["id"])] = _text(row.get(name_key)) or ""
     return out
 
 
+def _default_layer_name(tables):
+    """零层默认显示名：与游戏 tbstrconfig.DEFAULT_NPC_PROP_LAYTER_NAME 同源。"""
+    for row in _rows(tables.get("tbstrconfig")):
+        if isinstance(row, dict) and row.get("DEFAULT_NPC_PROP_LAYTER_NAME") is not None:
+            text = _text(row.get("DEFAULT_NPC_PROP_LAYTER_NAME"))
+            if text:
+                return text
+    return "凡人"
+
+
 def _cultivation(tables):
-    """构建 propLayerId -> (全称, 大境界, 层序) 的完整映射。"""
+    """层号映射：与 CultivateLayerNameUtils.GetPhaseName 一致，只取期名 phase_name。
+
+    游戏展示不拼「·X层」；期名为空/层号无映射时由调用方回退 layerZeroShowText /
+    DEFAULT_NPC_PROP_LAYTER_NAME，不编造「修行」或把未知层当成「凡人」。
+    """
     realms = _name_map(tables.get("tbcultivaterealm"), "realm_name")
-    realms.setdefault("0", "凡人")
     phase_rows = {}
     for row in _rows(tables.get("tbcultivatephase")):
         if isinstance(row, dict) and row.get("id") is not None:
             phase_rows[str(_int(row.get("id")))] = row
-    phase_name = {
-        key: (_text(row.get("phase_name")) or "")
-        for key, row in phase_rows.items()}
-    phase_realm = {
-        key: _int(row.get("realm"))
-        for key, row in phase_rows.items()}
+    phase_name = {key: (_text(row.get("phase_name")) or "") for key, row in phase_rows.items()}
+    phase_realm = {key: _int(row.get("realm")) for key, row in phase_rows.items()}
     layer_map = {}
     for row in _rows(tables.get("tbcultivatelayer")):
         if not isinstance(row, dict) or row.get("id") is None:
@@ -78,21 +90,27 @@ def _cultivation(tables):
         phase_id = str(_int(row.get("phase")))
         lv = _int(row.get("layer"))
         pname = phase_name.get(phase_id, "")
-        realm_name = realms.get(str(phase_realm.get(phase_id, 0)), "")
-        full = ("%s·%s层" % (pname, _cn_num(lv))) if pname else (realm_name or "修行")
+        realm_id = _int(phase_realm.get(phase_id, 0))
         layer_map[str(layer_id)] = {
-            "full": full, "phase": pname, "realm": realm_name,
-            "realm_id": _int(phase_realm.get(phase_id, 0)),
-            "layer": lv, "order": layer_id,
+            "full": pname, "phase": pname, "realm": realms.get(str(realm_id), "") or "",
+            "realm_id": realm_id, "layer": lv, "order": layer_id,
         }
     return realms, layer_map
 
 
-def _realm_for_layer(realms, layer_map, layer_id):
-    if layer_id in (None, "", 0, "0"):
-        return {"full": "凡人", "phase": "", "realm": "凡人", "layer": 0, "order": 0}
-    return layer_map.get(str(_int(layer_id))) or {
-        "full": "凡人", "phase": "", "realm": "凡人", "layer": 0, "order": 0}
+def _realm_for_layer(layer_map, layer_id, zero_text="", default_name="凡人"):
+    """按游戏 GetPhaseName 口径解析层号：命中期名取期名，否则用 zero_text/default_name。"""
+    mapped = layer_map.get(str(_int(layer_id, -1))) if layer_id not in (None, "") else None
+    if mapped and mapped.get("full"):
+        return {
+            "full": mapped["full"], "phase": mapped["phase"],
+            "realm": mapped.get("realm") or "", "layer": mapped.get("layer") or 0,
+            "order": mapped.get("order") or 0,
+        }
+    fallback = zero_text or default_name or "凡人"
+    lid = _int(layer_id, 0)
+    return {"full": fallback, "phase": "", "realm": "", "layer": lid if lid > 0 else 0,
+            "order": lid if lid > 0 else 0}
 
 
 def _space_index(tables):
@@ -168,16 +186,69 @@ def _avatar_stem(value):
     return name.rsplit(".", 1)[0] if name else ""
 
 
-def _rule_kind(lo, hi):
-    """按 NPC 善恶区间判断规则类型：恶名 / 中性 / 善良。
+def _kill_rules(tables):
+    """击杀结算规则（KILL_NPC sourceType=2）：与 FindChangeRule 一致按 id 升序匹配。"""
+    rows = []
+    for r in _rows(tables.get("tbreputationchangerule")):
+        if not isinstance(r, dict) or _int(r.get("sourceType")) != 2:
+            continue
+        rows.append({
+            "order": _int(r.get("id")),
+            "group": _int(r.get("ruleGroupId")),
+            "min": _int(r.get("minAlignment")),
+            "max": _int(r.get("maxAlignment")),
+            "align_delta": _int(r.get("player_alignment_delta")),
+            "city_delta": _int(r.get("cityReputationDelta")),
+            "sect_delta": _int(r.get("sectReputationDelta")),
+            "desc": _text(r.get("ruleDesc")),
+        })
+    rows.sort(key=lambda r: r["order"])
+    return rows
 
-    页面据此决定文案与配色，不再让前端按数字猜。
+
+def _kill_rule_index(rules, group, evil):
+    """ApplyNpcChangeRule：behavior_rule_group_id<=0 无规则；FindChangeRule 按 min/max 取首条。
+
+    注意游戏 FindChangeRule 传入的是配置 npcCfg.propEvil（非含宗门弟子修正的运行时值）。
     """
-    if hi <= -1:
-        return "evil"
-    if lo >= 1:
-        return "good"
-    return "neutral"
+    if group <= 0:
+        return -1
+    for idx, r in enumerate(rules):
+        if r["group"] == group and r["min"] <= evil <= r["max"]:
+            return idx
+    return -1
+
+
+def _npc_relations(tables, npc_rows):
+    """NPC 间设定关系（亲属/师徒/道侣等）：tbnpcrelationnet + 双向称谓 label_1/label_2。
+
+    实证口径：npc_id_1 一方对应 label_1 身份（例：福嫂(npc1)→母亲，江楚(npc2)→女儿），
+    因此 npc1 卡上 peer npc2 的称谓是 label_2，npc2 卡上 peer npc1 的称谓是 label_1。
+    """
+    labels = {}
+    for r in _rows(tables.get("tbnpcrelationlabel")):
+        if isinstance(r, dict) and r.get("id") is not None:
+            labels[str(r["id"])] = (_text(r.get("label_1")), _text(r.get("label_2")))
+    name_of = {}
+    for r in npc_rows:
+        if isinstance(r, dict) and r.get("id") is not None:
+            name_of[_int(r["id"])] = _text(r.get("npcName"))
+    out = {}
+    for r in _rows(tables.get("tbnpcrelationnet")):
+        if not isinstance(r, dict):
+            continue
+        a, b = _int(r.get("npc_id_1")), _int(r.get("npc_id_2"))
+        if not a or not b or a == b:
+            continue
+        l1, l2 = labels.get(str(_int(r.get("rel_label_type"))), ("", ""))
+        for nid, peer, label in ((a, b, l2), (b, a, l1)):
+            if not label:
+                continue
+            pname = name_of.get(peer) or "未识别角色"
+            names = out.setdefault(str(nid), {}).setdefault(label, [])
+            if pname not in names and len(names) < 30:
+                names.append(pname)
+    return out
 
 
 def build(tables):
@@ -191,16 +262,14 @@ def build(tables):
     intimacy_tiers = sorted(
         [r for r in _rows(tables.get("tbnpcintimacy")) if isinstance(r, dict)],
         key=lambda r: _int(r.get("intimacyRequirement")))
-    attack_rules = sorted(
-        [r for r in _rows(tables.get("tbalignmentattackgain")) if isinstance(r, dict)],
-        key=lambda r: -_int(r.get("priority")))
-    alignment_titles = sorted(
-        [r for r in _rows(tables.get("tbalignmenttitle")) if isinstance(r, dict)],
-        key=lambda r: _int(r.get("minAlignment")))
+    # EvilAttackProbabilityResolver.ResolveOption 只考虑 threshold < 0 的项
     chase_rules = sorted(
-        [r for r in _rows(tables.get("tbevilattackprobability")) if isinstance(r, dict)],
+        [r for r in _rows(tables.get("tbevilattackprobability"))
+         if isinstance(r, dict) and _int(r.get("alignment_threshold")) < 0],
         key=lambda r: _int(r.get("alignment_threshold")))
+    kill_rules = _kill_rules(tables)
 
+    default_layer_name = _default_layer_name(tables)
     realms, layer_map = _cultivation(tables)
     mortal_max = _mortal_max_lifespan(tables)
     breakthroughs = _breakthroughs(tables)
@@ -258,37 +327,20 @@ def build(tables):
                 "name": _text(row.get(name_key)),
                 "desc": _text(row.get(desc_key)),
             }
-            if "kill_player_evil_delta" in row:
-                pack["kill_delta"] = _int(row.get("kill_player_evil_delta"))
             out.append(pack)
         return out
 
-    # 击杀善恶规则：按 NPC 善恶区间给奖惩，priority 高者先命中。
-    # NPC 卡只存规则下标，文案与数字都在这里（一份）。
-    alignment_rules = []
-    for index, rule in enumerate(attack_rules):
-        lo = _int(rule.get("minNpcAlignment"))
-        hi = _int(rule.get("maxNpcAlignment"))
-        alignment_rules.append({
-            "id": index, "min": lo, "max": hi,
-            "priority": _int(rule.get("priority")),
-            "kind": _rule_kind(lo, hi),
-            "good_delta": _int(rule.get("playerGoodDelta")),
-            "evil_delta": _int(rule.get("playerEvilDelta")),
-            "city_rep": _int(rule.get("cityReputationDelta")),
-            "sect_rep": _int(rule.get("sectReputationDelta")),
-            "desc": _text(rule.get("ruleDesc")),
-        })
-
-    def kill_rule_of(evil):
-        for rule in alignment_rules:
-            if rule["min"] <= evil <= rule["max"]:
-                return rule["id"]
-        return -1
+    npc_rels = _npc_relations(tables, npc_rows)
+    evil_tiers_packed = tier_pack(evil_tiers, "min", "evilName", "evilPrompt")
+    evil_vals = [_int(r.get("propEvil")) for r in npc_rows if isinstance(r, dict)]
+    range_vals = evil_vals + [t["min"] for t in evil_tiers_packed] + [0]
+    evil_lo, evil_hi = min(range_vals), max(range_vals)
+    if evil_hi <= evil_lo:
+        evil_hi = evil_lo + 1
 
     meta = {
         "special_entries": special_entries,
-        "evil_tiers": tier_pack(evil_tiers, "min", "evilName", "evilPrompt"),
+        "evil_tiers": evil_tiers_packed,
         "repute_tiers": tier_pack(repute_tiers, "min", "reputeName", "reputePrompt"),
         "charm_tiers": tier_pack(charm_tiers, "min", "charmName", "charmPrompt"),
         "wisdom_tiers": tier_pack(wisdom_tiers, "min_wisdom", "name", ""),
@@ -300,11 +352,9 @@ def build(tables):
             key: {"name": _text(r.get("personalityName")),
                   "desc": _persona_desc(r.get("personalityPrompt"))}
             for key, r in personas.items()},
-        "alignment_rules": alignment_rules,
-        "alignment_titles": [
-            {"min": _int(r.get("minAlignment")), "max": _int(r.get("maxAlignment")),
-             "name": _text(r.get("titleName")), "desc": _text(r.get("titleDesc"))}
-            for r in alignment_titles],
+        "kill_rules": kill_rules,
+        "evil_range": [evil_lo, evil_hi],
+        "default_layer_name": default_layer_name,
         "chase": [
             {"threshold": _int(r.get("alignment_threshold")),
              "prob": _int(r.get("chase_probability"))} for r in chase_rules],
@@ -345,11 +395,13 @@ def build(tables):
         race = races.get(str(row.get("propRace"))) or "未知"
         sect_id = _int(row.get("propSect"))
         sect = sects.get(str(sect_id)) if sect_id else ""
-        sect = sect or "无门无派"
+        sect = sect or ("未知门派" if sect_id else "无门无派")
         layer_id = row.get("propLayerId")
-        realm = _realm_for_layer(realms, layer_map, layer_id)
-        # 凡人寿命：MORTAL_MAX_LIFESPAN + lifespanAdjustment；修士寿命长，暂不精确计算
-        mortal = realm["realm"] == "凡人"
+        zero_layer_text = _text(row.get("layerZeroShowText")) or default_layer_name
+        realm = _realm_for_layer(layer_map, layer_id, zero_text=_text(row.get("layerZeroShowText")),
+                                 default_name=default_layer_name)
+        # 零层（未入层）基础寿命取 MORTAL_MAX_LIFESPAN + lifespanAdjustment；修士暂不精确估算
+        mortal = _int(layer_id, 0) == 0
         lifespan_protected = bool(row.get("is_lifespan_protected"))
         age = _int(row.get("age"))
         if mortal:
@@ -371,7 +423,11 @@ def build(tables):
         killable = _int(row.get("can_kill")) == 1 and not bool(row.get("is_lifespan_protected"))
         steal = bool(row.get("can_steal"))
         merchant = bool(row.get("is_merchant"))
-        safe_target = killable and evil < 0
+        behavior_group = _int(row.get("behavior_rule_group_id"))
+        kill_rule = _kill_rule_index(kill_rules, behavior_group, evil)
+        # 「击杀不扣善恶」：按当前击杀结算规则 player_alignment_delta >= 0（正向增减善），
+        # 是否扣城镇/宗门声望在详情中单独列出，不再笼统宣称「安全无代价」。
+        safe_target = bool(killable and kill_rule >= 0 and kill_rules[kill_rule]["align_delta"] >= 0)
 
         fixed_talents = []
         seen_talents = set()
@@ -388,21 +444,23 @@ def build(tables):
         topic_titles = topics.get(str(npc_id)) or []
         pers_titles = persuade.get(str(npc_id)) or []
 
-        # 击杀后果：只落规则下标，文案/数字在 meta.alignment_rules
-        kill_rule = kill_rule_of(evil)
-
-        evil_pos = int(round((evil - _EVIL_MIN) / float(_EVIL_MAX - _EVIL_MIN) * 100))
-        evil_pos = max(0, min(100, evil_pos))
+        evil_pos = _evil_pos(evil, evil_lo, evil_hi)
         avatar = _avatar_stem(row.get("portraitIcon"))
+        death_raw = row.get("death_narrative_text")
+        zh_death = death_raw.get("zh-Hans", "") if isinstance(death_raw, dict) else ""
+        natural_text = "寿元" in str(zh_death or "") or "寿元" in str(_text(row.get("death_narrative_text")) or "")
 
         npcs.append({
             "id": npc_id, "name": name, "avatar": avatar,
             "title": _text(row.get("npcTitle")),
-            "sex": sex, "age": age,
+            "sex": sex, "age": age, "sect_id": sect_id,
             "mortal": int(mortal), "remaining_years": remaining_years,
             "lifespan_protected": int(lifespan_protected), "lifespan": lifespan,
             "race": race, "sect": sect, "realm": realm["full"],
-            "realm_short": realm["realm"], "realm_raw": realm["phase"],
+            "realm_short": realm["realm"] or realm["full"], "realm_raw": realm["phase"],
+            "zero_layer_text": zero_layer_text,
+            "npc_rels": npc_rels.get(str(npc_id)) or {},
+            "death_natural": int(natural_text),
             "layer": realm["layer"], "layer_order": realm["order"],
             "element": element_names,
             "personality_id": pid, "personality": pLabel,

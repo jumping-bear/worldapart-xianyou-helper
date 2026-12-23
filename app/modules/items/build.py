@@ -17,6 +17,13 @@ def _plain(text):
     return " ".join(_RICH_TAG.sub("", str(text or "")).split())
 
 
+def _float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _constant_values(tables):
     """tbconstants 有主表和多张分表，全部合并后再取常量，避免同键折叠时丢字段。"""
     result = {}
@@ -86,6 +93,124 @@ def _gift_pool_meta(tables):
 # 只展示设定文案、不在行内展开效果的类型：材料、药材、器胚、法宝、璞石、妖丹、
 # 文玩礼物、货币等。其余类型（功法、心法、丹药、灵物、灵根果等）的说明本身就是
 # 效果，直接放进行内。
+# 索要判定常量出处：NpcItemDemandTool.CheckItemDemand（排除 itemType=5 与灵石）、
+# NpcItemDemandTool.TryGetEffectiveIntimacyDeduction（GetRule(type=1, realmId) 折算系数），
+# 天赋「索要好感消耗降低」来自 NpcInteractOutGameEffectDomain.ApplyDemandIntimacyCostDiscount
+# （effectDomain=17、sourceType=4 的天赋节点表达式，上限 50%）。
+DEMAND_COST_RULE_TYPE = 1
+DEMAND_EXCLUDED_TYPE = 5
+_DEMAND_EFFECT_DOMAIN = 17
+_TALENT_NODE_SOURCE = 4
+_TALENT_DISCOUNT_CAP = 50
+
+
+def _extract_demand_discount_pct(exprs):
+    key_hits, ints = [], []
+
+    def walk(node, in_args=False):
+        if isinstance(node, list):
+            if len(node) == 2 and isinstance(node[0], str) and isinstance(node[1], dict):
+                tag, body = node[0], node[1]
+                if tag == "string":
+                    key_hits.append(body.get("value"))
+                    return
+                if tag == "int":
+                    if in_args:
+                        ints.append(_int(body.get("value")))
+                    return
+            for child in node:
+                walk(child, in_args)
+        elif isinstance(node, dict):
+            if isinstance(node.get("arguments"), list):
+                for arg in node["arguments"]:
+                    walk(arg, True)
+            for key, value in node.items():
+                if key not in ("location", "arguments"):
+                    walk(value, in_args)
+
+    for item in (exprs or []):
+        if isinstance(item, dict):
+            walk(item.get("func"), False)
+    if "索要好感消耗降低" in key_hits and ints:
+        return max(0, min(_TALENT_DISCOUNT_CAP, ints[0]))
+    return 0
+
+
+def _action_meta(action_id, interact_rows):
+    if not action_id:
+        return None
+    row = interact_rows.get(action_id) or {}
+    return {
+        "id": action_id,
+        "limit": _int(row.get("useLimit")),
+        "cycle_type": _int(row.get("resetCycleType")),
+        "cycle_value": _int(row.get("resetCycleValue")),
+    }
+
+
+def _rule_meta(tables, constants):
+    phase_rows = {_int(r.get("id")): r for r in _rows(tables.get("tbcultivatephase") or [])
+                  if isinstance(r, dict) and r.get("id") is not None}
+    layers = {}
+    for row in _rows(tables.get("tbcultivatelayer") or []):
+        if not isinstance(row, dict) or row.get("id") is None:
+            continue
+        pr = phase_rows.get(_int(row.get("phase"))) or {}
+        pname, lno = _text(pr.get("phase_name")).strip(), _int(row.get("layer"))
+        label = ("%s·第%d层" % (pname, lno)) if pname and lno else (pname or "未识别境界")
+        layers[str(_int(row.get("id")))] = {"realm": _int(pr.get("realm")), "name": label}
+    demand_rules = {}
+    for rr in _rows(tables.get("tbnpcinteractaffinitycostrule") or []):
+        if isinstance(rr, dict) and _int(rr.get("type")) == DEMAND_COST_RULE_TYPE:
+            demand_rules[str(_int(rr.get("realmId")))] = {
+                "mult": _int(rr.get("efficiencyMultiplier")),
+                "step": _int(rr.get("roundingStep")),
+            }
+    node_ids = {_int(r.get("id")) for r in _rows(tables.get("tbtalentpathnode") or [])
+                if isinstance(r, dict) and r.get("id") is not None}
+    discounts = {}
+    for er in _rows(tables.get("tbexploreleveloutgameeffect") or []):
+        if not isinstance(er, dict):
+            continue
+        nid = _int(er.get("sourceId"))
+        if (_int(er.get("effectDomain")) == _DEMAND_EFFECT_DOMAIN
+                and _int(er.get("sourceType")) == _TALENT_NODE_SOURCE and nid in node_ids):
+            pct = _extract_demand_discount_pct(er.get("effectExprs"))
+            if pct:
+                discounts[str(nid)] = discounts.get(str(nid), 0) + pct
+    interact_rows = {_int(r.get("id")): r for r in _rows(tables.get("tbinteractaction") or [])
+                     if isinstance(r, dict) and r.get("id") is not None}
+    month_rows = sorted((r for r in _rows(tables.get("tbgametimemonth") or [])
+                         if isinstance(r, dict) and _int(r.get("dayCnt")) > 0),
+                        key=lambda r: _int(r.get("id")))
+    excluded = []
+    for x in constants.get("STEAL_EXCLUDED_ITEM_TYPES") or []:
+        v = _int(x, -1)
+        if v >= 0 and v not in excluded:
+            excluded.append(v)
+    return {
+        "steal_excluded_types": sorted(excluded),
+        "steal_sub_level_limit": (_int(constants.get("STEAL_REALM_SUB_LEVEL_LIMIT"))
+                                  if constants.get("STEAL_REALM_SUB_LEVEL_LIMIT") is not None else None),
+        "steal_layer_rates": {
+            "normal": _float(constants.get("STEAL_REALM_LAYER_RATE")),
+            "gap5": _float(constants.get("STEAL_REALM_LAYER_RATE_GAP5")),
+            "gap10": _float(constants.get("STEAL_REALM_LAYER_RATE_GAP10")),
+        },
+        "layers": layers,
+        "demand_rules": demand_rules,
+        "demand_discounts": discounts,
+        "demand_excluded_types": [DEMAND_EXCLUDED_TYPE],
+        "spirit_stone_id": _int(constants.get("SPIRIT_STONE_ITEM_ID")),
+        "initial_max_intimacy": _int(constants.get("INITIAL_MAX_INTIMACY")),
+        "demand_action": _action_meta(
+            _int(constants.get("NPC_DIALOGUE_ITEM_DEMAND_INTERACT_ACTION_ID")), interact_rows),
+        "steal_action": _action_meta(
+            _int(constants.get("NPC_DIALOGUE_STEAL_INTERACT_ACTION_ID")), interact_rows),
+        "month_days": [_int(r.get("dayCnt")) for r in month_rows],
+    }
+
+
 LORE_TYPES = frozenset({4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 21, 93, 99})
 SCOPE_BOTH = ("战斗内外均可使用", "戰鬥內外均可使用", "usable in and out of battle")
 SCOPE_BATTLE = ("仅限战斗中使用", "僅限戰鬥中使用", "can only be used in combat")
@@ -209,9 +334,11 @@ def _item_extras(items, tables):
 def build_items(tables):
     """NPC物品：名称、类型、品质、偷窃参数、索要模板、可赠私物与持有者的可偷状态。"""
     item_types = {}
+    item_type_hide = {}
     for row in _rows(tables["tbitemtype"]):
         if isinstance(row, dict) and row.get("id") is not None:
             item_types[str(row["id"])] = _text(row.get("typeName"))
+            item_type_hide[_int(row["id"])] = bool(row.get("hideInBag"))
     steals = {str(r.get("id")): r for r in _rows(tables["tbsteal"]) if isinstance(r, dict)}
     items = {}
     for row in _rows(tables["tbitem"]):
@@ -231,6 +358,7 @@ def build_items(tables):
             "name": _text(row.get("itemName")) or ("未识别物品"),
             "type": item_types.get(str(row.get("itemType")), "") or "未分类",
             "type_id": _int(row.get("itemType")),
+            "hide_in_bag": item_type_hide.get(_int(row.get("itemType")), False),
             "quality": row.get("quality"),
             "price": row.get("price"),
             # 物品说明：完整文案留给悬停，行内是否展示由 _item_extras 按品类决定。
@@ -239,8 +367,13 @@ def build_items(tables):
             "steal": steal,
             "demand": bool(row.get("canDemand")),
             "demand_cost": _int(row.get("intimacy_deduction")),
+            "req_layer": _int(row.get("required_cultivation")),
+            "realm_id": _int(row.get("cultivateRealm")),
         }
     realms = build_realms(tables)
+    for r in _rows(tables.get("tbcultivaterealm") or []):
+        if isinstance(r, dict) and r.get("id") is not None and not _text(r.get("realm_name")):
+            realms[str(r["id"])] = "未知境界"
     # 索要：tbnpcbagrule 按 NPC 配置指向索要模板，模板里是该 NPC 可被索要的固定物品池。
     templates = {str(r.get("id")): r for r in _rows(tables["tbnpcitemdemandholdtemplate"])
                  if isinstance(r, dict) and r.get("id") is not None}
@@ -283,6 +416,7 @@ def build_items(tables):
         npcs[str(row["id"])] = {
             "name": _text(row.get("npcName")) or _text(row.get("npcTitle")) or "未识别角色",
             "realm": realms.get(str(layer or 0)) or _text(row.get("layerZeroShowText")) or "凡人",
+            "layer_id": _int(layer),
             "can_steal": bool(row.get("can_steal", True)) if has_flag else True,
             "demand": demands.get(str(row["id"])) or [],
             "supply": supplies.get(str(row["id"])) or [],
@@ -290,9 +424,20 @@ def build_items(tables):
     if not items:
         raise ValueError("物品配置为空")
     _item_extras(items, tables)
+    spaces = build_spaces(tables)
+    space_rows = {str(_int(r.get("id"))): r for r in _rows(tables.get("tbspace") or [])
+                  if isinstance(r, dict) and r.get("id") is not None}
+    for key, space in spaces.items():
+        row = space_rows.get(key)
+        if row is not None and not _text(row.get("spaceName")):
+            old = "地点 %s" % row["id"]
+            space["name"] = "未知地点"
+            space["path"] = ["未知地点" if p == old else p for p in (space.get("path") or [])]
+            space["region"] = space["path"][0] if space["path"] else "未知地点"
     result = {"schema": SCHEMA, "items": items, "npcs": npcs, "intimacy": tiers,
-              "spaces": build_spaces(tables), "realms": realms}
+              "spaces": spaces, "realms": realms}
     result.update(_gift_pool_meta(tables))
+    result.update(_rule_meta(tables, _constant_values(tables)))
     return result
 
 

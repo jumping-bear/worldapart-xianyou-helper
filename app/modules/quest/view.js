@@ -3,7 +3,7 @@
 const KEY='worldapart.quest.story.v4';
 const STATUS={done:'已完成',doing:'进行中',submitted:'待提交',failed:'已失败',abandoned:'已放弃',ready:'可接取',opened:'已开启',cond:'条件不足',wait:'未触发（需满足条件）',unpicked:'未选分支',missed:'已错过',legacy:'已废弃'};
 const FILTERS=[['all','全部'],['ready','可接取'],['opened','已开启'],['doing','进行中'],['submitted','待提交'],
-  ['wait','未触发'],['cond','条件不足'],['unverified','旧版任务'],['unpicked','未选分支'],
+  ['wait','未触发'],['cond','条件不足'],['unverified','旧版/待确认'],['unpicked','未选分支'],
   ['missed','已错过'],['failed','失败/放弃'],['done','已完成']];
 // 章节顺序与配色来自配置表（境界表），新增境界不用改代码
 
@@ -50,12 +50,15 @@ function initQuest(){
  const rewardTip=x=>[(x.sources||[]).join('/'),x.type?('类型：'+x.type):'',x.price?('参考价 '+x.price):''].filter(Boolean).join(' · ');
  const rewardChips=(r,limit)=>{
    const list=(r.rewards||[]).filter(x=>x.name!=='灵石');
-   const stone=r.reward_stone||0,cap=limit||3;
+   const stone=r.reward_stone||(r.rewards||[]).filter(x=>x.name==='灵石').reduce((s,x)=>s+(Number(x.max)||0),0),cap=limit||3;
    let out=list.slice(0,cap).map(x=>`<span class="sq-rw ${qClass(x.quality,'f')}" title="${esc(rewardTip(x))}">${esc(x.name)}×${x.min===x.max?x.min:x.min+'-'+x.max}</span>`);
    if(list.length>cap)out.push(`<span class="sq-rw more">+${list.length-cap}</span>`);
    if(stone)out.push(`<span class="sq-stone">灵石 ${stone}</span>`);
    return out.join('');
  };
+ const rewardListHtml=r=>(r.rewards||[]).length
+   ? `<div class="sq-rwlist">${r.rewards.map(x=>`<span class="sq-rw ${qClass(x.quality,'f')}" title="${esc(rewardTip(x))}">${x.item?`<span data-loc="raw">${esc(x.name)}</span>`:esc(x.name)}×${x.min===x.max?x.min:x.min+'-'+x.max}<i>${esc((x.sources||[]).join('/'))}</i></span>`).join('')}</div>`
+   : `<div class="sq-muted">剧情向，无固定奖励</div>`;
  const isStone=x=>x&&x.name==='灵石';
  // 未完成任务里的高品质奖励：支线首页优先展示这些，而不是“还能拿多少灵石”。
  const hiReward=x=>!isStone(x)&&(Number(x.quality)||0)>=HI_QUALITY_STRICT;
@@ -74,9 +77,15 @@ function initQuest(){
    (r.option_gates||[]).map(g=>(g.option||'')+' '+(g.text||'')).join(' ')].join(' ').toLowerCase();
  const query=()=>(state.q||'').trim().toLowerCase();
  const match=r=>!query()||hay(r).includes(query());
- const passStatus=r=>state.status==='all'
-   ||(state.status==='unverified'?!!(r.entry_unverified||r.legacy)
-     :(state.status==='failed'?['failed','abandoned'].indexOf(sk(r))>=0:sk(r)===state.status));
+ const matchStatus=(r,st)=>{
+   const cur=st===undefined?state.status:st;
+   return cur==='all'||(cur==='unverified'?!!(r.entry_unverified||r.legacy)&&!r.done
+     :(cur==='ready'?sk(r)==='ready'&&!r.entry_unverified
+       :(cur==='failed'?['failed','abandoned'].indexOf(sk(r))>=0:sk(r)===cur)));
+ };
+ const passStatus=r=>matchStatus(r);
+ const lineQueryMatch=line=>!!query()&&lineText(line).includes(query());
+ const nodeMatch=(line,r)=>passStatus(r)&&(match(r)||lineQueryMatch(line));
 
  function checkRow(c){
    const ok=c.ok===true,bad=c.ok===false;
@@ -86,22 +95,27 @@ function initQuest(){
  function sceneHtml(g){
    const c=g.context||{},sibs=c.siblings||[],lns=(c.lines||[]).slice(0,4);
    if(!sibs.length&&!lns.length)return '';
-   return `<details class="sq-say"><summary>当时的对话${c.npc_name?' · '+esc(c.npc_name):''}</summary><div class="sq-say-body">`+
-     lns.map(l=>`<div class="sq-dline"><span>${esc(l.sub)}</span>${esc(l.text)}</div>`).join('')+
-     (sibs.length?`<div class="sq-sibs">${sibs.map(s=>`<span class="${esc(s)===g.option?'cur':''}">${esc(s)}</span>`).join('')}</div>`:'')+
+   return `<details class="sq-say"><summary>当时的对话${c.npc_name?' · <span data-loc="raw">'+esc(c.npc_name)+'</span>':''}</summary><div class="sq-say-body">`+
+     lns.map(l=>`<div class="sq-dline"><span data-loc="raw">${esc(l.sub)}</span><span data-loc="raw">${esc(l.text)}</span></div>`).join('')+
+     (sibs.length?`<div class="sq-sibs">${sibs.map(s=>`<span class="${s===g.option?'cur':''}" data-loc="raw">${esc(s)}</span>`).join('')}</div>`:'')+
      `</div></details>`;
  }
  function gatesHtml(r){
    const gates=r.gate_eval||[];if(!gates.length)return '';
    return `<div class="sq-sec">选项与门槛</div>`+gates.map(g=>{
      const ev=g.eval||{},ok=ev.ok===true,bad=ev.ok===false;
+     const miss=!!g.hint_missing&&!!g.text&&g.text!=='无额外条件';
+     const sub=ev.checks&&ev.checks.length>1
+       ? `<div class="sq-checks">${ev.logic?`<div class="sq-logic">${esc(ev.logic)}</div>`:''}${ev.checks.map(checkRow).join('')}</div>`:'';
+     const curTxt=(ok||bad)&&ev.cur_text?('· 你当前 '+esc(ev.cur_text)):'';
      return `<div class="sq-opt ${ok?'ok':bad?'bad':''}">`+
-       `<div class="sq-opt-h"><span class="sq-optn">选项「${esc(g.option||'—')}」</span>`+
+       `<div class="sq-opt-h"><span class="sq-optn"><span>选项</span>${g.option?`<span data-loc="raw">「${esc(g.option)}」</span>`:'—'}</span>`+
        `<span class="sq-dotsep">·</span><span class="sq-need">需 ${esc(g.text||'无额外条件')}</span>`+
-       (g.hint_missing?'<span class="sq-tag risk">容易选错</span>':'')+
-       `<span class="sq-cur ${ok?'ok':bad?'bad':''}">${ev.cur_text?('· 你当前 '+esc(ev.cur_text)):''}${ok?' ✓':bad?' ✗':''}</span></div>`+
-       (g.hint_missing?'<div class="sq-note">游戏内不会提示这个条件，选之前先看清门槛。</div>':'')+
-       (g.hint?`<div class="sq-note">游戏内选项提示：${esc(g.hint)}</div>`:'')+
+       (miss?'<span class="sq-tag risk">容易选错</span>':'')+
+       `<span class="sq-cur ${ok?'ok':bad?'bad':''}">${curTxt}${ok?' ✓':bad?' ✗':''}</span></div>`+
+       (sub?sub:'')+
+       (miss?'<div class="sq-note">游戏内不会提示这个条件，选之前先看清门槛。</div>':'')+
+       (g.hint?`<div class="sq-note"><span>游戏内选项提示：</span><span data-loc="raw">${esc(g.hint)}</span></div>`:'')+
        sceneHtml(g)+`</div>`;
    }).join('');
  }
@@ -163,14 +177,12 @@ function initQuest(){
      ? `<div class="sq-checks">${logic?`<div class="sq-logic">${esc(logic)}</div>`:''}${checks.map(checkRow).join('')}</div>`+
        (gaps.length?`<div class="sq-gap"><b>还差</b>${gaps.map(g=>`<span>${esc(g)}</span>`).join('')}</div>`:'')
      : `<div class="sq-muted">${esc(r.open_text||r.cond_text||r.trigger_text||r.trigger_line||((r.prereq||[]).length?'完成上面的前置后自动出现':'剧情到这里自动出现，不需要额外条件'))}</div>`;
-   const rewards=(r.rewards||[]).length
-     ? `<div class="sq-rwlist">${r.rewards.map(x=>`<span class="sq-rw ${qClass(x.quality,'f')}" title="${esc(rewardTip(x))}">${esc(x.name)}×${x.min===x.max?x.min:x.min+'-'+x.max}<i>${esc((x.sources||[]).join('/'))}</i></span>`).join('')}</div>`
-     : `<div class="sq-muted">剧情向，无固定奖励</div>`;
-   return howHtml(r)+sameNameHtml(r)+`<div class="sq-sec">触发条件</div>${cond}`+
-     (r.desc?`<div class="sq-sec">这一段剧情</div><div class="sq-desc">${linkify(r.desc)}</div>`:'')+
-     gatesHtml(r)+
-     ((r.objectives||[]).length?`<div class="sq-sec">要做的事</div><ul class="sq-objs">${r.objectives.map(o=>`<li>${esc(o.text)}${o.npc?'<em>'+esc(o.npc)+'</em>':''}</li>`).join('')}</ul>`:'')+
-     `<div class="sq-sec">奖励</div>${rewards}`+
+    const rewards=rewardListHtml(r);
+    return howHtml(r)+sameNameHtml(r)+`<div class="sq-sec">触发条件</div>${cond}`+
+      (r.desc?`<div class="sq-sec">这一段剧情</div><div class="sq-desc" data-loc="raw">${linkify(r.desc)}</div>`:'')+
+      gatesHtml(r)+
+      ((r.objectives||[]).length?`<div class="sq-sec">要做的事</div><ul class="sq-objs">${r.objectives.map(o=>`<li><span data-loc="raw">${esc(o.text)}</span>${o.npc?'<em data-loc="raw">'+esc(o.npc)+'</em>':''}</li>`).join('')}</ul>`:'')+
+      `<div class="sq-sec">奖励</div>${rewards}`+
      (r.egg_note?eggHtml(r.egg_note):'')+
      (r.egg_note?'':(r.status_hint?`<div class="sq-hint"><b>怎么走</b>${esc(r.status_hint)}</div>`:''))+
      (r.unreachable?`<div class="sq-warn">${esc(r.unreachable_text)}</div>`:'');
@@ -185,7 +197,7 @@ function initQuest(){
    const hit=match(r)&&!!query();
    const open=hit?' open':'';
    return `<details class="sq-node k-${key}${r.hidden?' hidden':''}${hit?' hit':''}" data-q="${r.id}"${open}>`+
-     `<summary><span class="sq-step">${index}</span><span class="sq-nm">${esc(r.name)}</span>`+
+      `<summary><span class="sq-step">${index}</span><span class="sq-nm" data-loc="raw">${esc(r.name)}</span>`+
      (dupNameOf[r.id]?'<span class="sq-tag dup" title="游戏里有多个同名任务，注意区分">同名</span>':'')+
      (r.legacy?'<span class="sq-tag legacy" title="配置里只剩这条任务和接取选项，但既没有触发表达式也没有接取条件，且同名新版本已替代它；游戏里没有入口，后续环节也走不到">旧版任务 · 已废弃</span>':(r.entry_unverified?'<span class="sq-tag legacy" title="配置里仍有任务和接取选项，但当前版本没找到实际入口，可能是旧版遗留；游戏里确认看不到后可当作已错过">旧版入口 · 待确认</span>':''))+
      `<span class="sq-badge b-${key}">${esc(statusText(r))}</span>`+
@@ -203,11 +215,12 @@ function initQuest(){
    const list=(r.gate_eval||[]).filter(g=>g&&g.option);
    if(!list.length)return '';
    return `<span class="sq-opts-inline">`+
-     list.slice(0,3).map(g=>{
-       const ev=g.eval||{},cls=ev.ok===true?' ok':(ev.ok===false?' no':'');
-       const need=g.text&&g.text!=='无额外条件'?`<em>需 ${esc(g.text)}</em>`:'';
-       return `<span class="sq-opt-tag${cls}" title="${esc('选项「'+g.option+'」 · 需 '+(g.text||'无额外条件'))}">${esc(g.option)}${need}</span>`;
-     }).join('')+
+    list.slice(0,3).map(g=>{
+      const ev=g.eval||{},cls=ev.ok===true?' ok':(ev.ok===false?' no':'');
+      const txt=g.text||'',short=txt.length>28?txt.slice(0,28)+'…':txt;
+      const need=txt&&txt!=='无额外条件'?`<em>需 ${esc(short)}</em>`:'';
+      return `<span class="sq-opt-tag${cls}" title="${esc('选项「'+g.option+'」 · 需 '+(txt||'无额外条件'))}"><span data-loc="raw">${esc(g.option)}</span>${need}</span>`;
+    }).join('')+
      (list.length>3?`<span class="sq-opt-tag more">等 ${list.length} 个选项</span>`:'')+
      `</span>`;
  }
@@ -242,9 +255,9 @@ function initQuest(){
    return 3;
  };
  const depthOf=(line,r)=>Number((line.depths||{})[String(r.id)]||r.chain_index||1);
- function ringHtml(line,r){
-   if(!passStatus(r)||!match(r))return '';
-   const d=depthOf(line,r);
+  function ringHtml(line,r){
+    if(!nodeMatch(line,r))return '';
+    const d=depthOf(line,r);
    return `<div class="sq-ring"><div class="sq-rail"><span class="sq-dot">${d}</span><i class="sq-bar"></i></div>`+
      `<div class="sq-nodes">${nodeHtml(r,d)}</div></div>`;
  }
@@ -270,8 +283,8 @@ function initQuest(){
    if(!fresh.length)return '';
    const last=fresh[fresh.length-1];
    const nx=g.children[last.id]||[];
-   const visible=fresh.filter(r=>passStatus(r)&&match(r));
-   if(!visible.length&&nx.length<2)return '';
+    const visible=fresh.filter(r=>nodeMatch(line,r));
+    if(!visible.length&&nx.length<2)return '';
    fresh.forEach(r=>seen.add(r.id));
    const tag=laneTag(walked,ctx.peerNodes||[],ctx.exclusive);
    let inner=visible.map(r=>ringHtml(line,r)).join('');
@@ -322,8 +335,8 @@ function initQuest(){
      }
      out+=prefix+fork;
    }
-   // 兜底：万一以后配置里出现环或断链，没画到的节点单独收在最后，不能丢。
-   const left=(line.quests||[]).map(id=>byId[id]).filter(r=>r&&!seen.has(r.id)&&passStatus(r)&&match(r));
+    // 兜底：万一以后配置里出现环或断链，没画到的节点单独收在最后，不能丢。
+    const left=(line.quests||[]).map(id=>byId[id]).filter(r=>r&&!seen.has(r.id)&&nodeMatch(line,r));
    if(left.length)out+=`<div class="sq-fork"><div class="sq-fork-h">未接上主线<em>配置里的后继关系断了</em></div>`+
      `<div class="sq-lanes nest">${left.map(r=>ringHtml(line,r)).join('')}</div></div>`;
    return out;
@@ -380,15 +393,16 @@ function initQuest(){
        `<div class="sq-int-opts">${opts||'<span class="sq-note">交互后接取后续任务</span>'}</div></div>`+
      `</details></div></div>`;
  }
- function lineHtml(line){
-   const nodes=lineNodes(line),visible=nodes.filter(passStatus);
-   if(!nodes.length||(!visible.length&&state.status!=='all'))return '';
-   if(query()&&!nodes.some(match)&&!lineText(line).includes(query()))return '';
-   const body=lineBody(line);
-   if(!body)return '';
-   const stored=state.open[line.id];
-   const nextRow=line.next?byId[line.next]:null;
-   const open=(state.q?true:(stored!==undefined?stored:(line.status_key==='submitted'||line.doing>0||(nextRow&&(nextRow.doing||sk(nextRow)==='ready')))));
+  function lineHtml(line){
+    const nodes=lineNodes(line),visible=nodes.filter(passStatus);
+    if(!nodes.length||(!visible.length&&state.status!=='all'))return '';
+    if(query()&&!nodes.some(match)&&!lineText(line).includes(query()))return '';
+    const stored=state.open[line.id];
+    const nextRow=line.next?byId[line.next]:null;
+    const open=(state.q?true:(stored!==undefined?stored:(line.status_key==='submitted'||line.doing>0||(nextRow&&(nextRow.doing||sk(nextRow)==='ready')))));
+    // 折叠的剧情线先不生成内部节点 HTML，首次展开时再填充，降低首屏与搜索重绘开销。
+    const body=open?lineBody(line):'';
+    if(open&&!body)return '';
    const npcs=(line.npc||[]).filter(n=>n&&line.name.indexOf(n)<0);
    const subNotes=[];
    if(line.status_key==='done'){
@@ -397,33 +411,38 @@ function initQuest(){
      if(line.missed)subNotes.push(`<span class="sq-tag"${tip}>${line.missed} 条已错过</span>`);
      if(line.legacy)subNotes.push(`<span class="sq-tag"${tip}>${line.legacy} 条旧版</span>`);
    }
-   return `<details class="sq-line" data-line="${esc(line.id)}"${open?' open':''}>`+
-     `<summary class="sq-line-h"><span class="sq-chap ${chapCls(line.chapter)}">${esc(line.chapter)}</span>`+
-     (line.region?`<span class="sq-region">${esc(line.region)}</span>`:'')+
-     `<span class="sq-lname">${esc(line.name)}</span>`+
+    return `<details class="sq-line" data-line="${esc(line.id)}"${open?' open':''}>`+
+      `<summary class="sq-line-h"><span class="sq-chap ${chapCls(line.chapter)}">${esc(line.chapter)}</span>`+
+      (line.region?`<span class="sq-region">${esc(line.region)}</span>`:'')+
+      `<span class="sq-lname" data-loc="raw">${esc(line.name)}</span>`+
      `<span class="sq-badge b-${esc(line.status_key||'wait')}">${esc(line.status_label||'')}</span>`+
      subNotes.join('')+
      (npcs.length?`<span class="sq-npc">${esc(npcs.slice(0,3).join('、'))}</span>`:'')+
      `<span class="sq-prog" title="已走环数 / 可走环数（不含未选分支、已错过与旧版废弃）">${line.total?('已走 '+line.done+'/'+line.total):(line.status_key==='missed'?'无法再接':(line.status_key==='unpicked'?'已走其他分支':'—'))}</span>`+
      (()=>{const hi=hiOfLine(line);return hi.length?`<span class="sq-hiwrap" title="未完成支线里品质 ≥4 的奖励">${hi.slice(0,2).map(x=>hiChip(x)).join('')}${hi.length>2?`<span class="sq-hi-more">+${hi.length-2}</span>`:''}</span>`:''})()+
      `<span class="sq-caret">›</span></summary>`+
-     `<div class="sq-spine">${body}</div></details>`;
- }
- function flatCard(r){
-   const key=sk(r),cy=r.cond_eval||{},checks=cy.checks||[];
-   return `<details class="sq-flat${r.hidden?' hidden':''}" data-q="${r.id}">`+
-     `<summary><span class="sq-nm">${esc(r.name)}</span><span class="sq-badge b-${key}">${esc(statusText(r))}</span>`+
-     (r.hidden?'<span class="sq-tag hid">不显示在任务面板</span>':'')+
-     (r.retry_of?'<span class="sq-tag retry" title="失败后的重试记录，跟随宿主任务展示，不单独成线">重试</span>':'')+
-     ((r.retry_ids||[]).length?'<span class="sq-tag retry" title="小游戏失败后会生成重试任务，不单独占线">失败可重试</span>':'')+
-     `<span class="sq-rwline">${rewardChips(r,2)}</span><span class="sq-loc">${esc(locText(r))}</span></summary>`+
-     `<div class="sq-body">`+entities.button('quest',r.name,LANG==='en'?'Details':'查看关联')+
-       (checks.length?`<div class="sq-checks">${checks.map(checkRow).join('')}</div>`:'')+
-       (!checks.length&&r.open_text?`<div class="sq-muted">开启：${esc(r.open_text)}</div>`:'')+
-       (r.status_hint?`<div class="sq-hint"><b>怎么走</b>${esc(r.status_hint)}</div>`:'')+
-       (r.desc?`<div class="sq-muted">${esc(r.desc)}</div>`:'')+
-       gatesHtml(r)+eggHtml(r.egg_note)+`</div></details>`;
- }
+      `<div class="sq-spine"${open?'':' data-lazy="1"'}>${body}</div></details>`;
+  }
+  function flatBodyHtml(r){
+    const cy=r.cond_eval||{},checks=cy.checks||[];
+    return `<div class="sq-body">`+entities.button('quest',r.name,LANG==='en'?'Details':'查看关联')+
+      howHtml(r)+
+      (checks.length?`<div class="sq-sec">触发条件</div><div class="sq-checks">${checks.map(checkRow).join('')}</div>`:'')+
+      (!checks.length&&r.open_text?`<div class="sq-muted">开启：${esc(r.open_text)}</div>`:'')+
+      (r.status_hint?`<div class="sq-hint"><b>怎么走</b>${esc(r.status_hint)}</div>`:'')+
+      (r.desc?`<div class="sq-muted" data-loc="raw">${esc(r.desc)}</div>`:'')+
+      gatesHtml(r)+`<div class="sq-sec">奖励</div>`+rewardListHtml(r)+eggHtml(r.egg_note)+`</div>`;
+  }
+  function flatCard(r){
+    const key=sk(r),open=!!(query()&&match(r));
+    return `<details class="sq-flat${r.hidden?' hidden':''}" data-q="${r.id}"${open?' open':''}>`+
+      `<summary><span class="sq-nm" data-loc="raw">${esc(r.name)}</span><span class="sq-badge b-${key}">${esc(statusText(r))}</span>`+
+      (r.hidden?'<span class="sq-tag hid">不显示在任务面板</span>':'')+
+      (r.retry_of?'<span class="sq-tag retry" title="失败后的重试记录，跟随宿主任务展示，不单独成线">重试</span>':'')+
+      ((r.retry_ids||[]).length?'<span class="sq-tag retry" title="小游戏失败后会生成重试任务，不单独占线">失败可重试</span>':'')+
+      `<span class="sq-rwline">${rewardChips(r,2)}</span><span class="sq-loc">${esc(locText(r))}</span></summary>`+
+      `<div class="sq-fbody"${open?'':' data-lazy="1"'}>${open?flatBodyHtml(r):''}</div></details>`;
+  }
  function flatHtml(){
    const list=rows.filter(r=>passStatus(r)&&match(r));
    if(!list.length)return '';
@@ -455,7 +474,7 @@ function initQuest(){
      ||(CHAP_ORDER[a.chapter]||99)-(CHAP_ORDER[b.chapter]||99)
      ||(b.done/Math.max(1,b.total))-(a.done/Math.max(1,a.total))
      ||a.name.localeCompare(b.name,'zh-CN'));
-   const questCount=visible.reduce((sum,line)=>sum+lineNodes(line).filter(r=>passStatus(r)&&match(r)).length,0);
+    const questCount=visible.reduce((sum,line)=>sum+lineNodes(line).filter(r=>nodeMatch(line,r)).length,0);
    $('qcount').textContent=`剧情线：${visible.length} 条 / ${questCount} 个支线 · 共 ${stats.storylines||lines.length} 条`;
    list.innerHTML=visible.map(lineHtml).join('')||'<div class="empty">没有符合条件的剧情线，换个筛选试试。</div>';
    if(query()&&query().length>=2){
@@ -472,11 +491,7 @@ function initQuest(){
    `<div class="card"><div class="k">隐藏任务</div><div class="v">${stats.hidden||0} <span>个</span></div><div class="s">不会显示在游戏任务面板</div></div>`+
    `</div>`;
  const legend=`<div class="legend"><span>物品品质：</span>${QUALITY_NAMES.map((n,i)=>`<span><i style="background:var(--q${i})"></i>${n}</span>`).join('')}</div>`;
- const chipCount=v=>v==='all'?rows.length
-   :(v==='unverified'?rows.filter(r=>(r.entry_unverified||r.legacy)&&!r.done).length
-     :v==='ready'?rows.filter(r=>sk(r)==='ready'&&!r.entry_unverified).length
-     :v==='failed'?rows.filter(r=>['failed','abandoned'].indexOf(sk(r))>=0).length
-     :rows.filter(r=>sk(r)===v).length);
+  const chipCount=v=>rows.filter(r=>matchStatus(r,v)).length;
  host.innerHTML=sourceHtml(m)+cards+
    `<div class="search-panel"><div class="search-fields" style="grid-template-columns:1fr"><label class="search-field"><span>找任务 / 剧情线 / 委托人 / 地点 / 奖励</span><input id="qs" placeholder="输入任务名、剧情线、委托人、地点或奖励"></label></div></div>`+
    `<div class="chips" id="qview"><span class="chip-label">视图</span>`+
@@ -501,10 +516,24 @@ function initQuest(){
    return progressUI.reveal(card,$('qs'));
  };
  $('qs').oninput=e=>{state.q=e.target.value;store.set(KEY,state);render()};
- $('qlist').addEventListener('toggle',e=>{
-   const el=e.target;
-   if(el.classList&&el.classList.contains('sq-line')){state.open[el.dataset.line]=el.open;store.set(KEY,state)}
- },true);
+  $('qlist').addEventListener('toggle',e=>{
+    const el=e.target;
+    if(el.classList&&el.classList.contains('sq-line')){
+      state.open[el.dataset.line]=el.open;store.set(KEY,state);
+      if(el.open){
+        const sp=el.querySelector&&el.querySelector('.sq-spine');
+        if(sp&&!sp.innerHTML){
+          const ln=lines.find(x=>String(x.id)===String(el.dataset.line));
+          if(ln)sp.innerHTML=lineBody(ln);
+        }
+      }
+      return;
+    }
+    if(el.classList&&el.classList.contains('sq-flat')&&el.open){
+      const bd=el.querySelector&&el.querySelector('.sq-fbody');
+      if(bd&&!bd.innerHTML){const row=byId[Number(el.dataset.q)];if(row)bd.innerHTML=flatBodyHtml(row)}
+    }
+  },true);
  render();
  // 任务名可点：跳到对应剧情线的节点；不在支线页的任务给出归属提示
  function notice(text){
@@ -516,24 +545,29 @@ function initQuest(){
    box.parentNode.insertBefore(tip,box);
    setTimeout(()=>{if(tip.parentNode)tip.remove()},3200);
  }
- function jumpTo(qid){
-   qid=Number(qid);
-   const line=lines.filter(l=>(l.quests||[]).indexOf(qid)>=0)[0];
-   if(!line){
-     const info=questIndex[String(qid)]||{};
-     notice(info.name?('「'+info.name+'」属于'+(info.type_name||'其他任务')+'，不在支线页。'):'这个任务不在支线页。');
-     return;
-   }
-   state.open[line.id]=true;store.set(KEY,state);render();
-   requestAnimationFrame(()=>{
-     const el=document.querySelector('[data-q="'+qid+'"]');
-     if(!el)return;
-     if(el.tagName==='DETAILS')el.open=true;
-     if(el.scrollIntoView)el.scrollIntoView({block:'center'});
-     el.classList.add('sq-flash');
-     setTimeout(()=>el.classList.remove('sq-flash'),1800);
-   });
- }
+  function jumpTo(qid){
+    qid=Number(qid);
+    const target=byId[qid];
+    const line=lines.filter(l=>(l.quests||[]).indexOf(qid)>=0)[0];
+    if(!line&&!target){
+      const info=questIndex[String(qid)]||{};
+      notice(info.name?('「'+info.name+'」属于'+(info.type_name||'其他任务')+'，不在支线页。'):'这个任务不在支线页。');
+      return;
+    }
+    // 目标被当前状态筛选或搜索词挡住时先清掉遮挡项，确保跳转后一定能看到。
+    if(state.status!=='all'&&(line?!target||!passStatus(target):true))state.status='all';
+    if(state.q&&target&&!match(target))state.q='';
+    if(line){state.open[line.id]=true}else{state.view='flat'}
+    store.set(KEY,state);render();
+    requestAnimationFrame(()=>{
+      const el=document.querySelector('#qlist [data-q="'+qid+'"]');
+      if(!el)return;
+      if(el.tagName==='DETAILS')el.open=true;
+      if(el.scrollIntoView)el.scrollIntoView({block:'center'});
+      el.classList.add('sq-flash');
+      setTimeout(()=>el.classList.remove('sq-flash'),1800);
+    });
+  }
  $('qlist').addEventListener('click',e=>{
    const ref=e.target.closest('[data-jump]');
    if(!ref)return;

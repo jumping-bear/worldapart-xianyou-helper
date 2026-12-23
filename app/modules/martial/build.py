@@ -77,12 +77,34 @@ def build(tables):
     def npc_name(npc_id):
         return npc_names.get(str(npc_id)) or "未识别角色"
 
-    item_names, item_prices = {}, {}
+    # 对齐 GameItemTipProvider.CollectSourceRoutes：剔除 is_hide 路线并去重名称。
+    route_text = {}
+    for row in _rows(tables.get("tbsourceroute")):
+        if isinstance(row, dict) and row.get("id") is not None and not _int(row.get("is_hide")):
+            text = _text(row.get("des")).strip()
+            if text:
+                route_text[_int(row["id"])] = text
+
+    item_names, item_prices, item_routes = {}, {}, {}
     for row in _rows(tables.get("tbitem")):
         if isinstance(row, dict) and row.get("id") is not None:
             key = str(row["id"])
             item_names[key] = _text(row.get("itemName")) or ("未识别物品")
             item_prices[key] = _int(row.get("price"))
+            routes = []
+            for rid in row.get("sourceRoutes") or []:
+                text = route_text.get(_int(rid))
+                if text and text not in routes:
+                    routes.append(text)
+            item_routes[key] = routes
+
+    limits = {"core": 0, "core_art": 0, "resonance": 0}
+    for row in _rows(tables.get("tbcombatconstants")):
+        if isinstance(row, dict):
+            limits = {"core": _int(row.get("CorePassiveSlotCount")),
+                      "core_art": _int(row.get("CorePassiveSkillSlotCount")),
+                      "resonance": _int(row.get("SupportSkillSlotCount"))}
+            break
 
     shops = {}
     for rule in _rows(tables.get("tbnpcbagrule")):
@@ -101,11 +123,23 @@ def build(tables):
               if isinstance(row, dict)}
     levels = {_int(row.get("id")): row for row in _rows(tables.get("tbskilllevel"))
               if isinstance(row, dict)}
+    skill_levels = {}
+    for row in _rows(tables.get("tbskilllevel")):
+        if isinstance(row, dict) and row.get("id") is not None:
+            skill_levels.setdefault((_int(row.get("id")), _int(row.get("level"))), row)
+
+    def level_row(skill_id, skill):
+        # 对齐 Skill.TryGetInitialLevel：优先 skill.levels 内有效初始档，而非同 id 最后一条等级行。
+        for lv in (skill or {}).get("levels") or []:
+            lv = _int(lv)
+            if lv > 0 and (skill_id, lv) in skill_levels:
+                return skill_levels[(skill_id, lv)]
+        return skill_levels.get((skill_id, 1)) or levels.get(skill_id) or {}
 
     def tier_item(skill_id):
         skill_id = _int(skill_id)
         skill = skills.get(skill_id) or {}
-        desc = _plain((levels.get(skill_id) or {}).get("des")) or _plain(skill.get("des"))
+        desc = _plain(level_row(skill_id, skill).get("des")) or _plain(skill.get("des"))
         return {"need": 0, "skill": skill_id, "name": _text(skill.get("name")),
                 "desc": _clip(desc, DESC_LIMIT)}
 
@@ -164,6 +198,14 @@ def build(tables):
 
     raw_cores = [row for row in _rows(tables.get("tbpassiveskill"))
                  if isinstance(row, dict) and _int(row.get("ability_kind")) == 5]
+    # 对齐 CombatModel.IsExclusiveSectSeries：专属系列 id 对应同名 companion_id 的心法。
+    non_zero_elements = {_int(k) for k in elements if _int(k) != 0}
+    exclusive_series = sorted({
+        _int(row.get("id")) for row in raw_cores
+        if _int(row.get("id")) > 1
+        and _int(row.get("companion_id")) == _int(row.get("id"))
+        and (not non_zero_elements or _int(row.get("element")) in non_zero_elements)
+    })
     groups = {}
     for row in raw_cores:
         key = (_text(row.get("name")), _int(row.get("skill_tier")), _int(row.get("sect_id")))
@@ -205,9 +247,12 @@ def build(tables):
             "element": _int(row.get("element")),
             "tier": _int(row.get("skill_tier")),
             "sect": _int(row.get("sect_id")),
-            "slots": _int(row.get("skill_slot_count")),
+            "companion": _int(row.get("companion_id")),
+            # 对齐 CombatModel.GetCorePassiveSkillSlotCount：取全局常量与心法自身格数的较大值。
+            "slots": max(limits["core_art"], _int(row.get("skill_slot_count"))),
             "book": book,
             "price": item_prices.get(str(book), 0) if book else 0,
+            "routes": list(item_routes.get(str(book), [])) if book else [],
             "stack": stack,
             "unit": unit,
             "init": [_int(x) for x in row.get("init_skills") or [] if _int(x)],
@@ -225,7 +270,7 @@ def build(tables):
         if not isinstance(row, dict) or _int(row.get("ability_kind")) != 2 or not row.get("sect_id"):
             continue
         art_id, book = _int(row.get("id")), _int(row.get("item_id"))
-        desc = _plain((levels.get(art_id) or {}).get("des")) or _plain(row.get("des"))
+        desc = _plain(level_row(art_id, row).get("des")) or _plain(row.get("des"))
         if book:
             book_ids.add(book)
         arts.append({
@@ -234,8 +279,10 @@ def build(tables):
             "element": _int(row.get("element")),
             "tier": _int(row.get("skill_tier")),
             "sect": _int(row.get("sect_id")),
+            "companion": _int(row.get("companion_id")),
             "book": book,
             "price": item_prices.get(str(book), 0) if book else 0,
+            "routes": list(item_routes.get(str(book), [])) if book else [],
             "teach": teach_of(art_teach.get(art_id), "consult_visible"),
             "comprehend": learn.get((1, art_id)),
             "desc": _clip(desc, DESC_LIMIT),
@@ -256,10 +303,6 @@ def build(tables):
     resonance_rows = [row for row in _rows(tables.get("tbskill"))
                       if isinstance(row, dict) and _int(row.get("ability_kind")) == 3]
     resonance_ids = {_int(row.get("id")) for row in resonance_rows}
-    skill_levels = {}
-    for row in _rows(tables.get("tbskilllevel")):
-        if isinstance(row, dict) and row.get("id") is not None:
-            skill_levels.setdefault((_int(row.get("id")), _int(row.get("level"))), row)
 
     phase_rows = {_int(row.get("id")): row for row in _rows(tables.get("tbcultivatephase"))
                   if isinstance(row, dict) and row.get("id") is not None}
@@ -298,7 +341,7 @@ def build(tables):
         if not res_npc or not unlock_layer:
             continue
         tid = _int(row.get("id"))
-        lrow = skill_levels.get((tid, 1)) or levels.get(tid) or {}
+        lrow = level_row(tid, row)
         desc = _plain(lrow.get("des")) or _plain(row.get("des"))
         traits_by_npc.setdefault(res_npc, []).append({
             "id": tid,
@@ -354,7 +397,7 @@ def build(tables):
         skill_id = _int(row.get("id"))
         tier = _int(row.get("skill_tier"))
         owner = owner_by_skill.get(skill_id)
-        lrow = skill_levels.get((skill_id, 1)) or levels.get(skill_id) or {}
+        lrow = level_row(skill_id, row)
         start_phase = tier_phase.get(tier)
         tier_name = (phases.get(str(start_phase)) if start_phase else None) or phases.get(str(tier)) or ""
         item = {
@@ -391,6 +434,8 @@ def build(tables):
         "phases": phases,
         "tier_phase": {str(key): value for key, value in sorted(tier_phase.items())},
         "layers": layers,
+        "limits": limits,
+        "exclusive_series": exclusive_series,
         "ordered_layers": ordered_layers,
         "layer_phase_name": layer_phase_name,
         "layer_realm": layer_realm,

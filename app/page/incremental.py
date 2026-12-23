@@ -21,8 +21,11 @@ function applyPatch(patch){
  searchIndex=null;
  const panel=$(active), y=window.scrollY;
  const selected=document.activeElement;
- const editing=selected&&panel?.contains(selected)&&selected.id;
- const selection=editing&&typeof selected.selectionStart==='number'?[selected.selectionStart,selected.selectionEnd]:null;
+ const editing=selected&&panel?.contains(selected)&&selected.id?selected.id:null;
+ const isInput=selected&&(selected.tagName==='INPUT'||selected.tagName==='TEXTAREA');
+ const editValue=isInput?selected.value:null;
+ const inputIndex=(!editing&&isInput)?Array.from(panel.querySelectorAll('input')).indexOf(selected):-1;
+ const selection=isInput&&typeof selected.selectionStart==='number'?[selected.selectionStart,selected.selectionEnd]:null;
  const sameProfile=profile===entities.profile();
  if(!sameProfile)pendingFolds.clear();
  for(const key of dirty)invalidateTab(key,sameProfile);
@@ -32,10 +35,23 @@ function applyPatch(patch){
  if(dirty.has(active)){
    renderTab(active);
    if(!renderedTabs.has(active))return false;
-   const input=editing&&$(editing);
+   let input=editing?$(editing):null;
+   if(!input&&inputIndex>=0){
+     const all=panel.querySelectorAll('input');
+     if(all[inputIndex])input=all[inputIndex];
+   }
    if(input){
+     // 正在输入的搜索框若在折叠 details 内，先展开再聚焦；补回未落库的值并触发过滤。
+     let fold=input.closest('details');
+     while(fold){fold.open=true;fold=fold.parentElement?fold.parentElement.closest('details'):null;}
+     if(editValue!==null&&input.value!==editValue){
+       input.value=editValue;
+       input.dispatchEvent(new Event('input',{bubbles:true}));
+     }
      input.focus({preventScroll:true});
-     if(selection)input.setSelectionRange(...selection);
+     if(selection&&typeof input.setSelectionRange==='function'){
+       try{input.setSelectionRange(...selection)}catch(e){}
+     }
    }
  }
  const filter=document.querySelector('.tab-filter');

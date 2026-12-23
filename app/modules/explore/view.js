@@ -26,7 +26,7 @@ function commissionHtml(e){
 
 function rowHtml(e,recommended){
   const tags=[];
-  if(e.status!=='可做')tags.push(`<span class="ex-tag ${e.status==='精力不足'?'warn':'off'}">${esc(e.status)}</span>`);
+  if(e.status!=='可做')tags.push(`<span class="ex-tag ${e.status==='精力不足'?'warn':'off'}"${e.status==='亲密度不足'&&n(e.unlock_intimacy)?` title="需亲密度达到 ${n(e.unlock_intimacy)}"`:''}>${esc(e.status)}</span>`);
   const exp=e.exp_max?`<b>${fmt(e.exp_min)}–${fmt(e.exp_max)}</b> <span>${esc(attrName(e.attr))}</span>`:'<span class="ex-muted">无属性经验</span>';
   const bonus=e.bonus?`<div class="ex-bonus">${esc(e.bonus)}</div>`:'';
   const tag=e.tag?`<span class="ex-tag">${esc(e.tag)}</span>`:'';
@@ -54,21 +54,32 @@ function sparBlock(group,r){
 
 function attrBlock(list,r){
   const attrs=r.attrs||[];
-  return attrs.map(a=>{
+  const known=new Set(attrs.map(a=>n(a.id)));
+  const out=attrs.map(a=>{
     const group=list.filter(e=>n(e.attr)===n(a.id));
     if(!group.length)return '';
-    const pct=a.need?Math.min(100,Math.floor(n(a.exp)*100/n(a.need))):100;
+    const pct=a.max_level||!a.max?100:Math.min(100,Math.floor(n(a.cur)*100/n(a.max)));
+    const expMain=a.max_level?'已满级':`${fmt(a.cur)} / ${fmt(a.max)}`;
+    const expSub=a.max_level?'':(a.capped?'已达当前境界上限':`还差 ${fmt(Math.max(0,n(a.max)-n(a.cur)))} 经验升级`);
+    const total=n(a.count)||group.length;
+    const meta=group.length<total?`本月入口 ${total} 个 · 当前显示 ${group.length} 个`:`本月入口 ${total} 个`;
     const isSpar=!!n((r.spar||{}).type)&&group.some(e=>n(e.type)===n(r.spar.type));
     return `<section class="ex-attr">
      <div class="ex-attr-head">
       <div class="ex-attr-name">${esc(a.name)}<span class="ex-lv">Lv.${n(a.level)}</span></div>
-      <div class="ex-attr-exp">${fmt(a.exp)}${a.need?` / ${fmt(a.need)}`:''}<small>${a.need?`还差 ${fmt(Math.max(0,n(a.need)-n(a.exp)))}`:'已满级'}</small></div>
+      <div class="ex-attr-exp">${expMain}<small>${expSub}</small></div>
      </div>
      <div class="ex-bar"><i style="width:${pct}%"></i></div>
-     <div class="ex-attr-meta">本月入口 ${group.length} 个</div>
+     <div class="ex-attr-meta">${meta}</div>
      ${isSpar?sparBlock(group,r):(group.length>8?`${rowsHtml(group.slice(0,8))}<details class="ex-more"><summary>展开其余 ${group.length-8} 个入口</summary>${rowsHtml(group.slice(8))}</details>`:rowsHtml(group))}
     </section>`;
-  }).join('')||'<div class="empty">当前筛选下没有可做的入口</div>';
+  });
+  // 配置快照缺属性行时，未识别的属性入口也不静默丢弃。
+  const extra=list.filter(e=>!known.has(n(e.attr)));
+  if(extra.length){
+    out.push(`<section class="ex-attr"><div class="ex-attr-head"><div class="ex-attr-name">${esc(attrName(extra[0].attr))}</div></div>${rowsHtml(extra)}</section>`);
+  }
+  return out.join('')||'<div class="empty">当前筛选下没有可做的入口</div>';
 }
 
 function placeBlock(list,r){
@@ -114,10 +125,10 @@ function filterList(r){
 function statusHtml(r){
   const st=r.stamina||{},t=r.totals||{},d=r.date||{};
   const levels=(r.attrs||[]).map(a=>{
-    const expText=a.need?`${fmt(a.exp)}/${fmt(a.need)}`:`${fmt(a.exp)} · 已满级`;
+    const expText=a.max_level?'已满级':`${fmt(a.cur)}/${fmt(a.max)}${a.capped?' · 境界上限':''}`;
     const active=n(ui.attr)===n(a.id);
-    const pct=a.need?Math.min(100,Math.floor(n(a.exp)*100/n(a.need))):100;
-    return `<button type="button" class="ex-lvchip${active?' on':''}" data-attr="${n(a.id)}" style="--pct:${pct}%" title="点击只看${esc(a.name)}，再点取消"><b>${esc(a.name)}</b> Lv.${n(a.level)}<i>${expText}</i><em class="ex-chip-bar"></em></button>`;
+    const pct=a.max_level||!a.max?100:Math.min(100,Math.floor(n(a.cur)*100/n(a.max)));
+    return `<button type="button" class="ex-lvchip${active?' on':''}" data-attr="${n(a.id)}" style="--pct:${pct}%" title="点击只看${esc(a.name)}，再点取消（累计经验 ${fmt(a.exp)}）"><b>${esc(a.name)}</b> Lv.${n(a.level)}<i>${expText}</i><em class="ex-chip-bar"></em></button>`;
   }).join('');
   // 存档里的「精力上限」是基础值，天赋/装备加成后当前值可能超过它；此时只报当前值，不写成 148/140。
   const staminaText=n(st.max)&&n(st.cur)<=n(st.max)

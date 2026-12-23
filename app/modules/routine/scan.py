@@ -6,7 +6,8 @@ from collections import defaultdict
 
 from app.tablekit import _int
 
-from .build import AUCTION, ROGUELIKE, SECT, TOURNAMENT, TOWN, WORLD_BOSS
+from .build import (AUCTION, PREVIEW_ALERT_DAYS, ROGUELIKE, SECT, TOURNAMENT, TOWN,
+                    WORLD_BOSS)
 from app.game_data.calendar import Calendar, cron_window, next_month
 from app.game_data.records import READY_TO_SUBMIT, TERMINAL_QUEST_STATES
 
@@ -16,8 +17,16 @@ COMPARISONS = {
 }
 
 
+def _dict(value):
+    return value if isinstance(value, dict) else {}
+
+
 def _key_map(value):
     return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def _alert_days(data):
+    return _int(data.get("preview_alert_days")) or PREVIEW_ALERT_DAYS
 
 
 def _condition(spec, realm, version, quests):
@@ -45,7 +54,7 @@ def _condition(spec, realm, version, quests):
         if name == "任务进行中" and len(args) == 1 and type(args[0]) is int:
             if quests is not None:
                 # GlobalExprTopLevel.QuestInProgress checks exactly state 1.
-                return ((quests.get(str(args[0])) or {}).get("state") == 1)
+                return (_dict(quests.get(str(args[0]))).get("state") == 1)
         if len(args) == 2:
             if name in ("&&", "||"):
                 decisive = name == "||"
@@ -67,7 +76,7 @@ def _condition(spec, realm, version, quests):
 
 def _closed_requirement(spec, realms):
     # Only describe a direct realm gate. Complex alternatives keep the generic label.
-    match (spec or {}).get("func"):
+    match _dict(spec).get("func"):
         case ["call", {"name": ">=" | "==", "arguments": [
             ["index", {"target": ["variable", {"name": "玩家"}],
                        "index": ["string", {"value": "境界"}]}],
@@ -79,16 +88,18 @@ def _closed_requirement(spec, realms):
 
 def _activities(obj, data, cal, now, player, quests, warnings):
     states = _key_map(obj.get("limitedGameplayStates"))
-    component = player.get("tournament_component") or {}
+    component = _dict(player.get("tournament_component"))
     participation = _key_map(component.get("participation_by_group"))
-    layer = (player.get("combat") or {}).get("cultivate_layer_id")
-    realm = data["layer_realms"].get(str(layer))
+    layer = _dict(player.get("combat")).get("cultivate_layer_id")
+    layer_realms = _dict(data.get("layer_realms"))
+    realm = layer_realms.get(str(layer))
     version = obj.get("contentVersion")
-    tournaments = data["tournaments"]
+    tournaments = _dict(data.get("tournaments"))
+    alert_days = _alert_days(data)
     groups = defaultdict(list)
     excluded = defaultdict(list)
     completed = []
-    for entry in data["activities"]:
+    for entry in data.get("activities") or []:
         kind = entry["gameplay_type"]
         name = entry["name"] or "未识别活动"
         if not entry["instance_valid"]:
@@ -116,22 +127,24 @@ def _activities(obj, data, cal, now, player, quests, warnings):
         if not allowed:
             if upcoming is not None:
                 days = cal.days_between(now, upcoming)
-                if days <= min(data["preview_alert_days"], _int(entry["preview_days"])):
-                    need = _closed_requirement(entry["open_condition"], data["realms"])
+                if days <= min(alert_days, _int(entry["preview_days"])):
+                    need = _closed_requirement(entry["open_condition"], _dict(data.get("realms")))
                     excluded[group].append((days, _int(entry["display_mutex_priority"]), name, need))
             continue
 
-        record = states.get(str(entry["id"])) or {}
+        record = _dict(states.get(str(entry["id"])))
         current_revision = record.get("scheduleRevision") in (None, entry["schedule_revision"])
         contest_group = tournaments.get(str(entry["gameplay_instance_id"])) if kind == TOURNAMENT else None
-        joined = (participation.get(str(contest_group)) or {}).get("edition_key")
+        joined = _dict(participation.get(str(contest_group))).get("edition_key")
+        if isinstance(joined, dict):
+            joined = cal.time(joined)
         end = anchor + duration * cal.units if anchor is not None else None
         if end is not None and now < end:
             done = (kind in (TOURNAMENT, AUCTION, WORLD_BOSS) and current_revision
                     and cal.time(record.get("completedOpenTime")) == anchor)
-            attended = kind == TOURNAMENT and joined == anchor
+            attended = kind == TOURNAMENT and joined is not None and joined == anchor
             if done or attended:
-                completed.append({"name": name, "info": "本届已结束" if done else "本届已参赛"})
+                completed.append({"name": name, "info": "本届已完成" if done else "本届已参赛"})
                 continue
             status, days = "active", cal.days_between(now, end)
         elif upcoming is not None:
@@ -146,7 +159,7 @@ def _activities(obj, data, cal, now, player, quests, warnings):
         if kind == WORLD_BOSS:
             action = "请到游戏内舆图确认当前场次和入口。"
         groups[group].append({
-            "name": name, "status": status, "days": days, "id": entry["id"],
+            "name": name, "status": status, "days": days, "end_in": days + duration, "id": entry["id"],
             "priority": _int(entry["display_mutex_priority"]),
             "info": action, "target": "auction" if kind == AUCTION else "",
             "needle": str(entry["gameplay_instance_id"]) if kind == AUCTION else "",
@@ -154,22 +167,28 @@ def _activities(obj, data, cal, now, player, quests, warnings):
 
     active, preview = [], []
     for candidates in groups.values():
-        # GetActivities 先过滤准入。组内优先挑优先级最高的项，同级按配置编号升序。
-        item = min(candidates, key=lambda row: (-row["priority"], row["id"]))
+        # 与 ApplyGroupFilterAndSort 一致先分进行中/预告（进行中不能被高优先级预告顶掉），
+        # 同状态再按互斥优先级挑档、同级按配置编号升序。
+        item = min(candidates, key=lambda row: (
+            0 if row["status"] == "active" else 1, -row["priority"], row["id"]))
         result = {key: item[key] for key in ("name", "days", "info", "target", "needle")}
         if item["status"] == "active":
             active.append(result)
-        elif item["days"] <= data["preview_alert_days"]:
+        elif item["days"] <= alert_days:
             result["info"] = ""
+            result["end_in"] = item["end_in"]
             preview.append(result)
     for group, entries in excluded.items():
         if group not in groups:
             days, _, name, need = min(entries)
-            preview.append({
+            item = {
                 "name": name, "days": days,
-                "info": f"境界参考 · {need}" if need else "当前未达准入条件",
+                "info": "境界参考" if need else "当前未达准入条件",
                 "locked": True,
-            })
+            }
+            if need:
+                item["raw"] = need
+            preview.append(item)
     active.sort(key=lambda item: item["days"])
     return active, preview, completed
 
@@ -177,13 +196,16 @@ def _activities(obj, data, cal, now, player, quests, warnings):
 def _festivals(player, data, cal, now, warnings):
     today = now // cal.units
     year = today // cal.year_days + 1
-    fest = (((player.get("homestead") or {}).get("topic") or {}).get("fest") or {})
-    done = set(fest.get("done") or [])
-    cur = fest.get("cur") or {}
+    fest = _dict(_dict(_dict(player.get("homestead")).get("topic")).get("fest"))
+    done = {str(value) for value in (fest.get("done") or []) if value is not None} \
+        if isinstance(fest.get("done"), (list, tuple, set)) else set()
+    cur = _dict(fest.get("cur"))
     windows = []
-    by_id = {row["id"]: row for row in data["festivals"]}
-    default_days = data["constants"].get("HOME_FEST_DAYS", 0)
-    for row in data["festivals"]:
+    festivals = data.get("festivals") or []
+    by_id = {row["id"]: row for row in festivals}
+    default_days = _int(_dict(data.get("constants")).get("HOME_FEST_DAYS"))
+    alert_days = _alert_days(data)
+    for row in festivals:
         name = row["name"] or "未识别节日"
         days = row["days"] if row["days"] > 0 else default_days
         for candidate in range(max(1, year - 1), year + 2):
@@ -193,36 +215,49 @@ def _festivals(player, data, cal, now, warnings):
                 break
             windows.append((start, start + days, candidate, row))
 
+    # HallFestCalendar.At：起始日 <= today < 名义结束日的窗口中后开幕者胜出（同 start 取先枚举者）；
+    # 短节结束后长节恢复生效，DaysLeft = max(0, Cur.End - Today) 按名义结束日不永久截断。
     running = max((w for w in windows if w[0] <= today < w[1]),
                   key=lambda window: window[0], default=None)
     active, preview, reminders, completed = [], [], [], []
     if running:
         start, end, edition, row = running
-        # HallFestCalendar.At selects the later start when two festivals overlap.
-        next_start = min((w[0] for w in windows if w[0] > start), default=end)
-        end = min(end, next_start)
+        # 本期安排回答「还能做几天」：取名义结束前、today 之后最近的下一开幕日（接替即换页），
+        # 避免短节结束长节恢复后仍拿已过去的旧 next_start 截出负天数。
+        cutoff = min([end] + [w[0] for w in windows if today < w[0] < end])
         name = row["name"] or "未识别节日"
-        item = {"name": name, "target": "hall", "days": end - today,
-                "info": "回议事厅" + (f" · {row['play_name']}" if row["play_name"] else "")}
+        item = {"name": name, "target": "hall", "days": max(0, cutoff - today), "info": "回议事厅"}
+        if row["play_name"]:
+            item["raw"] = row["play_name"]
+        cur_topic = str(cur.get("topicId") or cur.get("TopicId") or cur.get("topic_id")
+                        or cur.get("id") or "").split("@", 1)[0]
+        cur_year = _int(cur.get("year"), None)
         if (f"{row['id']}@{edition}" in done
-                or (str(cur.get("id")) == row["id"] and cur.get("year") == edition
-                    and cur.get("done") is True)):
+                or (cur_topic == row["id"] and cur.get("done") is True
+                    and (cur_year is None or cur_year == edition))):
             completed.append({"name": name, "info": "本届已完成"})
         else:
             active.append(item)
 
-    for start, _, _, row in windows:
-        if 0 < start - today <= data["preview_alert_days"]:
-            preview.append({"name": row["name"] or "未识别节日", "days": start - today,
-                            "target": "hall", "info": row["play_name"]})
-    house = fest.get("house") or {}
+    for start, end, _, row in windows:
+        if 0 < start - today <= alert_days:
+            item = {"name": row["name"] or "未识别节日", "days": start - today,
+                    "end_in": max(0, end - today), "target": "hall", "info": ""}
+            if row["play_name"]:
+                item["raw"] = row["play_name"]
+            preview.append(item)
+    house = _dict(fest.get("house"))
     buff_days = _int(house.get("until")) - today
     multiplier = _int(house.get("mult"))
     if buff_days > 0 and multiplier > 0:
-        topic = by_id.get(str(house.get("topic"))) or {}
+        topic = (by_id.get(str(house.get("topic")))
+                 or by_id.get(str(house.get("topicId"))) or {})
         reminders.append({"name": "飞台派遣增益", "info": f"×{multiplier / 1000:g} · 剩 {buff_days} 天",
                           "target": "hall", "kind": "buff", "topic": topic.get("name", "")})
-    if any(_int(value) > 0 for value in _key_map(fest.get("kiteWisdom")).values()):
+    kite = fest.get("pendingKiteWisdom")
+    if kite is None:
+        kite = fest.get("kiteWisdom")
+    if any(_int(value) > 0 for value in _key_map(kite).values()):
         reminders.append({"name": "纸鸢悟性待结算", "info": "回议事厅查看", "target": "hall"})
     if fest.get("pendingRewards"):
         reminders.append({"name": "节日奖励待发放", "info": "回议事厅查看", "target": "hall"})
@@ -233,22 +268,24 @@ def _commission(player, data, cal, now, clock, quests, warnings):
     today = now // cal.units
     year, month = clock["year"], clock["month"]
     until_month = cal.day(*next_month(year, month, cal.months), 1) - today
-    constants = data["constants"]
-    quest_component = player.get("questComponent") or {}
-    records = _key_map((quest_component.get("commission_task_component") or {}).get("force_records"))
-    sect_id = player.get("current_sect_id")
-    position = player.get("current_sect_position_id")
+    constants = _dict(data.get("constants"))
+    quest_component = _dict(player.get("questComponent"))
+    records = _key_map(_dict(quest_component.get("commission_task_component")).get("force_records"))
+    sect_id = _int(player.get("current_sect_id"))
+    position = _int(player.get("current_sect_position_id"))
     limit = constants.get("COMMISSION_TASK_MAX_ACCEPTED_PER_FORCE")
     totals = {kind: defaultdict(int) for kind in (TOWN, SECT)}
-    for force_id, force in data["commission"].items():
-        kind = force["type"]
-        if kind not in totals or (kind == SECT and force["owner"] != sect_id):
+    for force_id, force in (data.get("commission") or {}).items():
+        force = _dict(force)
+        kind = force.get("type")
+        if kind not in totals or (kind == SECT and force.get("owner") != sect_id):
             continue
         tally = totals[kind]
-        record = records.get(force_id)
-        refresh = (record or {}).get("refresh_time") or {}
-        stamp = (refresh.get("year"), refresh.get("month"))
-        if cal.day(*stamp, refresh.get("day")) is None:
+        record = _dict(records.get(force_id))
+        refresh = _dict(record.get("refresh_time"))
+        year_r, month_r, day_r = (_int(refresh.get(k), None) for k in ("year", "month", "day"))
+        stamp = (year_r, month_r)
+        if cal.day(year_r, month_r, day_r) is None:
             tally["missing"] += 1
             continue
         if stamp > (year, month):
@@ -263,7 +300,7 @@ def _commission(player, data, cal, now, clock, quests, warnings):
         pending = live = 0
         for task_id in accepted & pool.keys():
             quest, _ = pool[task_id]
-            quest_state = ((quests or {}).get(str(quest)) or {}).get("state")
+            quest_state = _dict((quests or {}).get(str(quest))).get("state")
             pending += quest_state in READY_TO_SUBMIT
             # GetActiveAcceptedTaskCount only drops terminal quests from the recorded list.
             live += quest_state not in TERMINAL_QUEST_STATES
@@ -306,13 +343,13 @@ def _commission(player, data, cal, now, clock, quests, warnings):
 
 
 def _quotas(player, data, today, warnings):
-    constants = data["constants"]
+    constants = _dict(data.get("constants"))
     cards = []
-    for component, days_key, cap_key, name, note in (
+    for component, days_key, cap_key, name, note, target in (
         ("ainpc_haggle", "AINPC_HAGGLE_CYCLE_DAYS", "AINPC_HAGGLE_CYCLE_TOTAL_COUNT",
-         "议价", "折扣仅议价当天有效"),
+         "议价", "折扣仅议价当天有效", ""),
         ("ainpc_chat_reward", "AINPC_CHAT_REWARD_CYCLE_DAYS", "AINPC_CHAT_REWARD_CYCLE_TOTAL_COUNT",
-         "仙友赠礼", "按需使用"),
+         "仙友赠礼", "按需使用", "items"),
     ):
         state = player.get(component)
         days, cap = constants.get(days_key, 0), constants.get(cap_key, 0)
@@ -324,7 +361,8 @@ def _quotas(player, data, today, warnings):
         cycle, elapsed = divmod(today, days)
         used = state.get("total_used_count") if state["cycle_index"] == cycle else 0
         if type(used) is int and 0 <= used <= cap:
-            cards.append({"name": name, "info": f"剩 {cap - used}/{cap} 次 · {days - elapsed} 天后重置 · {note}"})
+            cards.append({"name": name, "info": f"剩 {cap - used}/{cap} 次 · {days - elapsed} 天后重置 · {note}",
+                          "target": target})
         else:
             warnings.add(f"「{name}」的配额记录待识别")
     return cards
@@ -335,8 +373,12 @@ def meta(metadata):
 
 
 def builtin_ok(data):
-    return (isinstance(data, dict) and data.get("schema") == 1 and bool(data.get("month_days"))
-            and data.get("unit_count", 0) > 0 and not data.get("missing"))
+    return (isinstance(data, dict) and data.get("schema") == 1
+            and isinstance(data.get("month_days"), dict) and bool(data.get("month_days"))
+            and _int(data.get("unit_count")) > 0 and not data.get("missing")
+            and all(isinstance(data.get(key), list) for key in ("activities", "festivals"))
+            and all(isinstance(data.get(key), dict)
+                    for key in ("tournaments", "layer_realms", "constants", "commission")))
 
 
 def empty():
@@ -344,8 +386,10 @@ def empty():
 
 
 def scan(obj, data, state=None):
-    player = obj.get("playerModel") or {}
-    clock = obj.get("currentGameTime") or {}
+    obj = _dict(obj)
+    data = _dict(data)
+    player = _dict(obj.get("playerModel"))
+    clock = _dict(obj.get("currentGameTime"))
     try:
         cal = Calendar(data.get("month_days") or {}, data.get("unit_count", 0))
     except (ValueError, KeyError, TypeError):
@@ -357,7 +401,7 @@ def scan(obj, data, state=None):
     warnings = set()
     if data.get("missing"):
         warnings.add(f"有 {data['missing']} 张配置表待识别，部分事项可能缺失")
-    quest_log = (player.get("questComponent") or {}).get("quests")
+    quest_log = _dict(player.get("questComponent")).get("quests")
     quests = _key_map(quest_log) if isinstance(quest_log, dict) else None
     active, preview, completed = _activities(obj, data, cal, now, player, quests, warnings)
     festivals, next_festivals, reminders, done_festivals = _festivals(player, data, cal, now, warnings)

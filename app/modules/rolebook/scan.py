@@ -34,16 +34,45 @@ def _int(value, default=None):
 
 
 def _id_set(value):
+    """兼容列表、字典与单个标量 id；dict 元素取 npc_id/npcId/npcCfgId/id，不抛异常。"""
     out = set()
     if isinstance(value, dict):
-        value = value.values()
+        # 若是单条记录字典而非 id→value 映射，直接按记录解析
+        if any(k in value for k in ("npc_id", "npcId", "npcCfgId", "id")):
+            value = [value]
+        else:
+            value = value.values()
+    elif not isinstance(value, (list, tuple, set, frozenset)):
+        value = [value]
     for item in value or ():
         nid = _int(item)
         if isinstance(item, dict):
-            nid = _int(item.get("npc_id") or item.get("npcCfgId") or item.get("id"))
+            nid = _int(item.get("npc_id") or item.get("npcId")
+                       or item.get("npcCfgId") or item.get("id"))
         if nid:
             out.add(nid)
     return out
+
+
+def _evil_tier_index(tiers, value):
+    hit = _intimacy_tier(tiers, value)
+    if not hit:
+        return -1
+    for i, t in enumerate(tiers):
+        if t is hit:
+            return i
+    return -1
+
+
+def _evil_pos(evil, erange):
+    lo, hi = (erange or [0, 1])[:2] if isinstance(erange, (list, tuple)) and len(erange) >= 2 else (0, 1)
+    try:
+        lo, hi = int(lo), int(hi)
+    except (TypeError, ValueError):
+        lo, hi = 0, 1
+    if hi <= lo:
+        hi = lo + 1
+    return max(0, min(100, int(round((evil - lo) / float(hi - lo) * 100))))
 
 
 def meta(metadata):
@@ -104,33 +133,50 @@ def scan(obj, meta_obj, state=None):
     space_index = built_meta.get("spaces") or {}
     save_spaces = (obj or {}).get("spaces") or {}
 
-    # NPC id -> 名字（来自构建期全息卡，用于关系网展示）
+    # NPC id -> 名字（来自构建期全息卡，用于关系展示；无名降级「未识别角色」）
     name_of = {}
+    base_evil = {}
     for card in (meta_obj or {}).get("npcs") or []:
         if isinstance(card, dict) and card.get("id") is not None:
-            name_of[_int(card["id"])] = card.get("name") or str(card["id"])
+            cid = _int(card["id"])
+            name_of[cid] = card.get("name") or "未识别角色"
+            base_evil[cid] = _int(card.get("evil"), 0)
 
-    # 好感/亲密 + 实时位置：位置按"在存档里"记录，是否展示不看交情
+    # 同一 npcCfgId 可能有多条记录（退场残留 + 新激活）：优先在世 Active，其次未激活，最后 Retired，
+    # 避免存档遍历顺序把活人覆盖成已退场或反过来。
     favor = {}
     locs = {}
     realtime = {}
     records = (obj or {}).get("npcs")
+    best_rank = {}
+    chosen_records = {}
     for record in records.values() if isinstance(records, dict) else ():
         if not isinstance(record, dict):
             continue
         npc_id = _int(record.get("npcCfgId"))
         if not npc_id:
             continue
+        ws = _int(record.get("worldStatus"), 0)
+        rank = 0 if ws not in (1, 2) else (1 if ws == 1 else 2)
+        if npc_id not in best_rank or rank < best_rank[npc_id]:
+            best_rank[npc_id] = rank
+            chosen_records[npc_id] = record
+
+    for npc_id, record in chosen_records.items():
+        ws = _int(record.get("worldStatus"), 0)
         favor[npc_id] = _int(record.get("intimacy"), 0)
-        space = save_spaces.get(record.get("currentSpaceUuid")) or {}
+        space = save_spaces.get(record.get("currentSpaceUuid"))
+        if not isinstance(space, dict):
+            space = save_spaces.get(str(record.get("currentSpaceUuid"))) or {}
         path = space_index.get(str(space.get("spaceId"))) or ""
         parts = [part for part in path.split(" / ") if part] if path else []
         locs[npc_id] = {
             "path": " / ".join(parts),
             "name": parts[-1] if parts else "",
             "region": parts[0] if parts else "",
-            # worldStatus 2 = 寿元已尽/已退隐，存档保留记录但世界里已经没有这个人
-            "gone": _int(record.get("worldStatus")) == 2,
+            # WorldEntityStatus: 0=Active, 1=NotActivated（尚未激活登场）, 2=Retired（寿终/退隐）
+            "gone": ws == 2,
+            "not_activated": ws == 1,
         }
         cult = record.get("cultivation_state") or {}
         slots = (record.get("talent") or {}).get("slots") or []
@@ -141,9 +187,16 @@ def scan(obj, meta_obj, state=None):
             tid = _int(slot.get("talent_id"))
             if tid:
                 live_talents.append({"id": tid, "unlocked": bool(slot.get("unlocked"))})
+        # NpcModel.get_PropEvil：sectDiscipleAlignmentDelta != 0 时
+        # 返回 clamp(config.propEvil + delta, -200, 1500)，否则返回配置 propEvil。
+        sect_delta = _int(record.get("sectDiscipleAlignmentDelta"), 0) or 0
+        live_evil = None
+        if sect_delta and npc_id in base_evil:
+            live_evil = max(-200, min(1500, base_evil[npc_id] + sect_delta))
         realtime[npc_id] = {
             "layer_id": _int(cult.get("cultivate_layer_id"), -1),
             "talents": live_talents,
+            "evil": live_evil,
             # 本月激活的特殊互动入口（留影/切磋/说服…），0 表示本月没有。
             "special_sub": _int((record.get("npc_interaction_runtime") or {}).get("special_sub_id")),
         }
@@ -234,7 +287,9 @@ def scan(obj, meta_obj, state=None):
                     names.append("你")
                 elif pid in name_of:
                     names.append(name_of[pid])
-            detail[label] = names or [str(pid) for pid in peers]
+            if not names and peers:
+                names = ["未识别角色"]
+            detail[label] = list(dict.fromkeys(names))
         live = locs.get(npc_id) or {}
         states[str(npc_id)] = {
             "favor": value,
@@ -270,10 +325,10 @@ def scan(obj, meta_obj, state=None):
             "frozen": len(frozen), "deceased": len(deceased), "housed": len(residents),
         },
         "names": {
-            "master": name_of.get(master, str(master)) if master else "",
-            "dao": [name_of.get(i, str(i)) for i in sorted(dao_ids)],
-            "friend": [name_of.get(i, str(i)) for i in sorted(friends)],
-            "enemy": [name_of.get(i, str(i)) for i in sorted(enemies)],
+            "master": name_of.get(master, "未识别角色") if master else "",
+            "dao": list(dict.fromkeys(name_of.get(i, "未识别角色") for i in sorted(dao_ids))),
+            "friend": list(dict.fromkeys(name_of.get(i, "未识别角色") for i in sorted(friends))),
+            "enemy": list(dict.fromkeys(name_of.get(i, "未识别角色") for i in sorted(enemies))),
         },
     }
 
@@ -321,18 +376,33 @@ def enrich(module, meta_obj, state=None):
         if npc_id <= 0 or str(npc.get("name") or "").startswith("匿名"):
             continue
         live = states.get(str(npc_id)) or {}
-        place = locs.get(npc_id) or {}
+        # locs 键在内存扫描时为 int、经 JSON 后为 str，两种都兼容
+        place = locs.get(str(npc_id)) or locs.get(npc_id) or {}
         # 存档里的实时境界与天赋优先：NPC 会自己修炼、解锁天赋，模板初值不一定是现状。
         rt = realtime.get(str(npc_id)) or realtime.get(npc_id) or {}
         layer_id = _int(rt.get("layer_id"), -1)
-        layer_info = layers.get(str(layer_id)) if layer_id >= 0 else None
-        if layer_info:
-            npc["realm"] = layer_info.get("full") or npc.get("realm")
-            npc["realm_short"] = layer_info.get("realm") or npc.get("realm_short")
-            npc["realm_raw"] = layer_info.get("phase") or npc.get("realm_raw")
-            npc["layer"] = layer_info.get("layer") or npc.get("layer")
-            npc["layer_order"] = layer_info.get("order") or npc.get("layer_order")
+        if layer_id >= 0:
+            layer_info = layers.get(str(layer_id))
+            if layer_info and layer_info.get("full"):
+                npc["realm"] = layer_info["full"]
+                npc["realm_short"] = layer_info.get("realm") or layer_info["full"]
+                npc["realm_raw"] = layer_info.get("phase") or ""
+                npc["layer"] = _int(layer_info.get("layer"), 0)
+                npc["layer_order"] = _int(layer_info.get("order"), layer_id)
+            else:
+                # 存档层号 0 或无映射层：按游戏 GetPhaseName 回退 zeroLayerText / 默认零层名
+                zero = npc.get("zero_layer_text") or meta.get("default_layer_name") or "凡人"
+                npc["realm"] = zero
+                npc["realm_short"] = zero
+                npc["realm_raw"] = ""
+                npc["layer"] = 0
+                npc["layer_order"] = layer_id
             npc["realm_live"] = 1
+        live_evil = _int(rt.get("evil"), None)
+        if live_evil is not None:
+            npc["evil"] = live_evil
+            npc["evil_tier"] = _evil_tier_index(meta.get("evil_tiers") or [], live_evil)
+            npc["evil_pos"] = _evil_pos(live_evil, meta.get("evil_range"))
         live_talents = rt.get("talents")
         if live_talents:
             merged = []
@@ -363,36 +433,38 @@ def enrich(module, meta_obj, state=None):
         npc["rel_detail"] = live.get("rel_detail") or {}
         npc["housed"] = bool(live.get("housed"))
         npc["housing_open"] = bool(live.get("housing_open"))
-        # 位置按"存档里有实例"判定；没交情但有实时位置的也能定位
-        npc["present"] = bool(place)
-        npc["loc"] = place.get("path") or ""
-        npc["loc_name"] = place.get("name") or ""
-        npc["region"] = place.get("region") or ""
-        npc["gone"] = bool(place.get("gone"))
-        # 已退隐再细分：寿元已尽是明确的寿终；其余（境界突破/剧情清退等）
-        # 存档没有记录来源，只标“已退隐”，不替游戏下结论。
+        # present = 存档中有已激活（非 NotActivated）的实例记录；alive 再排除 Retired(gone)
+        npc["present"] = bool(place) and not bool(place.get("not_activated"))
+        npc["loc"] = (place.get("path") or "") if npc["present"] else ""
+        npc["loc_name"] = (place.get("name") or "") if npc["present"] else ""
+        npc["region"] = (place.get("region") or "") if npc["present"] else ""
+        npc["gone"] = bool(place.get("gone")) and npc["present"]
+        # 已退隐再细分：有寿元叙事依据的标「已寿终」，其余标「已退隐」，不编造具体原因。
         if npc["gone"]:
             death_text = str(npc.get("death") or "")
             remaining = npc.get("remaining_years")
-            natural = ("寿元" in death_text) or (remaining is not None and _int(remaining) <= 0)
+            if "death_natural" in npc:
+                natural = bool(npc.get("death_natural"))
+            else:
+                natural = ("寿元" in death_text or "lifespan" in death_text.lower()
+                           or (remaining is not None and _int(remaining) <= 0))
             npc["gone_reason"] = "dead" if natural else "retired"
         elif not npc["present"]:
             npc["gone_reason"] = "absent"
         else:
             npc["gone_reason"] = ""
-        # 安全击杀目标：杀他不掉善恶、不扣声望；safe_now 才是"现在就能去杀"的
-        npc["safe_now"] = bool(npc.get("safe_target")) and npc["present"] and not npc["gone"]
+        npc["alive"] = 1 if (npc["present"] and not npc["gone"]) else 0
+        npc["safe_now"] = bool(npc.get("safe_target")) and bool(npc["alive"])
         tier = _intimacy_tier(tiers, favor) or {}
         npc["intimacy_name"] = live.get("tier") or tier.get("name") or ""
         idx = live.get("tier_index", -1)
         if (idx is None or idx < 0) and tier in tiers:
             idx = tiers.index(tier)
         npc["intimacy_index"] = idx
-        if npc["present"]:
+        if npc["alive"]:
             present_count += 1
         if npc.get("safe_target"):
-            # 在世口径与"在世"一致（present）；safe_now 再多排除已退隐
-            if npc["present"]:
+            if npc["alive"]:
                 safe_present += 1
             if npc["safe_now"]:
                 safe_ready += 1
@@ -406,12 +478,10 @@ def enrich(module, meta_obj, state=None):
         npcs.append(npc)
 
     live_stats = dict(live_stats)
-    live_stats["present"] = present_count
-    live_stats["absent"] = len(npcs) - present_count
+    live_stats["present"] = present_count  # 真正在世可交互人数（与页面「在世」筛选一致）
+    live_stats["met"] = sum(1 for card in npcs if card.get("met"))
     live_stats["evil_met"] = evil_met
     live_stats["merchant_met"] = merchant_met
-    # 安全击杀：safe_target 是图鉴口径（恶名 + 可击杀，185）；
-    # safe_target_present 是与"在世"一致的可定位人数，safe_target_ready 再排除已退隐
     safe_total = sum(1 for card in npcs if card.get("safe_target"))
     live_stats["safe_target"] = safe_total
     live_stats["safe_target_present"] = safe_present
@@ -422,7 +492,7 @@ def enrich(module, meta_obj, state=None):
     live_stats["retired"] = sum(1 for card in npcs if card.get("gone_reason") == "retired")
     live_stats["absent"] = sum(1 for card in npcs if card.get("gone_reason") == "absent")
     live_stats["special"] = sum(1 for card in npcs if card.get("special_name")
-                                and card.get("present") and not card.get("gone"))
+                                and card.get("alive"))
 
     module["npcs"] = npcs
     module["meta"] = meta

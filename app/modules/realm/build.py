@@ -182,7 +182,9 @@ def _used_by(tables, material_ids, attr_meta=None):
     def add(mats, entry):
         for item in mats:
             if item["id"] in material_ids:
-                used[item["id"]].append(dict(entry))
+                row = dict(entry)
+                row["qty"] = item.get("qty", 1)
+                used[item["id"]].append(row)
 
     realms = sorted((row for row in _rows(tables.get("tbcultivaterealm")) if isinstance(row, dict)),
                     key=lambda r: _int(r.get("id")))
@@ -286,16 +288,34 @@ def _quest_flow_drops(flows, start, resolve):
     return drops
 
 
+def _constants(tables):
+    """从 tbconstants 主表与全部分片合并常量；分片名不写死，缺片时回退游戏默认口径。"""
+    merged = {}
+    for key, value in (tables or {}).items():
+        if key != "tbconstants" and not str(key).startswith("tbconstants."):
+            continue
+        for row in _rows(value):
+            if isinstance(row, dict):
+                merged.update(row)
+    # 游戏默认：GameVersionGate.CurrentMajorVersion 缺值取 1，刷新冷却缺值取 30 天（ISIL 已核实）。
+    major = _int(merged.get("CURRENT_GAME_REALM_VERSION"), 1) or 1
+    refresh_days = _int(merged.get("WILD_MONSTER_REFRESH_DAYS"), 30) or 30
+    return {"current_major_version": major, "wild_monster_refresh_days": refresh_days}
+
+
 def _monster_catalog(tables, material_ids, resolve):
-    """妖兽队伍 → 掉落材料；只保留会掉突破材料的队伍。"""
+    """妖兽队伍 → 掉落材料与候选刷新地点；只保留会掉突破材料的队伍。"""
     monsters = {}
     for row in _rows(tables.get("tbmonster")):
         if isinstance(row, dict) and row.get("id") is not None:
             monsters[_int(row.get("id"))] = _plain(row.get("name")) or "未识别妖兽"
+    weights = {}
+    team_rows = [row for row in _rows(tables.get("tbmonsterteam")) if isinstance(row, dict)]
+    for row in team_rows:
+        # RandomOneMonsterTeam 取 max(0, refresh_weight)，权重 0 的队伍仅在全 0 池里参与等概率兜底。
+        weights[_int(row.get("id"))] = max(0, _int(row.get("refresh_weight")))
     out = {}
-    for row in _rows(tables.get("tbmonsterteam")):
-        if not isinstance(row, dict):
-            continue
+    for row in team_rows:
         mats = sorted(resolve(row.get("drop")) & material_ids)
         if not mats:
             continue
@@ -305,8 +325,30 @@ def _monster_catalog(tables, material_ids, resolve):
             "id": _int(row.get("id")), "name": name,
             "rare": bool(row.get("isRare")), "boss": bool(row.get("isBoss")),
             "realm": _int(row.get("realm_id")), "phase": _int(row.get("phase")),
-            "weight": _int(row.get("refresh_weight")), "mats": mats,
+            "weight": weights.get(_int(row.get("id")), 0), "mats": mats, "places": [],
         }
+    places = defaultdict(list)
+    for space in _rows(tables.get("tbspace")):
+        if not isinstance(space, dict):
+            continue
+        cands = [_int(x) for x in space.get("scene_monsters") or [] if _int(x)]
+        if not cands:
+            continue
+        pos_sum = sum(weights.get(tid, 0) for tid in cands)
+        space_id = _int(space.get("id"))
+        if not space_id:
+            continue
+        by_team = {}
+        for tid in cands:
+            chance = (100.0 * weights.get(tid, 0) / pos_sum) if pos_sum > 0 else (100.0 / len(cands))
+            by_team[tid] = by_team.get(tid, 0.0) + chance
+        for tid, chance in by_team.items():
+            key = str(tid)
+            if key in out:
+                places[key].append({"space": space_id, "chance": round(chance, 1)})
+    for key, rows in places.items():
+        rows.sort(key=lambda p: (-p["chance"], p["space"]))
+        out[key]["places"] = rows
     return out
 
 
@@ -354,12 +396,12 @@ def _sources(tables, material_ids, monster_teams=None):
             add(item_id, "official", label, detail, "official")
 
     # 2) 拍卖会：按境界池 → 掉落表
+    realm_names = {_int(r.get("id")): _plain(r.get("realm_name"))
+                   for r in _rows(tables.get("tbcultivaterealm")) if isinstance(r, dict)}
     for row in _rows(tables.get("tbauctionitempool")):
         if not isinstance(row, dict) or _int(row.get("generate_type")) != 2:
             continue
         realm = _int(row.get("realm_id"))
-        realm_names = {_int(r.get("id")): _plain(r.get("realm_name"))
-                       for r in _rows(tables.get("tbcultivaterealm")) if isinstance(r, dict)}
         rname = realm_names.get(realm) or "未识别境界"
         venue = venues.get(realm) or ("%s拍卖会" % rname)
         for item_id in resolve(row.get("type_param1")):
@@ -602,6 +644,7 @@ def build(tables):
             "realm": _int(row.get("realm")),
             "layers": [_int(x) for x in row.get("layers") or []],
             "mats": _qty_list(row.get("breakthrough_material")),
+            "days": _int(row.get("cost_days")),
             "path_gain": _int(row.get("path_point_gain")),
         }
 
@@ -614,11 +657,13 @@ def build(tables):
         layers[str(_int(row.get("id")))] = {
             "id": _int(row.get("id")), "phase": _int(row.get("phase")),
             "layer": _int(row.get("layer")),
+            "vreq": _int(row.get("version_required")),
             "exp": _int(row.get("next_level_exp")),
             "lifespan": _int(attrs.get("999")),
-            "attrs": {key: attrs[key] for key in ("4", "2", "3", "8") if key in attrs},
+            "attrs": attrs,
         }
 
+    consts = _constants(tables)
     attr_names = {}
     for row in _rows(tables.get("tbattribute")):
         if isinstance(row, dict) and row.get("id") is not None:
@@ -641,4 +686,6 @@ def build(tables):
         "space_names": _space_names(tables),
         "quest_states": {str(key): value for key, value in QUEST_STATES.items()},
         "type_labels": {str(key): value for key, value in MATERIAL_TYPES.items()},
+        "current_major_version": consts["current_major_version"],
+        "wild_monster_refresh_days": consts["wild_monster_refresh_days"],
     }

@@ -22,8 +22,8 @@
 #scene_collect .sc-group>summary:hover{background:var(--surface-alt)}
 #scene_collect .sc-arrow{display:inline-block;width:12px;color:var(--text-muted);font-size:12px;line-height:1;text-align:center}
 #scene_collect .sc-group[open]>summary .sc-arrow{transform:rotate(90deg)}
-#scene_collect .sc-g-title{font-size:13px;font-weight:600;color:var(--text)}
-#scene_collect .sc-g-stat{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--text-faint);font-size:11px;font-variant-numeric:tabular-nums}
+#scene_collect .sc-g-title{font-size:13px;font-weight:600;color:var(--text);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#scene_collect .sc-g-stat{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--text-faint);font-size:11px;font-variant-numeric:tabular-nums;flex-shrink:0;white-space:nowrap}
 #scene_collect .sc-g-stat .sc-badge{margin:0;font-style:normal}
 
 #scene_collect .sc-rows{padding:4px 12px 8px}

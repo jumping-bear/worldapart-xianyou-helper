@@ -1,7 +1,7 @@
 /* 人物图鉴：以"现在在哪、他和我什么关系、能对他做什么"为主线的 NPC 档案墙。 */
 (function () {
   'use strict';
-  var STORE_KEY = 'worldapart.rolebook.filters.v8';
+  var STORE_KEY = 'worldapart.rolebook.filters.v9';
   var DEFAULTS = {
     q: '', state: 'alive', rel: '', evil: '', realm: '', sect: '', personality: '', region: '', loc: '',
     met: 0, dao: 0, friend: 0, housed: 0, evilneg: 0,
@@ -17,6 +17,27 @@
   function persist() { store.set(STORE_KEY, filters); }
   function num(v) { return Number(v || 0); }
   function pad(v) { return String(v == null ? '' : v); }
+  function t(zh, en) {
+    var enMode = (typeof LANG !== 'undefined' && LANG === 'en') || window.XY_LANG === 'en';
+    return enMode ? (en || zh) : zh;
+  }
+  function rawSpan(s) { return s ? '<span data-loc="raw">' + esc(s) + '</span>' : ''; }
+  function isFallbackText(s) {
+    return !s || s === '未识别角色' || s === '无门无派' || s === '未知门派' || s === '未知';
+  }
+  function rawCfg(s) { return isFallbackText(s) ? esc(s || '') : rawSpan(s); }
+  function rawName(s) {
+    return (s && s !== '未识别角色') ? rawSpan(s) : esc(s || t('未识别角色', 'Unrecognized character'));
+  }
+  function relocate(root) {
+    if (window.XY_LANG === 'en' && typeof localize === 'function' && root) localize(root);
+  }
+  var collator = (typeof Intl !== 'undefined' && Intl.Collator) ? new Intl.Collator('zh-CN') : null;
+  function cmpText(a, b) {
+    a = String(a || ''); b = String(b || '');
+    if (collator) return collator.compare(a, b);
+    return a < b ? -1 : (a > b ? 1 : 0);
+  }
 
   // 真实头像：来自头像快照的 dataURI；无头像回退首字母圆牌
   function avatarHtml(c, cls, map, pics) {
@@ -35,6 +56,12 @@
   // 卡片只保留玩家做决策会用到的能力标记
   // 在世 = 当前世界可交互；已寿终/已退隐/尚未登场都不能再攻击、切磋或交易。
   function isAlive(c) { return !!(c.present && !c.gone); }
+  function hasSpecial(c) { return !!(c.special_name && isAlive(c)); }
+  var ROLE_EN = {
+    '师尊': 'Master', '弟子': 'Disciple', '道侣': 'Dao Companion', '朋友': 'Friend',
+    '仇敌': 'Enemy', '冰封': 'Frozen Relation', '已故': 'Deceased Relation'
+  };
+  function roleLabel(r) { return ROLE_EN[r] ? t(r, ROLE_EN[r]) : r; }
   function abilityIcons(c) {
     var alive = isAlive(c), out = [];
     if (c.met) out.push('<span class="rolebook-ico rolebook-ico-met" title="有交情">识</span>');
@@ -50,23 +77,25 @@
   function evilClass(v) { return v < 0 ? 'bad' : (v > 0 ? 'good' : 'mid'); }
   function evilBand(c) {
     var cls = evilClass(c.evil);
-    return '<div class="rolebook-band rolebook-band-' + cls + '" title="善恶值 ' + c.evil + '">' +
+    return '<div class="rolebook-band rolebook-band-' + cls + '" title="' + esc(t('善恶值 ', 'Karma ') + c.evil) + '">' +
       '<div class="rolebook-band-axis"></div>' +
       '<div class="rolebook-band-dot" style="left:' + c.evil_pos + '%"></div></div>';
   }
 
   function roleTags(c) {
     return (c.roles || []).map(function (r) {
-      return '<span class="rolebook-role rolebook-role-' + esc(r) + '">' + esc(r) + '</span>';
+      return '<span class="rolebook-role rolebook-role-' + esc(r) + '">' + esc(roleLabel(r)) + '</span>';
     }).join('');
   }
 
-  // 凡人寿命徽标：剧情保护 > 已超寿元 > 余寿若干年；修士不显示
+  // 零层寿命徽标：不硬写「凡人」（零层还含灵兽/灵宠，layerZeroShowText 各异）
   function lifespanText(c) {
     if (!c.mortal) return '';
-    if (c.lifespan_protected) return '凡人 · 剧情保护';
-    if (c.remaining_years == null) return '凡人';
-    return c.remaining_years < 0 ? '凡人 · 已超寿元' : '凡人 · 余寿 ' + c.remaining_years + ' 年';
+    if (c.lifespan_protected) return t('寿元受剧情保护', 'Lifespan protected');
+    if (c.remaining_years == null) return t('余寿未知', 'Lifespan unknown');
+    return c.remaining_years < 0
+      ? t('已超寿元', 'Lifespan exceeded')
+      : t('余寿 ' + c.remaining_years + ' 年', c.remaining_years + ' yrs left');
   }
   // 凡人寿命徽标：剧情保护 > 已超寿元 > 余寿若干年；修士与已退隐的人不显示
   function lifespanHtml(c) {
@@ -76,10 +105,11 @@
     return '<span class="rolebook-lifespan' + cls + '">' + esc(lifespanText(c)) + '</span>';
   }
 
-  function optList(values, selected, allLabel) {
+  function optList(values, selected, allLabel, rawFn) {
     var html = '<option value="">' + esc(allLabel) + '</option>';
     values.forEach(function (v) {
-      html += '<option value="' + esc(v) + '"' + (String(selected) === String(v) ? ' selected' : '') +
+      var rawAttr = (rawFn && rawFn(v)) ? ' data-loc="raw"' : '';
+      html += '<option value="' + esc(v) + '"' + rawAttr + (String(selected) === String(v) ? ' selected' : '') +
         '>' + esc(v) + '</option>';
     });
     return html;
@@ -98,7 +128,7 @@
     Object.keys(groups).sort().forEach(function (region) {
       html += '<optgroup label="' + esc(region) + '">' +
         Object.keys(groups[region]).sort().map(function (name) {
-          return '<option value="' + esc(name) + '"' +
+          return '<option value="' + esc(name) + '" data-loc="raw"' +
             (selected === name ? ' selected' : '') + '>' + esc(name) + '</option>';
         }).join('') + '</optgroup>';
     });
@@ -117,14 +147,18 @@
   // 位置两层：主=空间名，副=完整路径/地区。不在存档里的如实标注，不用配置常驻地兜底。
   function placeLines(c) {
     if (c.present && !c.gone) {
-      return { main: c.loc_name || c.loc, sub: c.loc, off: false };
+      if (!c.loc_name && !c.loc) {
+        return { main: t('位置未记录', 'Location unrecorded'),
+          sub: t('存档未提供可识别的地点', 'No recognized location in save'), off: true, statusOnly: true };
+      }
+      return { main: c.loc_name || c.loc, sub: c.loc, off: false, hasLoc: true };
     }
     if (c.present && c.gone) {
       return c.gone_reason === 'dead'
-        ? { main: '已寿终', sub: '寿元已尽 · 不在当前世界', off: true }
-        : { main: '已退隐', sub: '不在当前世界（境界突破 / 剧情清退）', off: true };
+        ? { main: t('已寿终', 'Deceased'), sub: t('已不在当前世界', 'No longer in this world'), off: true, statusOnly: true }
+        : { main: t('已退隐', 'Retired'), sub: t('已不在当前世界', 'No longer in this world'), off: true, statusOnly: true };
     }
-    return { main: '尚未登场', sub: '存档里还没有这个人', off: true };
+    return { main: t('尚未登场', 'Not yet appeared'), sub: t('当前存档尚未出现', 'Not present in this save'), off: true, statusOnly: true };
   }
   function placeText(c) { return placeLines(c).main; }
 
@@ -134,7 +168,7 @@
     if (c.roles && c.roles.length) w += 10 + c.roles.length;
     if (c.dao) w += 6;
     if (c.housed) w += 5;
-    if (c.special_name) w += 8;
+    if (hasSpecial(c)) w += 8;
     if (c.met) w += 4;
     if (c.memoria) w += 2;
     return w;
@@ -142,14 +176,24 @@
 
   function match(c) {
     if (filters.q) {
-      var hay = (c.name + ' ' + c.title + ' ' + c.sect + ' ' + c.personality + ' ' + c.realm +
-        ' ' + c.loc + ' ' + c.region + ' ' +
-        (c.roles || []).join(' ') + ' ' + c.id).toLowerCase();
-      if (hay.indexOf(filters.q.toLowerCase()) < 0) return false;
+      if (!c._hay) {
+        var relHay = [];
+        var nr = c.npc_rels || {};
+        Object.keys(nr).forEach(function (k) { relHay.push(k); (nr[k] || []).forEach(function (n) { relHay.push(n); }); });
+        c._hay = (c.name + ' ' + c.title + ' ' + c.sect + ' ' + c.personality + ' ' + c.realm +
+          ' ' + c.realm_short + ' ' + c.loc + ' ' + c.region + ' ' +
+          (c.roles || []).join(' ') + ' ' + relHay.join(' ')).toLowerCase();
+      }
+      if (c._hay.indexOf(filters.q.toLowerCase()) < 0) return false;
     }
-    if (filters.evil === 'bad' && !(c.evil < 0)) return false;
-    if (filters.evil === 'mid' && c.evil !== 0) return false;
-    if (filters.evil === 'good' && !(c.evil > 0)) return false;
+    // 善恶筛选直接对应 tbnpcevildesc 配置档位（t:0..n），避免「中庸==0」漏掉 0..199 区间
+    if (filters.evil) {
+      if (filters.evil.indexOf('t:') === 0) {
+        if (num(c.evil_tier) !== num(filters.evil.slice(2))) return false;
+      } else if (filters.evil === 'bad' && !(c.evil < 0)) return false;
+      else if (filters.evil === 'mid' && c.evil !== 0) return false;
+      else if (filters.evil === 'good' && !(c.evil > 0)) return false;
+    }
     if (filters.realm && c.realm_short !== filters.realm && c.realm !== filters.realm) return false;
     if (filters.sect && c.sect !== filters.sect) return false;
     if (filters.region && c.region !== filters.region) return false;
@@ -160,7 +204,7 @@
     if (filters.state === 'retired' && c.gone_reason !== 'retired') return false;
     if (filters.state === 'absent' && c.gone_reason !== 'absent') return false;
     if (filters.met && !c.met) return false;
-    if (filters.special && !c.special_name) return false;
+    if (filters.special && !hasSpecial(c)) return false;
     if (filters.dao && !c.dao) return false;
     if (filters.friend && (c.roles || []).indexOf('朋友') < 0) return false;
     if (filters.housed && !c.housed) return false;
@@ -190,18 +234,16 @@
         return c.present && !c.gone ? 1 : 2;
       }
       return rows.sort(function (a, b) {
-        return rank(a) - rank(b) || a.evil - b.evil ||
-          String(a.name).localeCompare(String(b.name), 'zh-CN');
+        return rank(a) - rank(b) || a.evil - b.evil || cmpText(a.name, b.name);
       });
     }
     rows.sort(function (a, b) {
       if (by === 'special') {
-        return (b.special_name ? 1 : 0) - (a.special_name ? 1 : 0) ||
-          String(a.name).localeCompare(String(b.name), 'zh-CN');
+        return (hasSpecial(b) ? 1 : 0) - (hasSpecial(a) ? 1 : 0) || cmpText(a.name, b.name);
       }
       if (by === 'relevance') return relevance(b) - relevance(a) || a.id - b.id;
       if (by === 'id') return a.id - b.id;
-      if (by === 'name') return String(a.name).localeCompare(String(b.name), 'zh-CN');
+      if (by === 'name') return cmpText(a.name, b.name);
       if (by === 'evil') return a.evil - b.evil;
       if (by === 'evilDesc') return b.evil - a.evil;
       if (by === 'favor') return b.favor - a.favor;
@@ -218,30 +260,51 @@
     return 1e9;
   }
 
-  // 击杀规则：NPC 卡只存规则下标，文案与数字统一取 meta.alignment_rules
+  // 击杀规则：新版取 tbreputationchangerule(sourceType=2)（meta.kill_rules），
+  // 旧快照兼容回退 meta.alignment_rules，不崩页。
   function killRuleOf(c, meta) {
-    var rules = (meta || {}).alignment_rules || [], id = num(c.kill_rule);
-    for (var i = 0; i < rules.length; i++) {
-      if (num(rules[i].id) === id) return rules[i];
+    meta = meta || {};
+    var rules, i;
+    if (meta.kill_rules) {
+      rules = meta.kill_rules || [];
+      var idx = num(c.kill_rule);
+      if (idx < 0 || idx >= rules.length) return null;
+      var r = rules[idx];
+      if (!r || r.align_delta === undefined) return null;
+      return {
+        newer: true, align_delta: num(r.align_delta), city_delta: num(r.city_delta),
+        sect_delta: num(r.sect_delta), desc: r.desc || ''
+      };
+    }
+    rules = meta.alignment_rules || [];
+    var id = num(c.kill_rule);
+    for (i = 0; i < rules.length; i++) {
+      if (num(rules[i].id) === id) {
+        var o = rules[i];
+        return {
+          newer: false, kind: o.kind, good_delta: num(o.good_delta), evil_delta: num(o.evil_delta),
+          align_delta: num(o.good_delta) - num(o.evil_delta),
+          city_delta: num(o.city_rep), sect_delta: num(o.sect_rep), desc: o.desc || ''
+        };
+      }
     }
     return null;
   }
-  function killEntries(rule) {
-    return [['善值', rule.good_delta], ['恶值', rule.evil_delta],
-            ['城镇声望', rule.city_rep], ['宗门声望', rule.sect_rep]];
-  }
   function signed(v) { return (v > 0 ? '+' : '') + v; }
-  // 卡片悬停用的一句话结论：恶名目标连 0 都写出来，让"不扣"看得见
   function killSummary(c, meta) {
     var rule = killRuleOf(c, meta);
-    if (!rule) return '';
-    return killEntries(rule).map(function (e) {
-      return e[0] + ' ' + signed(e[1]);
-    }).join(' · ');
+    if (!rule) return t('未查到击杀结算规则', 'No kill settlement rule found');
+    if (!rule.newer) {
+      return t('善恶变化 ', 'Karma ') + signed(rule.align_delta) + ' · ' +
+        t('城镇声望 ', 'Town rep ') + signed(rule.city_delta);
+    }
+    return t('善恶值 ', 'Karma ') + signed(rule.align_delta) +
+      (rule.city_delta ? ' · ' + t('城镇声望 ', 'Town rep ') + signed(rule.city_delta) : '') +
+      (rule.sect_delta ? ' · ' + t('宗门声望 ', 'Sect rep ') + signed(rule.sect_delta) : '');
   }
 
-  // 天赋品质色：按数值顺序取色板，新增更高品质时自动落到最亮一档，不用改代码。
-  var QUALITY_COLORS = ['#8b93a1', '#9fb0c6', '#6fbf8f', '#5b9bd5', '#b07fd0', '#e0a34a', '#e5533d'];
+  // 天赋品质色与页面共享 .q0-.q5（QUALITY_COLORS）同源：0白、1绿、2蓝、3紫、4黄、5红
+  var QUALITY_COLORS = ['#cfd6df', '#9fd6a9', '#82baf5', '#c7a1ef', '#e8c76d', '#e88b82'];
   function qualityColor(q) {
     var n = Number(q) || 0;
     return QUALITY_COLORS[Math.max(0, Math.min(n, QUALITY_COLORS.length - 1))];
@@ -257,7 +320,7 @@
       var info = tmeta[id] || {};
       var name = typeof t === 'string' ? t : (t.name || info.name || '未识别天赋');
       var locked = (t && typeof t === 'object') ? t.unlocked === false : false;
-      return '<span class="rolebook-talent-chip' + (locked ? ' is-locked' : '') +
+      return '<span data-loc="raw" class="rolebook-talent-chip' + (locked ? ' is-locked' : '') +
         '" style="--qcolor:' + qualityColor(info.quality) + '"' +
         (info.desc ? ' title="' + esc(info.desc) + '"' : '') + '>' + esc(name) + '</span>';
     }).join('');
@@ -276,9 +339,9 @@
       var locked = (t && typeof t === 'object') ? t.unlocked === false : false;
       return '<div class="rolebook-talent' + (locked ? ' is-locked' : '') +
         '" style="--qcolor:' + qualityColor(info.quality) + '">' +
-        '<div class="rolebook-talent-head"><b>' + esc(name) + '</b>' +
-        (locked ? '<span class="rolebook-talent-lock">未解锁</span>' : '') + '</div>' +
-        (desc ? '<p>' + esc(desc) + '</p>' : '') +
+        '<div class="rolebook-talent-head"><b data-loc="raw">' + esc(name) + '</b>' +
+        (locked ? '<span class="rolebook-talent-lock">' + esc(t('未解锁', 'Locked')) + '</span>' : '') + '</div>' +
+        (desc ? '<p data-loc="raw">' + esc(desc) + '</p>' : '') +
         '</div>';
     }).join('') + '</div>';
   }
@@ -286,50 +349,56 @@
   function cardHtml(c, meta, map, pics) {
     var cls = evilClass(c.evil);
     var badges = roleTags(c);
-    // 本月特殊互动入口：留影/切磋/说服等，一张卡只有一个。
-    var special = c.special_name
-      ? '<span class="rolebook-special" title="' + esc(c.special_desc || '本月特殊互动入口') + '">本月 · ' + esc(c.special_name) + '</span>'
+    var special = hasSpecial(c)
+      ? '<span class="rolebook-special" title="' + esc(t('本月特殊互动入口', 'Monthly special interaction')) + '">' +
+        esc(t('本月 · ', 'This month · ')) + rawSpan(c.special_name) + '</span>'
       : '';
     if (c.safe_target && isAlive(c)) {
-      badges = '<span class="rolebook-safe" title="击杀此人：' + esc(killSummary(c, meta)) +
-        '">安全击杀</span>' + badges;
+      badges = '<span class="rolebook-safe" title="' + esc(killSummary(c, meta)) + '">' +
+        esc(t('击杀不扣善恶', 'Kill: no karma loss')) + '</span>' + badges;
     }
     if (!badges) {
       badges = c.gone
-        ? '<span class="rolebook-role-none">' + (c.gone_reason === 'dead' ? '已寿终' : '已退隐') + '</span>'
-        : (c.met ? '<span class="rolebook-role-none">有交情 · 暂无关系</span>'
-          : (c.present ? '<span class="rolebook-role-none">在世 · 尚未结识</span>'
-                       : '<span class="rolebook-role-none">尚未登场</span>'));
+        ? '<span class="rolebook-role-none">' + esc(c.gone_reason === 'dead' ? t('已寿终', 'Deceased') : t('已退隐', 'Retired')) + '</span>'
+        : (c.met ? '<span class="rolebook-role-none">' + esc(t('有交情 · 暂无关系标签', 'Known · no role tag')) + '</span>'
+          : (isAlive(c) ? '<span class="rolebook-role-none">' + esc(t('在世 · 尚未结识', 'In world · unacquainted')) + '</span>'
+                        : '<span class="rolebook-role-none">' + esc(t('尚未登场', 'Not yet appeared')) + '</span>'));
     }
     var place = placeLines(c);
+    var mainHtml = place.hasLoc ? rawSpan(place.main) : esc(place.main);
+    var subHtml = place.hasLoc ? rawSpan(place.sub) : esc(place.sub);
     return '<article class="rolebook-card rolebook-card-' + cls + '" data-npc="' + c.id + '" tabindex="0">' +
       '<div class="rolebook-card-top">' + avatarHtml(c, '', map, pics) +
         '<div class="rolebook-card-id">' +
-          '<div class="rolebook-card-name">' + esc(c.name) + '</div>' +
-          '<div class="rolebook-card-title">' + esc(c.title || c.sect) + '</div>' +
-          '<div class="rolebook-card-realm">' + esc(c.realm_short || c.realm) + '</div>' +
+          '<div class="rolebook-card-name">' + rawName(c.name) + '</div>' +
+          '<div class="rolebook-card-title">' + (c.title ? rawSpan(c.title) : rawCfg(c.sect)) + '</div>' +
+          '<div class="rolebook-card-realm">' + rawCfg(c.realm || c.realm_short) + '</div>' +
         '</div></div>' +
       '<div class="rolebook-card-place' + (place.off ? ' rolebook-card-place-off' : '') + '" title="' + esc(place.sub) + '">' +
         '<span class="rolebook-pin">⌖</span>' +
-        '<span class="rolebook-place-box"><span class="rolebook-place-main">' + esc(place.main) + '</span>' +
-        '<span class="rolebook-place-sub">' + esc(place.sub) + '</span></span></div>' +
+        '<span class="rolebook-place-box"><span class="rolebook-place-main">' + mainHtml + '</span>' +
+        '<span class="rolebook-place-sub">' + subHtml + '</span></span></div>' +
       '<div class="rolebook-card-badges">' + special + lifespanHtml(c) + badges + '</div>' +
       talentStrip(c, meta) +
       evilBand(c) +
       '<div class="rolebook-card-meta">' +
         '<span class="rolebook-evil-label rolebook-evil-' + cls + '">' +
-          (c.evil < 0 ? '恶 ' : (c.evil > 0 ? '善 ' : '中 ')) + esc(c.evil) + '</span>' +
-        '<span class="rolebook-tier">' + esc(tierName(meta, 'evil_tiers', c.evil_tier)) + '</span>' +
-        (c.favor ? '<span class="rolebook-favor">好感 ' + esc(c.favor) + '</span>' : '') +
+          esc(t('善恶 ', 'Karma ') + c.evil) + '</span>' +
+        '<span class="rolebook-tier">' + rawSpan(tierName(meta, 'evil_tiers', c.evil_tier)) + '</span>' +
+        (c.favor ? '<span class="rolebook-favor">' + esc(t('好感 ', 'Favor ') + c.favor) + '</span>' : '') +
       '</div>' +
       '<div class="rolebook-card-icos">' + abilityIcons(c) + '</div>' +
       '</article>';
   }
 
   var CHIPS = [
-    ['special', '本月可互动'], ['met', '有交情'], ['mortal', '凡人'], ['dao', '道侣'], ['friend', '朋友'], ['housed', '已入住'],
-    ['evilneg', '负善恶'], ['safe', '可安全击杀'], ['spar', '可切磋'], ['steal', '可偷窃'],
-    ['merchant', '商人'], ['attackable', '可攻击'], ['memoria', '有留影'], ['talent', '固定天赋']
+    ['special', '本月可互动', 'Monthly interaction'], ['met', '有交情', 'Acquainted'],
+    ['mortal', '未入境界', 'Pre-cultivation'], ['dao', '道侣', 'Dao companion'],
+    ['friend', '朋友', 'Friends'], ['housed', '已入住', 'Housed'],
+    ['evilneg', '负善恶', 'Negative karma'], ['safe', '击杀不扣善恶', 'Kill: no karma loss'],
+    ['spar', '可切磋', 'Spar'], ['steal', '可偷窃', 'Steal'],
+    ['merchant', '商人', 'Merchant'], ['attackable', '可攻击', 'Attackable'],
+    ['memoria', '有留影', 'Has memoria'], ['talent', '有天赋', 'Has talents']
   ];
 
   function updateCount(rows, total) {
@@ -338,10 +407,24 @@
     var alive = rows.filter(isAlive).length;
     var met = rows.filter(function (c) { return c.met; }).length;
     var safeNow = rows.filter(function (c) { return c.safe_now; }).length;
-    var STATE_LABEL = { alive: '在世', dead: '已寿终', retired: '已退隐', absent: '尚未登场', '': '全部' };
-    info.innerHTML = '状态 <b>' + esc(STATE_LABEL[filters.state || '']) + '</b> · 命中 <b>' + rows.length +
-      '</b> / ' + total + ' 位 · 其中在世 <b>' + alive + '</b> 位 · 有交情 <b>' + met + '</b> 位' +
-      (filters.safe ? ' · 现在可动手 <b>' + safeNow + '</b> 位' : '');
+    var STATE_LABEL = {
+      alive: t('在世', 'Alive'), dead: t('已寿终', 'Deceased'), retired: t('已退隐', 'Retired'),
+      absent: t('尚未登场', 'Not yet appeared'), '': t('全部', 'All')
+    };
+    info.innerHTML = esc(t('状态 ', 'State ')) + '<b>' + esc(STATE_LABEL[filters.state || ''] || '') + '</b> · ' +
+      esc(t('命中 ', 'Matched ') + rows.length + ' / ' + total + ' ' + t('位', '')) +
+      esc(t(' · 其中在世 ', ' · alive ') + alive) + esc(t(' · 有交情 ', ' · acquainted ') + met) +
+      (filters.safe ? esc(t(' · 现在可动手 ', ' · actionable now ') + safeNow) : '');
+  }
+
+  function syncMoreBtn(m) {
+    var more = $('rolebook-more-wrap');
+    if (more) more.style.display = currentRows.length > shown ? '' : 'none';
+    var btn = $('rolebook-more');
+    if (btn) {
+      var left = Math.max(0, currentRows.length - shown);
+      btn.textContent = t('加载更多（还有 ', 'Load more (') + left + t(' 位）', ' left)');
+    }
   }
 
   function renderCards(m, reset) {
@@ -352,124 +435,155 @@
     updateCount(currentRows, (m.npcs || []).length);
     var box = $('rolebook-grid');
     if (!box) return;
-    var more = $('rolebook-more-wrap');
     if (!currentRows.length) {
-      box.innerHTML = '<div class="rolebook-empty">没有符合条件的 NPC，试试放宽筛选或清空条件。</div>';
-      if (more) more.style.display = 'none';
+      box.innerHTML = '<div class="rolebook-empty">' + esc(t('没有符合条件的 NPC，试试放宽筛选或清空条件。', 'No NPC matches the current filters.')) + '</div>';
+      var more0 = $('rolebook-more-wrap');
+      if (more0) more0.style.display = 'none';
+      relocate(box);
       return;
     }
     var slice = currentRows.slice(0, shown);
     box.innerHTML = slice.map(function (c) { return cardHtml(c, meta, map, pics); }).join('');
-    if (more) {
-      more.style.display = currentRows.length > shown ? '' : 'none';
-      var btn = $('rolebook-more');
-      if (btn) btn.textContent = '加载更多（还有 ' + (currentRows.length - shown) + ' 位）';
-    }
+    relocate(box);
+    syncMoreBtn(m);
   }
 
   function loadMore() {
+    if (!lastData || currentRows.length <= shown) return;
+    var start = shown;
     shown += PAGE;
-    if (lastData) renderCards(lastData, false);
+    var box = $('rolebook-grid');
+    if (!box) return;
+    var slice = currentRows.slice(start, shown);
+    var html = slice.map(function (c) {
+      return cardHtml(c, currentMeta, lastData.avatar_map || {}, lastData.avatars || {});
+    }).join('');
+    if (box.insertAdjacentHTML) box.insertAdjacentHTML('beforeend', html);
+    else box.innerHTML += html;
+    relocate(box);
+    syncMoreBtn(lastData);
   }
 
-  function kv(k, v) {
-    return '<div class="rolebook-kv"><span>' + esc(k) + '</span><b>' + esc(pad(v)) + '</b></div>';
+  function kv(k, v, isRaw) {
+    return '<div class="rolebook-kv"><span>' + esc(k) + '</span><b>' +
+      (isRaw ? rawCfg(pad(v)) : esc(pad(v))) + '</b></div>';
   }
   function section(title, body, extra) {
     return '<section class="rolebook-sec"><h4>' + esc(title) +
       (extra ? '<small>' + esc(extra) + '</small>' : '') + '</h4>' + body + '</section>';
   }
 
-  function relationHtml(c, meta) {
-    var detail = c.rel_detail || {};
-    var keys = Object.keys(detail);
-    if (!keys.length) {
-      return '<p class="rolebook-note">存档里没有与此人的师承、道侣、朋友或仇敌记录。</p>';
-    }
+  function relationHtml(c) {
+    var roleHtml = (c.roles && c.roles.length)
+      ? '<div class="rolebook-inline"><span>' + esc(t('与你的关系', 'Relation to you')) + '</span>' + roleTags(c) + '</div>'
+      : '';
+    var detail = c.npc_rels || {};
+    var keys = Object.keys(detail).filter(function (k) { return (detail[k] || []).length; });
     var nodes = keys.map(function (label) {
       var people = (detail[label] || []).map(function (n) {
-        return '<span class="rolebook-relperson">' + esc(n) + '</span>';
+        return '<span class="rolebook-relperson">' + rawName(n) + '</span>';
       }).join('');
-      return '<div class="rolebook-relnode rolebook-relnode-' + esc(label) + '">' +
-        '<span class="rolebook-rellabel">' + esc(label) + '</span>' +
+      return '<div class="rolebook-relnode">' +
+        '<span class="rolebook-rellabel" data-loc="raw">' + esc(label) + '</span>' +
         '<div class="rolebook-relpeople">' + people + '</div></div>';
     }).join('');
-    return '<div class="rolebook-relnet"><div class="rolebook-relme">你</div>' +
-      '<div class="rolebook-relnodes">' + nodes + '</div></div>';
+    var npcHtml = nodes
+      ? '<div class="rolebook-npcrels"><div class="rolebook-rel-label">' +
+        esc(t('人际与亲缘（配置关系）', 'Character relations (config)')) + '</div>' +
+        '<div class="rolebook-relgrid">' + nodes + '</div></div>'
+      : '';
+    if (!roleHtml && !npcHtml) {
+      return '<p class="rolebook-note">' + esc(t('存档与配置里没有记录与此人相关的关系。', 'No relationship records for this character.')) + '</p>';
+    }
+    return roleHtml + npcHtml;
   }
 
   function locationHtml(c) {
     var place = placeLines(c);
     var mainCls = place.off ? ' rolebook-place-unknown' : '';
     var note;
-    if (c.present && !c.gone) {
-      note = '当前所在（存档实时）· 地区 ' + (c.region || '—') + ' · 可直接去这里找 ' + c.name;
-    } else if (c.present && c.gone) {
-      note = '寿元已尽或已退隐，当前世界找不到这个人';
+    if (isAlive(c)) {
+      note = c.loc
+        ? t('当前所在（存档实时），可直接前往寻找。', 'Live save location; can travel there directly.')
+        : t('在世，但存档没有可识别的实时位置。', 'In world, but no recognized live location.');
+    } else if (c.gone_reason === 'dead') {
+      note = t('已寿终，当前世界找不到这个人。', 'Deceased; not in this world.');
+    } else if (c.gone_reason === 'retired') {
+      note = t('已退隐，当前世界找不到这个人。', 'Retired; not in this world.');
     } else {
-      note = '不在当前存档里，可能尚未生成或已退隐；没有实时位置就不猜地点。';
+      note = t('尚未登场，当前存档还没有这个人；不猜测地点。', 'Not yet appeared in this save; location not guessed.');
     }
-    var live = c.present && !c.gone
-      ? '<div class="rolebook-place-name">' + esc(c.loc_name || c.loc) + '</div>' +
-        '<div class="rolebook-place-path">' + esc(c.loc) + '</div>'
+    var live = place.hasLoc
+      ? '<div class="rolebook-place-name" data-loc="raw">' + esc(place.main) + '</div>' +
+        '<div class="rolebook-place-path" data-loc="raw">' + esc(c.loc) + '</div>'
       : '<div class="rolebook-place-name' + mainCls + '">' + esc(place.main) + '</div>' +
         '<div class="rolebook-place-path rolebook-place-unknown">' + esc(place.sub) + '</div>';
     return '<div class="rolebook-place-card">' +
       '<div class="rolebook-place-head"><span class="rolebook-place-ico">⌖</span>' +
-        '<div class="rolebook-place-body"><b>当前所在</b>' + live +
+        '<div class="rolebook-place-body"><b>' + esc(t('当前所在', 'Current location')) + '</b>' + live +
         '<small>' + esc(note) + '</small></div></div></div>';
   }
 
-  // 击杀后果：用玩家语言写清"杀了他我会怎样"，安全目标连 0 都摆出来
+  // 击杀后果：按当前版本 tbreputationchangerule（sourceType=2 击杀结算）列出真实数值
   function killHtml(c, meta) {
     if (!isAlive(c)) {
       return '<p class="rolebook-note">' +
-        (c.gone_reason === 'dead' ? '已寿终，无法再攻击。'
-          : c.gone_reason === 'retired' ? '已退隐，不在当前世界，无法攻击。'
-            : '尚未登场，无法攻击。') + '</p>';
+        esc(c.gone_reason === 'dead' ? t('已寿终，无法再攻击。', 'Deceased; cannot be attacked.')
+          : c.gone_reason === 'retired' ? t('已退隐，当前世界无法攻击。', 'Retired; cannot be attacked in this world.')
+            : t('尚未登场，无法攻击。', 'Not yet appeared; cannot be attacked.')) + '</p>';
     }
     if (!c.killable) {
-      return '<p class="rolebook-note">配置上不可击杀（剧情或寿元保护角色）。' +
-        (c.dao ? '对方与你有道侣关系，动手也会直接破坏关系。' : '') + '</p>';
+      return '<p class="rolebook-note">' + esc(t('当前配置标记为不可击杀（剧情或寿元保护角色）。', 'Marked unkillable in current config (story or lifespan protection).')) +
+        (c.dao ? esc(t('对方与你有道侣关系，动手会破坏关系。', ' This character is your Dao companion; attacking harms the relationship.')) : '') + '</p>';
     }
     var rule = killRuleOf(c, meta);
-    if (!rule) return '<p class="rolebook-note">没有匹配到击杀规则。</p>';
-    // 恶名目标四项全列（0 也要露出来）；其余只列真正变化的项
-    var entries = killEntries(rule);
-    if (rule.kind !== 'evil') {
-      entries = entries.filter(function (e) { return e[1]; });
+    if (!rule) {
+      return '<p class="rolebook-note">' + esc(t('未查到此人的击杀结算奖惩配置，不臆测善恶与声望变化。', 'No matching kill settlement rule found; consequences not guessed.')) + '</p>';
     }
-    var line = entries.map(function (e) {
-      var v = e[1];
-      var cls = v > 0 ? 'up' : (v < 0 ? 'down' : 'flat');
-      return '<span class="rolebook-kill-delta rolebook-kill-' + cls + '">' + esc(e[0]) +
-        ' ' + esc(signed(v)) + '</span>';
-    }).join('<span class="rolebook-kill-sep">·</span>');
-
-    var tip;
-    if (rule.kind === 'evil') {
-      tip = '<p class="rolebook-kill-tip">杀他不掉恶值、不扣城镇与宗门声望' +
-        (rule.good_delta > 0 ? '，只会补 ' + esc(rule.good_delta) + ' 点善值' : '') +
-        '。想动手又不想背恶名，优先挑这类人。</p>';
-    } else if (rule.kind === 'good') {
-      tip = '<p class="rolebook-kill-tip rolebook-kill-warn">不推荐：杀善良之人会加恶值，' +
-        '还会连累当地城镇与其宗门声望。</p>';
+    var entries = [];
+    var line, tip;
+    if (rule.newer) {
+      entries.push([t('善恶值', 'Karma'), rule.align_delta]);
+      if (rule.city_delta) entries.push([t('城镇声望', 'Town rep'), rule.city_delta]);
+      if (rule.sect_delta) entries.push([t('宗门声望', 'Sect rep'), rule.sect_delta]);
+      line = entries.map(function (e) {
+        var v = e[1], cls = v > 0 ? 'up' : (v < 0 ? 'down' : 'flat');
+        return '<span class="rolebook-kill-delta rolebook-kill-' + cls + '">' + esc(e[0] + ' ' + signed(v)) + '</span>';
+      }).join('<span class="rolebook-kill-sep">·</span>');
+      var clsTip = rule.align_delta > 0
+        ? t('击杀此人会提升善恶值（向善）。', 'Killing this character raises your Karma.')
+        : (rule.align_delta < 0
+          ? t('击杀此人会降低善恶值（生恶）。', 'Killing this character lowers your Karma.')
+          : t('击杀不增减善恶值。', 'Killing does not change Karma.'));
+      tip = '<p class="rolebook-kill-tip">' + esc(clsTip) + '</p>' +
+        '<p class="rolebook-kill-tip">' + esc(t('声望按上方数值结算：城镇声望在对方所属城镇扣除/增加；宗门声望仅在对方有门派时结算。',
+          'Reputation deltas apply as listed: town reputation where the NPC belongs; sect reputation only if they have a sect.')) + '</p>';
     } else {
-      tip = '<p class="rolebook-kill-tip">中庸之人也会沾一点恶值，能不杀就不杀。</p>';
+      entries = [['善值', rule.good_delta], ['恶值', rule.evil_delta],
+                 ['城镇声望', rule.city_delta], ['宗门声望', rule.sect_delta]];
+      line = entries.map(function (e) {
+        var v = e[1], cls = v > 0 ? 'up' : (v < 0 ? 'down' : 'flat');
+        return '<span class="rolebook-kill-delta rolebook-kill-' + cls + '">' + esc(t(e[0], e[0]) + ' ' + signed(v)) + '</span>';
+      }).join('<span class="rolebook-kill-sep">·</span>');
+      tip = '<p class="rolebook-kill-tip rolebook-kill-warn">' +
+        esc(t('当前为旧快照兼容数据，重建快照后将按当前版本规则重新计算。', 'Legacy snapshot data; rebuild snapshot to apply current rules.')) + '</p>';
     }
-    var where = c.safe_target
-      ? (c.safe_now
-          ? '<p class="rolebook-kill-tip">他现在就在 <b>' + esc(c.loc_name || c.loc) + '</b>，可直接前往。</p>'
-          : '<p class="rolebook-kill-tip rolebook-kill-warn">不在当前世界（未生成或已退隐），暂时杀不到。</p>')
+    var where = (c.safe_target && c.safe_now && (c.loc_name || c.loc))
+      ? '<p class="rolebook-kill-tip">' + esc(t('当前所在：', 'Now at: ')) +
+        '<b data-loc="raw">' + esc(c.loc_name || c.loc) + '</b></p>'
       : '';
-    var chase = (meta.chase || []).map(function (row) {
-      return '<li>恶值 ≤ <b>' + esc(row.threshold) + '</b>：追杀概率 <b>' + esc(row.prob) + '%</b></li>';
+    var chaseRows = (meta.chase || []).slice().sort(function (a, b) { return num(a.threshold) - num(b.threshold); });
+    var chase = chaseRows.map(function (row, i) {
+      var cond = i === 0 ? ('≤ ' + row.threshold) : ('(' + chaseRows[i - 1].threshold + ', ' + row.threshold + ']');
+      return '<li>' + esc(cond) + ' → <b>' + esc(row.prob) + '%</b></li>';
     }).join('');
     return '<div class="rolebook-kill">' +
       '<div class="rolebook-kill-line">' + line + '</div>' +
-      (rule.desc ? '<p class="rolebook-note rolebook-kill-raw">' + esc(rule.desc) + '</p>' : '') +
+      (rule.desc ? '<p class="rolebook-note rolebook-kill-raw" data-loc="raw">' + esc(rule.desc) + '</p>' : '') +
       tip + where +
-      (chase ? '<div class="rolebook-chase"><span>被追杀的恶值阈值</span><ul>' + chase + '</ul></div>' : '') +
+      (chase ? '<div class="rolebook-chase"><span>' +
+        esc(t('玩家自身善恶值触发被追杀的概率（区间左开右闭）', 'Chase chance triggered by player Karma (left-open intervals)')) +
+        '</span><ul>' + chase + '</ul></div>' : '') +
       '</div>';
   }
 
@@ -481,15 +595,15 @@
       var cur = idx === i;
       return '<div class="rolebook-stage' + (on ? ' on' : '') + (cur ? ' cur' : '') + '">' +
         '<span class="rolebook-stage-dot"></span>' +
-        '<span class="rolebook-stage-name">' + esc(t.name) + '</span>' +
+        '<span class="rolebook-stage-name" data-loc="raw">' + esc(t.name) + '</span>' +
         '<span class="rolebook-stage-need">≥' + esc(t.min) + '</span></div>';
     }).join('');
     if (!c.met) {
       return '<p class="rolebook-note">尚未结识，暂无好感记录。</p>';
     }
-    return '<p class="rolebook-lede">好感 <b>' + esc(c.favor) + '</b>' +
-      (c.intimacy_name ? '（' + esc(c.intimacy_name) + '）' : '') +
-      (c.dao ? ' ｜ <span class="rolebook-dao-tag">道侣</span>' : '') + '</p>' +
+    return '<p class="rolebook-lede">' + esc(t('好感 ', 'Favor ')) + '<b>' + esc(c.favor) + '</b>' +
+      (c.intimacy_name ? ' ' + rawSpan(c.intimacy_name) : '') +
+      (c.dao ? ' <span class="rolebook-dao-tag">' + esc(t('道侣', 'Dao Companion')) + '</span>' : '') + '</p>' +
       '<div class="rolebook-stages">' + bars + '</div>';
   }
 
@@ -501,30 +615,36 @@
   }
 
   function specialHtml(c) {
-    if (!c.special_name) {
-      return '<p class="rolebook-note">本月没有激活的特殊互动入口；这些入口每月刷新一次。</p>';
+    if (!hasSpecial(c)) {
+      return '<p class="rolebook-note">' +
+        esc(c.special_name && !isAlive(c)
+          ? t('此人已不在当前世界，本月特殊互动入口已不可进行。', 'This NPC is not in the current world; the monthly interaction is unavailable.')
+          : t('本月没有激活的特殊互动入口；这些入口每月刷新一次。', 'No active special interaction this month; entries refresh monthly.')) + '</p>';
     }
-    return '<div class="rolebook-inline"><span>本月互动</span>' +
-      '<span class="rolebook-tag rolebook-tag-green">' + esc(c.special_name) +
-      (c.special_tag ? ' · ' + esc(c.special_tag) : '') + '</span></div>' +
-      (c.special_desc ? '<p class="rolebook-note">' + esc(c.special_desc) + '</p>' : '') +
+    return '<div class="rolebook-inline"><span>' + esc(t('本月互动', 'Monthly interaction')) + '</span>' +
+      '<span class="rolebook-tag rolebook-tag-green">' + rawSpan(c.special_name) +
+      (c.special_tag ? ' · ' + rawSpan(c.special_tag) : '') + '</span></div>' +
+      (c.special_desc ? '<p class="rolebook-note" data-loc="raw">' + esc(c.special_desc) + '</p>' : '') +
       (c.special_type === 1
-        ? '<p class="rolebook-note">留影石：完成当前段后入口会清空，要等下一次每月刷新重新抽取，不是立刻出下一段。</p>'
+        ? '<p class="rolebook-note">' + esc(t('留影石：完成当前段后入口会清空，要等下一次每月刷新重新抽取，不是立刻出下一段。',
+          'Memoria: entry clears after finishing the segment and re-rolls next monthly refresh.')) + '</p>'
         : '');
   }
 
   function actsHtml(c) {
     var alive = isAlive(c);
     var items = [
-      ['可结道侣', alive && c.dao_capable], ['可切磋', alive && c.spar],
-      ['可偷窃', alive && c.steal], ['商人', alive && c.merchant]
+      [t('可结道侣', 'Can pair'), alive && c.dao_capable],
+      [t('可切磋', 'Spar'), alive && c.spar],
+      [t('可偷窃', 'Steal'), alive && c.steal],
+      [t('商人', 'Merchant'), alive && c.merchant]
     ];
     var note = !alive
-      ? '<p class="rolebook-note">已不在当前世界，无法切磋、偷窃、交易或攻击。</p>'
-      : (!c.killable ? '<p class="rolebook-note">配置上不可攻击（剧情或寿元保护角色）。</p>' : '');
+      ? '<p class="rolebook-note">' + esc(placeLines(c).main + t('，无法切磋、偷窃、交易或攻击。', ': cannot spar, steal, trade or attack.')) + '</p>'
+      : (!c.killable ? '<p class="rolebook-note">' + esc(t('当前配置标记为不可攻击。', 'Marked non-attackable in current config.')) + '</p>' : '');
     return '<div class="rolebook-acts">' + items.map(function (p) {
       return '<span class="rolebook-act' + (p[1] ? ' on' : ' off') + '">' +
-        p[0] + ' ' + (p[1] ? '✓' : '×') + '</span>';
+        esc(p[0]) + ' ' + (p[1] ? '✓' : '×') + '</span>';
     }).join('') + '</div>' + note;
   }
 
@@ -532,56 +652,63 @@
     if (!drawer) return;
     var cls = evilClass(c.evil);
     var persona = (meta.personalities || {})[c.personality_id] || {};
+    var linkBtn = (typeof entities !== 'undefined' && entities && entities.button)
+      ? entities.button('rolebook', c.name, t('查看关联', 'Details')) : '';
+    var titleHtml = c.title ? rawSpan(c.title) : esc(t('无称号', 'No title'));
     var html = '';
     html += '<div class="rolebook-drawer-head rolebook-head-' + cls + '">' +
       avatarHtml(c, 'rolebook-avatar-lg', map, pics) +
-      '<div class="rolebook-drawer-id"><h3>' + esc(c.name) + '</h3>' +
-        '<div>' + esc(c.title || '无称号') + ' · ' + esc(c.sect) + '</div>' +
-        '<div class="rolebook-drawer-sub">' + esc(c.realm) + ' ' + entities.button('rolebook', c.name, LANG==='en'?'Details':'查看关联') + '</div>' +
+      '<div class="rolebook-drawer-id"><h3>' + rawName(c.name) + '</h3>' +
+        '<div>' + titleHtml + ' · ' + rawCfg(c.sect) + '</div>' +
+        '<div class="rolebook-drawer-sub">' + rawCfg(c.realm) + ' ' + linkBtn + '</div>' +
         (c.roles && c.roles.length ? '<div class="rolebook-drawer-roles">' + roleTags(c) + '</div>' : '') +
       '</div>' +
-      '<button type="button" class="rolebook-close" aria-label="关闭">×</button></div>';
+      '<button type="button" class="rolebook-close" aria-label="' + esc(t('关闭', 'Close')) + '">×</button></div>';
 
     html += '<div class="rolebook-drawer-body">';
-    html += section('当前所在', locationHtml(c));
-    html += section('是谁',
+    html += section(t('当前所在', 'Location'), locationHtml(c));
+    html += section(t('是谁', 'Profile'),
       '<div class="rolebook-grid2">' +
-      kv('身份', c.title || '—') + kv('门派', c.sect) +
-      kv('境界', c.realm) + kv('年龄', (c.age || 0) + ' 岁') +
-      (c.mortal ? kv('寿元', lifespanText(c)) : '') +
-      kv('性别', c.sex) + kv('种族', c.race) +
-      kv('性格', c.personality || '未知') + kv('五行', (c.element || []).join('、') || '—') +
+      kv(t('身份', 'Title'), c.title || t('无', '—'), true) +
+      kv(t('门派', 'Sect'), c.sect, true) +
+      kv(t('境界', 'Realm'), c.realm, true) +
+      kv(t('年龄', 'Age'), (c.age || 0) + t(' 岁', ' yrs')) +
+      (c.mortal ? kv(t('寿元', 'Lifespan'), lifespanText(c)) : '') +
+      kv(t('性别', 'Gender'), c.sex) + kv(t('种族', 'Race'), c.race, true) +
+      kv(t('性格', 'Personality'), c.personality || t('未知', 'Unknown'), true) +
+      kv(t('五行', 'Elements'), (c.element || []).join('、') || '—', true) +
       '</div>' +
-      (persona.desc ? '<p class="rolebook-note">' + esc(persona.desc) + '</p>' : ''));
-    html += section('天赋', talentListHtml(c, meta));
-    html += section('我和他', relationHtml(c, meta) + favorHtml(c, meta) + housingHtml(c));
-    html += section('能做什么', specialHtml(c) + actsHtml(c));
-    html += section('善恶与后果',
+      (persona.desc ? '<p class="rolebook-note" data-loc="raw">' + esc(persona.desc) + '</p>' : ''));
+    html += section(t('天赋', 'Talents'), talentListHtml(c, meta));
+    html += section(t('我和他', 'Relationship'), relationHtml(c) + favorHtml(c, meta) + housingHtml(c));
+    html += section(t('能做什么', 'Interactions'), specialHtml(c) + actsHtml(c));
+    html += section(t('善恶与后果', 'Karma & Repute'),
       '<div class="rolebook-duo">' +
-        '<div class="rolebook-duo-item rolebook-duo-' + cls + '"><span>善恶值</span><b>' + esc(c.evil) + '</b>' +
-          '<small>' + esc(tierName(meta, 'evil_tiers', c.evil_tier)) + '</small>' + evilBand(c) + '</div>' +
-        '<div class="rolebook-duo-item"><span>声望值</span><b>' + esc(c.repute) + '</b>' +
-          '<small>' + esc(tierName(meta, 'repute_tiers', c.repute_tier)) + '</small></div>' +
+        '<div class="rolebook-duo-item rolebook-duo-' + cls + '"><span>' + esc(t('善恶值', 'Karma')) + '</span><b>' + esc(c.evil) + '</b>' +
+          '<small>' + rawSpan(tierName(meta, 'evil_tiers', c.evil_tier)) + '</small>' + evilBand(c) + '</div>' +
+        '<div class="rolebook-duo-item"><span>' + esc(t('声望值', 'Repute')) + '</span><b>' + esc(c.repute) + '</b>' +
+          '<small>' + rawSpan(tierName(meta, 'repute_tiers', c.repute_tier)) + '</small></div>' +
       '</div>' +
-      (tierDesc(meta, 'evil_tiers', c.evil_tier) ? '<p class="rolebook-note">' +
+      (tierDesc(meta, 'evil_tiers', c.evil_tier) ? '<p class="rolebook-note" data-loc="raw">' +
         esc(tierDesc(meta, 'evil_tiers', c.evil_tier)) + '</p>' : ''));
-    html += section('击杀后果', killHtml(c, meta));
+    html += section(t('击杀后果', 'Kill consequences'), killHtml(c, meta));
     var rel = [];
     if (c.memoria_titles && c.memoria_titles.length)
-      rel.push('<div class="rolebook-rel-label">留影（' + c.memoria + '）</div><div class="rolebook-tags">' +
-        c.memoria_titles.map(function (t) { return '<span class="rolebook-tag">' + esc(t) + '</span>'; }).join('') + '</div>');
+      rel.push('<div class="rolebook-rel-label">' + esc(t('留影', 'Memoria') + '（' + c.memoria + '）') + '</div><div class="rolebook-tags">' +
+        c.memoria_titles.map(function (x) { return '<span class="rolebook-tag" data-loc="raw">' + esc(x) + '</span>'; }).join('') + '</div>');
     if (c.topic_titles && c.topic_titles.length)
-      rel.push('<div class="rolebook-rel-label">可聊话题（' + c.topics + '）</div><div class="rolebook-tags">' +
-        c.topic_titles.map(function (t) { return '<span class="rolebook-tag rolebook-tag-blue">' + esc(t) + '</span>'; }).join('') + '</div>');
-    if (c.persuade) rel.push('<div class="rolebook-rel-label">可说服话题</div><p class="rolebook-note">' + c.persuade + ' 个</p>');
-    if (c.death) rel.push('<div class="rolebook-rel-label">寿终叙事</div><p class="rolebook-note">' + esc(c.death) + '</p>');
-    html += section('履历', rel.length ? rel.join('') : '<p class="rolebook-note">暂无留影、话题或剧情记录。</p>');
+      rel.push('<div class="rolebook-rel-label">' + esc(t('可聊话题', 'Chat topics') + '（' + c.topics + '）') + '</div><div class="rolebook-tags">' +
+        c.topic_titles.map(function (x) { return '<span class="rolebook-tag rolebook-tag-blue" data-loc="raw">' + esc(x) + '</span>'; }).join('') + '</div>');
+    if (c.persuade) rel.push('<div class="rolebook-rel-label">' + esc(t('可说服话题', 'Persuasion topics')) + '</div><p class="rolebook-note">' + esc(c.persuade) + '</p>');
+    if (c.death) rel.push('<div class="rolebook-rel-label">' + esc(t('退场叙事', 'Exit narrative')) + '</div><p class="rolebook-note" data-loc="raw">' + esc(c.death) + '</p>');
+    html += section(t('履历', 'Records'), rel.length ? rel.join('') : '<p class="rolebook-note">' + esc(t('暂无留影、话题或剧情记录。', 'No memoria, topic or story records.')) + '</p>');
     html += '</div>';
 
     drawer.dataset.person = String(c.id);
     drawer.innerHTML = html;
     drawer.classList.add('open');
     if (mask) mask.classList.add('show');
+    relocate(drawer);
     drawer.querySelector('.rolebook-close').onclick = closeDrawer;
   }
 
@@ -643,9 +770,10 @@
     if (reset) reset.onclick = function () {
       filters = Object.assign({}, DEFAULTS); persist();
       ['rolebook-evil', 'rolebook-realm', 'rolebook-sect', 'rolebook-personality',
-       'rolebook-rel', 'rolebook-sort', 'rolebook-region', 'rolebook-loc'].forEach(function (id) {
+       'rolebook-rel', 'rolebook-region', 'rolebook-loc'].forEach(function (id) {
         var el = $(id); if (el) el.value = '';
       });
+      var sr = $('rolebook-sort'); if (sr) sr.value = DEFAULTS.sort;
       var st = $('rolebook-state'); if (st) st.value = DEFAULTS.state;
       var qa = $('rolebook-q'); if (qa) qa.value = '';
       syncChips(); renderCards(m, true); syncAdv();
@@ -679,79 +807,90 @@
 
     view = $('rolebook');
     if (!view) return;
-    var live = m.live_stats || {}, counts = (m.player || {}).counts || {}, stats = m.stats || {};
+    var live = m.live_stats || {}, counts = (m.player || {}).counts || {};
+    var evilTiers = meta.evil_tiers || [];
+    var evilOpts = '<option value="">' + esc(t('全部', 'All')) + '</option>' + evilTiers.map(function (tr, i) {
+      var val = 't:' + i, rawAttr = tr.name ? ' data-loc="raw"' : '';
+      return '<option value="' + val + '"' + rawAttr + (filters.evil === val ? ' selected' : '') + '>' +
+        esc(tr.name || (t('档位 ', 'Tier ') + (i + 1))) + '</option>';
+    }).join('');
+    var figs = [
+      [live.present || 0, '在世', 'Alive'], [live.met || 0, '有交情', 'Acquainted'],
+      [live.dead || 0, '已寿终', 'Deceased'], [live.retired || 0, '已退隐', 'Retired'],
+      [live.absent || 0, '尚未登场', 'Unappeared'], [counts.dao || 0, '道侣', 'Dao companion'],
+      [counts.friend || 0, '朋友', 'Friends'], [counts.housed || 0, '已入住', 'Housed'],
+      [live.special || 0, '本月可互动', 'Monthly']
+    ];
     view.innerHTML = sourceHtml(m) +
       '<div class="rolebook-hero">' +
-        '<div class="rolebook-hero-head"><h2>人物图鉴</h2>' +
-          '<span>共收录 <b>' + esc(stats.total || 0) + '</b> 位 · 可安全击杀 <b>' +
-            esc(live.safe_target_ready || 0) + '</b> 位</span></div>' +
+        '<div class="rolebook-hero-head"><h2>' + esc(t('人物图鉴', 'Character Gallery')) + '</h2>' +
+          '<span>' + esc(t('共收录 ', 'Tracking ') + npcs.length + t(' 位 · 击杀不扣善恶 ', ' NPCs · karma-free kill ') +
+            (live.safe_target_ready || 0) + ' ' + t('位（仍可能扣声望）', '(reputation costs may still apply)')) + '</span></div>' +
         '<div class="rolebook-hero-figures">' +
-          '<div><b>' + esc(live.present || 0) + '</b><span>在世</span></div>' +
-          '<div><b>' + esc(live.met || 0) + '</b><span>有交情</span></div>' +
-          '<div><b>' + esc(live.dead || 0) + '</b><span>已寿终</span></div>' +
-          '<div><b>' + esc(live.retired || 0) + '</b><span>已退隐</span></div>' +
-          '<div><b>' + esc(live.absent || 0) + '</b><span>尚未登场</span></div>' +
-          '<div><b>' + esc(counts.dao || 0) + '</b><span>道侣</span></div>' +
-          '<div><b>' + esc(counts.friend || 0) + '</b><span>朋友</span></div>' +
-          '<div><b>' + esc(counts.housed || 0) + '</b><span>已入住</span></div>' +
-          '<div><b>' + esc(live.special || 0) + '</b><span>本月可互动</span></div>' +
+          figs.map(function (f) {
+            return '<div><b>' + esc(f[0]) + '</b><span>' + esc(t(f[1], f[2])) + '</span></div>';
+          }).join('') +
         '</div>' +
       '</div>' +
       '<div class="rolebook-filters">' +
         '<div class="rolebook-filters-row rolebook-filters-main">' +
-          '<label class="rolebook-search"><span>查找 NPC</span>' +
-            '<input id="rolebook-q" placeholder="名字 / 称号 / 门派 / 境界 / 地点 / 关系" value="' + esc(filters.q) + '"></label>' +
-          '<label class="rolebook-field"><span>状态</span><select id="rolebook-state" ' +
-            'title="在世=当前世界可交互；已寿终=寿元耗尽；已退隐=境界突破/剧情清退；尚未登场=存档里还没有这个人">' +
-            [['alive', '在世（可交互）'], ['', '全部状态'], ['dead', '已寿终'], ['retired', '已退隐'], ['absent', '尚未登场']]
+          '<label class="rolebook-search"><span>' + esc(t('查找 NPC', 'Search NPC')) + '</span>' +
+            '<input id="rolebook-q" placeholder="' + esc(t('名字 / 称号 / 门派 / 境界 / 地点 / 关系', 'Name / title / sect / realm / location / relation')) + '" value="' + esc(filters.q) + '"></label>' +
+          '<label class="rolebook-field"><span>' + esc(t('状态', 'Status')) + '</span><select id="rolebook-state" ' +
+            'title="' + esc(t('在世=当前世界已激活可交互；已寿终/已退隐=已离开当前世界；尚未登场=未激活或存档尚无此人',
+              'Alive = active in world; Deceased/Retired = left this world; Unappeared = not yet spawned in save')) + '">' +
+            [['alive', t('在世（可交互）', 'Alive (interactive)')], ['', t('全部状态', 'All statuses')],
+             ['dead', t('已寿终', 'Deceased')], ['retired', t('已退隐', 'Retired')], ['absent', t('尚未登场', 'Not yet appeared')]]
               .map(function (p) {
-                return '<option value="' + p[0] + '"' + (String(filters.state || '') === p[0] ? ' selected' : '') + '>' + p[1] + '</option>';
+                return '<option value="' + p[0] + '"' + (String(filters.state || '') === p[0] ? ' selected' : '') + '>' + esc(p[1]) + '</option>';
               }).join('') + '</select></label>' +
-          '<label class="rolebook-field"><span>范围</span><select id="rolebook-rel">' +
-            [['', '全部 NPC'], ['met', '有交情']]
-              .concat(relValues.map(function (r) { return [r, r]; }))
+          '<label class="rolebook-field"><span>' + esc(t('范围', 'Scope')) + '</span><select id="rolebook-rel">' +
+            [['', t('全部 NPC', 'All NPCs')], ['met', t('有交情', 'Acquainted')]]
+              .concat(relValues.map(function (r) { return [r, roleLabel(r)]; }))
               .map(function (p) {
-                return '<option value="' + p[0] + '"' + (filters.rel === p[0] ? ' selected' : '') + '>' + p[1] + '</option>';
+                return '<option value="' + esc(p[0]) + '"' + (filters.rel === p[0] ? ' selected' : '') + '>' + esc(p[1]) + '</option>';
               }).join('') + '</select></label>' +
         '</div>' +
         '<div class="rolebook-chips">' +
-          '<span class="rolebook-chips-label">快捷筛选</span>' +
+          '<span class="rolebook-chips-label">' + esc(t('快捷筛选', 'Quick filters')) + '</span>' +
           CHIPS.map(function (p) {
             var tip = p[0] === 'safe'
-              ? ' title="图鉴口径 ' + esc((m.live_stats || {}).safe_target || 0) +
-                ' 位；只列在世、现在就能去杀的 ' +
-                esc((m.live_stats || {}).safe_target_ready || 0) + ' 位"'
+              ? ' title="' + esc(t('击杀结算不扣善恶共 ', 'Karma-nonnegative kill rules: ') +
+                  num(live.safe_target) + t(' 位；当前在世可动手 ', ' total; alive now: ') +
+                  num(live.safe_target_ready) + t(' 位（仍可能扣城镇/宗门声望）', ' (reputation costs may apply)')) + '"'
               : '';
             return '<button type="button" id="rolebook-f-' + p[0] + '" class="rolebook-chip"' + tip + '>' +
-              p[1] + (p[0] === 'special' ? ' ' + esc((m.live_stats || {}).special || 0) : '') + '</button>';
+              esc(t(p[1], p[2] || p[1])) + (p[0] === 'special' ? ' ' + esc((m.live_stats || {}).special || 0) : '') + '</button>';
           }).join('') +
-          '<button type="button" id="rolebook-reset" class="rolebook-chip rolebook-chip-reset">清空</button>' +
+          '<button type="button" id="rolebook-reset" class="rolebook-chip rolebook-chip-reset">' + esc(t('清空', 'Reset')) + '</button>' +
         '</div>' +
         '<details class="advanced-filters rolebook-adv" id="rolebook-adv">' +
-          '<summary>更多筛选 <span id="rolebook-advcount" class="filter-count"></span></summary>' +
+          '<summary>' + esc(t('更多筛选', 'More filters')) + ' <span id="rolebook-advcount" class="filter-count"></span></summary>' +
           '<div class="advanced-grid rolebook-adv-grid">' +
-          '<label class="rolebook-field"><span>善恶</span><select id="rolebook-evil">' +
-            '<option value="">全部</option><option value="bad"' + (filters.evil === 'bad' ? ' selected' : '') + '>恶名</option>' +
-            '<option value="mid"' + (filters.evil === 'mid' ? ' selected' : '') + '>中庸</option>' +
-            '<option value="good"' + (filters.evil === 'good' ? ' selected' : '') + '>善念</option></select></label>' +
-          '<label class="rolebook-field"><span>境界</span><select id="rolebook-realm">' +
-            optList(realms, filters.realm, '全部境界') + '</select></label>' +
-          '<label class="rolebook-field"><span>地区</span><select id="rolebook-region">' +
-            optList(regions, filters.region, '全部地区') + '</select></label>' +
-          '<label class="rolebook-field"><span>地点</span><select id="rolebook-loc">' +
+          '<label class="rolebook-field"><span>' + esc(t('善恶档位', 'Karma tier')) + '</span><select id="rolebook-evil">' +
+            evilOpts + '</select></label>' +
+          '<label class="rolebook-field"><span>' + esc(t('境界', 'Realm')) + '</span><select id="rolebook-realm">' +
+            optList(realms, filters.realm, t('全部境界', 'All realms'), function () { return true; }) + '</select></label>' +
+          '<label class="rolebook-field"><span>' + esc(t('地区', 'Region')) + '</span><select id="rolebook-region">' +
+            optList(regions, filters.region, t('全部地区', 'All regions'), function () { return true; }) + '</select></label>' +
+          '<label class="rolebook-field"><span>' + esc(t('地点', 'Location')) + '</span><select id="rolebook-loc">' +
             locOptions(npcs, filters.loc) + '</select></label>' +
-          '<label class="rolebook-field"><span>门派</span><select id="rolebook-sect">' +
-            optList(sects, filters.sect, '全部门派') + '</select></label>' +
-          '<label class="rolebook-field"><span>性格</span><select id="rolebook-personality">' +
-            optList(persons, filters.personality, '全部性格') + '</select></label>' +
-          '<label class="rolebook-field"><span>排序</span><select id="rolebook-sort">' +
-            [['relevance', '与我相关优先'], ['special', '本月可互动优先'], ['safe', '安全目标优先'], ['layer', '境界高低'], ['lifespan', '剩余寿元'],
-             ['favor', '好感优先'], ['evil', '由恶到善'], ['evilDesc', '由善到恶'], ['name', '按名字'], ['id', '按 ID']]
+          '<label class="rolebook-field"><span>' + esc(t('门派', 'Sect')) + '</span><select id="rolebook-sect">' +
+            optList(sects, filters.sect, t('全部门派', 'All sects'), function (v) { return !isFallbackText(v); }) + '</select></label>' +
+          '<label class="rolebook-field"><span>' + esc(t('性格', 'Personality')) + '</span><select id="rolebook-personality">' +
+            optList(persons, filters.personality, t('全部性格', 'All personalities'), function () { return true; }) + '</select></label>' +
+          '<label class="rolebook-field"><span>' + esc(t('排序', 'Sort')) + '</span><select id="rolebook-sort">' +
+            [['relevance', '与我相关优先', 'Relevance'], ['special', '本月可互动优先', 'Monthly first'],
+             ['safe', '击杀不扣善恶优先', 'No-karma-loss first'], ['layer', '境界高低', 'Realm'], ['lifespan', '剩余寿元', 'Lifespan'],
+              ['favor', '好感优先', 'Favor'], ['evil', '由恶到善', 'Karma asc'], ['evilDesc', '由善到恶', 'Karma desc'],
+              ['name', '按名字', 'Name'], ['id', '默认顺序', 'Default']]
               .map(function (p) {
-                return '<option value="' + p[0] + '"' + (filters.sort === p[0] ? ' selected' : '') + '>' + p[1] + '</option>';
+                return '<option value="' + p[0] + '"' + (filters.sort === p[0] ? ' selected' : '') + '>' + esc(t(p[1], p[2])) + '</option>';
               }).join('') + '</select></label>' +
           '</div>' +
-        '<div class="rolebook-state-hint">在世＝当前可交互；已寿终＝寿元耗尽；已退隐＝境界突破或剧情清退；尚未登场＝存档里还没有这个人。攻击 / 切磋 / 偷窃 / 交易只对在世的人生效。</div>' +
+        '<div class="rolebook-state-hint">' + esc(t(
+          '在世＝当前世界已激活可交互；已寿终 / 已退隐＝已离开当前世界；尚未登场＝未激活或存档尚无此人。攻击 / 切磋 / 偷窃 / 交易只对在世的人生效；点击卡片看关系与击杀后果明细。',
+          'Alive = active in this world; Deceased / Retired = left this world; Not yet appeared = not yet spawned or absent from save. Combat/social actions only apply to the living.')) + '</div>' +
         '</details>' +
       '</div>' +
       '<div id="rolebook-count" class="rolebook-count"></div>' +
@@ -786,6 +925,7 @@
     bindEvents(m);
     syncChips();
     renderCards(m, true);
+    relocate(view);
   }
 
   window.PROGRESS_VIEWS = window.PROGRESS_VIEWS || {};

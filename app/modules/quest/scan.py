@@ -2,6 +2,8 @@
 """支线扫描：任务状态、奖励、剧情线与前置链路。"""
 import os
 
+from app.tablekit import interact_attr_level as _shared_attr_level
+
 
 DONE_STATES = (2, 3)
 DOING_STATES = (1, 6)
@@ -37,12 +39,16 @@ STATUS_KEYS = {
 }
 
 
-def _attr_level(exp, thresholds):
-    """探索属性经验 → 等级，阈值来自 tbinteractattribute.levelConfigs.maxExp。"""
-    levels = [value for value in thresholds or [] if isinstance(value, int) and value > 0]
+_QUEST_CUR_LABELS = {1: "进行中", 2: "已完成", 3: "已提交", 4: "已失败", 5: "已放弃", 6: "待提交"}
+
+
+def _attr_level(exp, thresholds, level_realms=None, realm_id=0):
+    """探索属性经验 → 等级，统一委托 tablekit.interact_attr_level（PlayerModel ISIL）。"""
+    levels = [value for value in thresholds or [] if isinstance(value, (int, float)) and value > 0]
     if not levels:
-        return 0, False
-    return sum(1 for value in levels if exp > value) + 1, True
+        return 1, False
+    level, _next = _shared_attr_level(levels, exp, level_realms, _int(realm_id))
+    return max(1, level), True
 
 
 def _cmp(op, cur, need):
@@ -87,32 +93,45 @@ def _eval_check(check, ctx):
     need = _int(check.get("need"))
     text = check.get("text") or "条件"
     neg = bool(check.get("neg"))
+    op = check.get("op") or "≥"
     cur, raw_ok, is_level = None, None, False
     if kind == "favor":
         cur = ctx["favor"].get(_int(check.get("npc")), 0)
-        raw_ok = cur >= need
+        raw_ok = _cmp(op, cur, need)
     elif kind == "city_rep":
         cur = _lookup_rep(ctx["city_rep"], [check.get("city"), check.get("rep")])
-        raw_ok = cur >= need
+        raw_ok = _cmp(op, cur, need)
     elif kind == "sect_rep":
         cur = ctx["sect_rep"]
-        raw_ok = cur >= need
+        raw_ok = _cmp(op, cur, need)
     elif kind in ("phase", "realm"):
         cur = ctx["player_realm"]
-        raw_ok = cur >= need
+        raw_ok = _cmp(op, cur, need)
     elif kind == "layer":
         cur = ctx["layer"]
-        raw_ok = cur >= need
+        raw_ok = _cmp(op, cur, need)
     elif kind == "money":
         cur = ctx["money"]
-        raw_ok = cur >= need
+        raw_ok = _cmp(op, cur, need)
+    elif kind == "sect":
+        cur = _int(ctx.get("sect_id"))
+        # 与公共 acquire.py 口径一致：玩家.宗门 条件按是否加入目标宗门展示与判定。
+        raw_ok = (cur == need)
+    elif kind == "joined_sect":
+        cur = 1 if _int(ctx.get("sect_id")) else 0
+        raw_ok = bool(cur)
+    elif kind == "const_false":
+        cur = 0
+        raw_ok = False
     elif kind in ("quest_done", "quest_hold", "quest_accepted", "quest_active"):
         quest_id = _int(check.get("quest"))
         code = ctx["quests"].get(quest_id)
         if kind == "quest_done":
-            cur = 1 if code in DONE_STATES else 0
+            # ISIL ConditionExprSpace.QuestSubmitted：严格 state == 3（已提交）。
+            cur = 1 if code == 3 else 0
         elif kind == "quest_hold":
-            cur = 1 if code in DOING_STATES else 0
+            # ISIL ConditionExprSpace.QuestHeld：state ∈ {1, 2, 6}。
+            cur = 1 if code in (1, 2, 6) else 0
         elif kind == "quest_accepted":
             cur = 1 if code is not None else 0
         else:
@@ -126,23 +145,30 @@ def _eval_check(check, ctx):
     elif kind == "attr":
         attr_id = _int(check.get("attr"))
         exp = ctx["attr_exp"].get(str(attr_id), ctx["attr_exp"].get(attr_id, 0))
-        cur, is_level = _attr_level(exp, ctx["attr_levels"].get(str(attr_id)) or [])
-        raw_ok = cur >= need
+        realms_map = ctx.get("attr_level_realms") or {}
+        cur, is_level = _attr_level(exp, ctx["attr_levels"].get(str(attr_id)) or [],
+                                    realms_map.get(str(attr_id)), ctx.get("player_realm"))
+        raw_ok = _cmp(op, cur, need)
     elif kind == "npc_realm":
         cur = ctx["npc_realms"].get(_int(check.get("npc")))
         if cur is not None:
-            raw_ok = _cmp(check.get("op") or "≥", cur, need)
+            raw_ok = _cmp(op, cur, need)
     ok = None if raw_ok is None else (not raw_ok if neg else raw_ok)
 
-    if cur is None:
+    sect_names = ctx.get("sect_names") or {}
+    if not kind or kind == "const_false":
+        cur_text = ""
+    elif kind == "sect" or kind == "joined_sect":
+        cur_text = sect_names.get(str(_int(ctx.get("sect_id")))) or "未加入宗门"
+    elif cur is None:
         cur_text = "未知"
     elif kind in ("phase", "realm", "npc_realm"):
-        cur_text = _realm_name(ctx, cur) or str(cur)
+        cur_text = _realm_name(ctx, cur) or ("未识别境界" if kind != "npc_realm" else "境界未知")
     elif kind == "attr" or is_level:
         cur_text = "Lv%d" % cur
     elif kind in ("quest_done", "quest_hold", "quest_accepted", "quest_active"):
         code = ctx["quests"].get(_int(check.get("quest")))
-        cur_text = "已完成" if code in DONE_STATES else ("进行中" if code in DOING_STATES else "未开始")
+        cur_text = _QUEST_CUR_LABELS.get(code, "未接取")
     elif kind == "quest_none":
         cur_text = "已选过" if cur else "未涉及"
     else:
@@ -150,17 +176,15 @@ def _eval_check(check, ctx):
 
     gap = ""
     if ok is False:
-        if neg:
+        if neg and kind.startswith("quest_"):
             gap = "目前已经%s" % (check.get("pos_text") or text)
-        elif is_level:
-            gap = "%s（需 Lv%d，当前 Lv%d）" % (text, need, cur)
-        elif kind in ("phase", "realm", "npc_realm"):
-            gap = "%s，当前 %s" % (text, cur_text)
+        elif neg:
+            gap = text
         elif kind in ("quest_done", "quest_hold", "quest_accepted", "quest_active",
-                      "quest_none"):
+                      "quest_none", "sect", "joined_sect"):
             gap = text
         else:
-            gap = "%s（需 %d，当前 %s）" % (text, need, cur_text)
+            gap = ("%s（当前 %s）" % (text, cur_text)) if cur_text else text
     return {"kind": kind, "text": text, "need": need, "cur": cur,
             "cur_text": cur_text, "ok": ok, "gap": gap, "neg": neg,
             "pos_text": check.get("pos_text") or text,
@@ -179,14 +203,20 @@ def _eval_tree(tree, ctx):
             if op == "and":
                 ok = False if False in values else (None if None in values else True)
                 gaps = [] if ok else [gap for child in children for gap in child["gaps"]]
+                checks = [check for child in children for check in child["checks"]]
             else:
                 ok = True if True in values else (None if None in values else False)
                 gaps = []
-                if ok is False:
-                    parts = [child["text"] for child in children]
-                    gaps = ["任选其一：" + " 或 ".join(part for part in parts if part)]
-            return {"ok": ok, "gaps": gaps, "text": node.get("text") or "",
-                    "checks": [check for child in children for check in child["checks"]]}
+                if ok is True:
+                    # OR 已满足：未走分支的失败项不能当成失败原因展示。
+                    checks = [check for child in children if child["ok"] is True
+                              for check in child["checks"]]
+                else:
+                    checks = [check for child in children for check in child["checks"]]
+                    if ok is False:
+                        parts = [child["text"] for child in children]
+                        gaps = ["任选其一：" + " 或 ".join(part for part in parts if part)]
+            return {"ok": ok, "gaps": gaps, "text": node.get("text") or "", "checks": checks}
         if op == "not":
             inner = walk((node.get("children") or [{}])[0])
             ok = None if inner["ok"] is None else (not inner["ok"])
@@ -197,7 +227,7 @@ def _eval_tree(tree, ctx):
                 item["text"] = (check.get("pos_text") if check.get("neg")
                                 else (check.get("neg_text") or check.get("text")))
                 item["neg"] = not check.get("neg", False)
-                item["gap"] = "" if item["ok"] is not False else ("目前已经%s" % check.get("text"))
+                item["gap"] = item["text"] if item["ok"] is False else ""
                 checks.append(item)
             gaps = [check["gap"] for check in checks if check["gap"]] if ok is False else []
             return {"ok": ok, "gaps": gaps, "text": node.get("text") or "", "checks": checks}
@@ -236,6 +266,41 @@ def _tree_logic(tree):
     if flags["and"] and flags["or"]:
         return "部分条件满足其一"
     return ""
+
+
+def _eval_legacy_leaf(node, ctx):
+    """旧快照 gate.leaf（_cond_leaf 产物）递归判定，兼容 mode/parts 复合节点与 neg 标记。"""
+    if not isinstance(node, dict) or not node:
+        return None
+    parts = node.get("parts")
+    if parts and node.get("mode") in ("all", "any"):
+        evs = [ev for ev in (_eval_legacy_leaf(p, ctx) for p in parts) if ev]
+        values = [ev.get("ok") for ev in evs]
+        if node["mode"] == "any":
+            ok = True if True in values else (None if None in values else False)
+            shown = [c for ev, v in zip(evs, values) if v is True for c in ev["checks"]] if ok is True \
+                else [c for ev in evs for c in ev["checks"]]
+            logic = "满足其一即可"
+        else:
+            ok = False if False in values else (None if None in values else True)
+            shown = [c for ev in evs for c in ev["checks"]]
+            logic = "需要全部满足"
+        neg = bool(node.get("neg"))
+        if neg:
+            ok = None if ok is None else (not ok)
+        return {"ok": ok, "cur_text": "", "checks": shown, "logic": logic}
+    if not node.get("kind"):
+        return None
+    ev = _eval_check(node, ctx)
+    return {"ok": ev["ok"], "cur_text": ev["cur_text"], "checks": [ev], "logic": ""}
+
+
+def _eval_gate(gate, ctx):
+    """选项门槛求值：优先用完整条件树 tree，兼容旧快照的 leaf。"""
+    if gate.get("tree"):
+        r = _eval_tree(gate["tree"], ctx)
+        return {"ok": r["ok"], "cur_text": "", "checks": r["checks"], "logic": r.get("logic") or ""}
+    return _eval_legacy_leaf(gate.get("leaf") or {}, ctx)
 
 
 def meta(metadata):
@@ -338,6 +403,9 @@ def scan(obj, meta_obj, state=None):
                    for quest_id, value in saved.items()},
         "attr_exp": player.get("interact_attributes") or {},
         "attr_levels": meta_obj.get("attr_levels") or {},
+        "attr_level_realms": meta_obj.get("attr_level_realms") or {},
+        "sect_id": _int(player.get("current_sect_id")),
+        "sect_names": meta_obj.get("sect_names") or {},
         "npc_realms": npc_realms,
         "phases": phases,
         "realms": realms,
@@ -362,8 +430,7 @@ def scan(obj, meta_obj, state=None):
             cond_fail = "；".join(cond_eval["gaps"])
         gate_eval = []
         for gate in (quest.get("option_gates") or []):
-            leaf = gate.get("leaf") or {}
-            ev = _eval_check(leaf, ctx) if leaf else None
+            ev = _eval_gate(gate, ctx)
             gate_eval.append({
                 "dialogue": _int(gate.get("dialogue")),
                 "sub": _int(gate.get("sub")),
@@ -377,7 +444,7 @@ def scan(obj, meta_obj, state=None):
         reasons = []
         if realm_ids and player_realm and player_realm not in realm_ids:
             reasons.append("境界已过（这条支线限%s）" % "/".join(
-                realms.get(str(value), str(value)) for value in realm_ids))
+                realms.get(str(value)) or "未识别境界" for value in realm_ids))
         if giver_id and giver_id in retired:
             reasons.append("委托人%s已退隐" % (giver.get("name") or ""))
         space_closed = bool(location.get("realm") and player_realm
@@ -958,18 +1025,19 @@ def scan(obj, meta_obj, state=None):
         row["how"] = how
 
         refs, seen = [], set()
-        # cond_eval 里的 checks 只带文案与结果，任务 id 在 acq_cond 的原始条件里，按下标对齐取。
+        # 直接在原始叶子条件上求值：cond_eval 会去重/合并且「非」翻转顺序，按下标对齐会错位。
         acq_checks = (row.get("acq_cond") or {}).get("checks") or []
-        eval_checks = (row.get("cond_eval") or {}).get("checks") or []
-        for index, check in enumerate(acq_checks):
+        for check in acq_checks:
             if check.get("kind") not in ("quest_done", "quest_hold", "quest_accepted", "quest_active"):
+                continue
+            if check.get("neg") or check.get("kind") == "quest_none":
+                # 「未完成 X」是排除条件，不是要求玩家去完成 X 的前置。
                 continue
             ref = _ref(check.get("quest"))
             if not ref or ref["id"] in seen:
                 continue
-            result = eval_checks[index] if index < len(eval_checks) else {}
             ref["need_text"] = check.get("text") or ""
-            ref["ok"] = result.get("ok")
+            ref["ok"] = _eval_check(check, ctx).get("ok")
             seen.add(ref["id"])
             refs.append(ref)
         # “满足其一”的条件：已经满足的那条才是真正放行的前置，别把没走的另一条当成要求。

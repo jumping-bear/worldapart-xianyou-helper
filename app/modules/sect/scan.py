@@ -15,7 +15,7 @@ import os
 
 from app.game_data.inventory import bag_slots
 from app.game_data.calendar import day_index, next_month
-from app.game_data.records import READY_TO_SUBMIT, integer_keys as _key_map
+from app.game_data.records import READY_TO_SUBMIT, TERMINAL_QUEST_STATES, integer_keys as _key_map
 
 
 def _int(value, default=0):
@@ -220,29 +220,48 @@ def scan(obj, meta_obj, state=None):
         entry = quest_log.get(_int(card["quest"])) or {}
         if not entry:
             warnings.append("委托「%s」在任务日志中找不到进度" % card["name"])
-        state_code = _int(entry.get("state"))
+        state_code = _int(entry.get("state")) if entry else -1
         progress_now, progress_target = _quest_progress(entry)
         card.update({
             "state": state_code,
             "state_text": _state_text(state_code) if entry else "状态未知",
             "progress_now": progress_now,
             "progress_target": progress_target,
+            "locked": False,
         })
+        # TryGetAcceptedTaskRemainingDays / RemoveExpiredAcceptedTasks 只对
+        # IsAcceptedTaskInProgress（state==1）做失效倒计时；待提交任务不自动失效。
         accepted_at = accepted_times.get(pool_id)
         accepted_days = _time_days(accepted_at, month_days)
-        if accepted_days is not None and now_days is not None:
+        if state_code == 1 and accepted_days is not None and now_days is not None:
             card["remaining_days"] = max(0, completion_days - (now_days - accepted_days))
         else:
             card["remaining_days"] = None
         if state_code == 3:
+            card["state_text"] = "已提交"
             submitted.append(card)
+        elif state_code in TERMINAL_QUEST_STATES:
+            # 状态 4/5 也是终态：AddDisplayItem 对已接列表同样跳过，不占展示与名额。
+            continue
         else:
             accepted.append(card)
 
-    accepted.sort(key=lambda item: (
-        0 if item["state_text"] == "待提交" else 1, item.get("remaining_days") or 999, item["name"]))
-    pending = [item for item in accepted if item["state_text"] == "待提交"]
-    active = [item for item in accepted if item["state_text"] != "待提交"]
+    pending = [item for item in accepted if item["state"] in READY_TO_SUBMIT]
+    active = [item for item in accepted if item["state"] not in READY_TO_SUBMIT]
+    pending.sort(key=lambda item: item["name"])
+    active.sort(key=lambda item: (
+        item["remaining_days"] if item.get("remaining_days") is not None else 999, item["name"]))
+    accepted = pending + active
+
+    # GetActiveAcceptedTaskCount：只统计任务状态不在 {3,4,5} 的 accepted_task_ids，
+    # 终态任务保留到下期刷新前仍留在存档列表里，但不再占用可接上限（ValidateCanAccept）。
+    active_slot_count = 0
+    for pool_id in accepted_ids:
+        task = catalog.get(pool_id) or {}
+        entry = quest_log.get(_int(task.get("quest"))) if task else None
+        if entry and _int(entry.get("state")) in TERMINAL_QUEST_STATES:
+            continue
+        active_slot_count += 1
 
     for pool_id in offered_ids:
         if pool_id in accepted_ids:
@@ -254,20 +273,35 @@ def scan(obj, meta_obj, state=None):
         available.append(card)
     available.sort(key=lambda item: (item["locked"], item["difficulty"], item["type"], item["name"]))
 
-    # 顺路：本期可接委托按目标地点归组，先做同地点的。
-    groups = {}
+    # 顺路：本期可接且职位可达的委托，与已接任务同地点/同目标，或彼此同地点/同目标的优先。
+    active_locs = {item["location"] for item in accepted if item.get("location")}
+    active_targets = {item["target"] for item in accepted if item.get("target")}
+    groups, target_groups = {}, {}
     for card in available:
         if card["locked"]:
             continue
-        key = card["location"] or "任意地点"
-        group = groups.setdefault(key, {
-            "location": key, "count": 0, "contribution": 0, "reputation": 0, "names": []})
-        group["count"] += 1
-        group["contribution"] += _int(card["contribution"])
-        group["reputation"] += _int(card["reputation"])
-        group["names"].append(card["name"])
-    group_list = sorted(groups.values(),
-                        key=lambda item: (-item["count"], -item["contribution"], item["location"]))
+        loc = card.get("location") or ""
+        if loc:
+            group = groups.setdefault(loc, {
+                "location": loc, "count": 0, "contribution": 0, "reputation": 0,
+                "names": [], "shared_active": loc in active_locs})
+            group["count"] += 1
+            group["contribution"] += _int(card["contribution"])
+            group["reputation"] += _int(card["reputation"])
+            group["names"].append(card["name"])
+        target = card.get("target") or ""
+        if target:
+            group = target_groups.setdefault(target, {
+                "target": target, "count": 0, "contribution": 0,
+                "names": [], "shared_active": target in active_targets})
+            group["count"] += 1
+            group["contribution"] += _int(card["contribution"])
+            group["names"].append(card["name"])
+    group_list = sorted(groups.values(), key=lambda item: (
+        -int(item["shared_active"]), -item["count"], -item["contribution"], item["location"]))
+    target_list = sorted(
+        (item for item in target_groups.values() if item["count"] > 1 or item["shared_active"]),
+        key=lambda item: (-int(item["shared_active"]), -item["count"], -item["contribution"], item["target"]))
 
     last_refresh = record.get("refresh_time")
     next_refresh = _next_refresh(last_refresh, month_days)
@@ -290,14 +324,15 @@ def scan(obj, meta_obj, state=None):
         "completion_days": completion_days,
         "limit": limit,
         "offered": len(offered_ids),
-        "accepted_count": len(accepted_ids),
-        "remaining": max(0, limit - len(accepted_ids)),
+        "accepted_count": active_slot_count,
+        "remaining": max(0, limit - active_slot_count),
         "available": available,
         "accepted": accepted,
         "pending": pending,
         "active": active,
         "submitted": submitted,
         "groups": group_list,
+        "target_groups": target_list,
         "locked_count": sum(1 for card in available if card["locked"]),
         "available_contribution": sum(_int(card["contribution"]) for card in available if not card["locked"]),
         "available_reputation": sum(_int(card["reputation"]) for card in available if not card["locked"]),
@@ -311,8 +346,9 @@ def scan(obj, meta_obj, state=None):
         warnings.append("存档还没有本宗门的委托刷新记录，进一次游戏或过一天后再同步")
 
     # 晋升：职位链中下一个可晋升职位；条件取职位表（声望、境界）与晋升任务。
-    career = [item for item in meta_obj.get("career") or []
-              if _int(item.get("level")) > _int(position.get("level"))]
+    career = sorted((item for item in meta_obj.get("career") or []
+                     if _int(item.get("level")) > _int(position.get("level"))),
+                    key=lambda item: (_int(item.get("level")), _int(item.get("id"))))
     next_position = career[0] if career else None
     promotion = None
     if sect_id and next_position:

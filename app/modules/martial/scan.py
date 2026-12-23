@@ -2,7 +2,7 @@
 """心法与功法扫描：把存档状态翻译成「已运转 / 已学会 / 卷册在包 / 尚未获得」，
 并生成可定位的体检结论。所有规则只读快照与存档，不修改任何输入。
 """
-from .plans import build_plans
+from .plans import build_plans, series_compatible, tier_compatible
 
 STATE_ORDER = {"已运转": 0, "卷册在包": 1, "已学会未运转": 2, "尚未获得": 3, "特殊": 4}
 LEVEL_ORDER = {"high": 0, "mid": 1, "low": 2, "info": 3, "warn": 4}
@@ -316,10 +316,15 @@ def scan_martial(obj, meta, state=None):
 
     core_rows = []
     for core_id, core in cores.items():
-        state = "已运转" if core_id in installed_ids else "已学会未运转" if core_id in learned_core else "尚未获得"
-        if state == "尚未获得" and _core_source(core) == "特殊":
-            state = "特殊"
         in_bag = scroll_by_target.get((2, core_id))
+        if core_id in installed_ids:
+            state = "已运转"
+        elif core_id in learned_core:
+            state = "已学会未运转"
+        elif in_bag:
+            state = "卷册在包"
+        else:
+            state = "特殊" if _core_source(core) == "特殊" else "尚未获得"
         core_rows.append({**core, **{
             "element_name": elements.get(str(core.get("element")), "待识别"),
             "tier_name": _tier_name(meta, _int(core.get("tier"))),
@@ -545,19 +550,32 @@ def scan_martial(obj, meta, state=None):
                     art.get("name"), elements.get(str(_int(art.get("element"))), "待识别"),
                     elements.get(str(core_element)), core.get("name")),
                     {"kind": "art", "id": cell["skill_id"]})
-            if core_tier and _int(art.get("tier")) != core_tier:
-                add("R06", "high", "「%s」是%s功法，心法「%s」是%s" % (
-                    art.get("name"), _tier_name(meta, _int(art.get("tier"))),
-                    core.get("name"), _tier_name(meta, core_tier)),
+            if not tier_compatible(core, art):
+                art_tier_name = _tier_name(meta, _int(art.get("tier"))) or "未识别境界"
+                core_tier_name = _tier_name(meta, core_tier) or "未识别境界"
+                if core_tier and _int(art.get("tier")) > core_tier:
+                    text = "「%s」是%s功法，高于心法「%s」的%s，游戏装配判定境界过高" % (
+                        art.get("name"), art_tier_name, core.get("name"), core_tier_name)
+                else:
+                    text = "「%s」是%s功法，心法「%s」是%s，低档位功法不符合该心法档位要求" % (
+                        art.get("name"), art_tier_name, core.get("name"), core_tier_name)
+                add("R06", "high", text, {"kind": "art", "id": cell["skill_id"]})
+            sc = series_compatible(core, art, meta.get("exclusive_series"))
+            if sc is False:
+                add("R14", "high", "「%s」与心法「%s」的专属系列不兼容，游戏装配判定系列不符" % (
+                    art.get("name") or "未识别功法", core.get("name") or "未识别心法"),
                     {"kind": "art", "id": cell["skill_id"]})
 
     element_count = {}
     for row in slot_rows:
         if row["core_id"] and row["element"]:
             element_count[row["element"]] = element_count.get(row["element"], 0) + 1
-    crowded = [count for count in element_count.values() if count > 1]
+    # 对齐 CombatModel.HasCorePassiveConflict：非零 element 相同即判定心法冲突。
+    crowded = [(el, count) for el, count in sorted(element_count.items()) if count > 1]
     if crowded:
-        add("R07", "low", "同系心法装了 %d 本，游戏内可能提示对换（待复核）" % sum(crowded),
+        detail = "、".join("%s系 %d 本" % (elements.get(str(el)) or "未识别属性", count)
+                           for el, count in crowded)
+        add("R07", "mid", "同元素心法冲突：%s，游戏装配判定同系冲突" % detail,
             {"kind": "core_slots", "id": 0})
 
     for core_id in sorted(installed_ids):
@@ -640,6 +658,8 @@ def scan_martial(obj, meta, state=None):
         "bags": sorted(scrolls, key=lambda row: (row["learned"], row["kind"], row["target"])),
         "diagnosis": diagnosis,
         "stats": stats,
+        "limits": meta.get("limits") or {},
+        "exclusive_series": meta.get("exclusive_series") or [],
     }
     result.update(build_plans(result, meta))
     return result
@@ -649,6 +669,7 @@ def meta(metadata):
     empty = {"core_passives": [], "arts": [], "resonance": [], "sects": [], "intimacy": [],
              "elements": {"0": "无"}, "realms": {}, "phases": {}, "tier_phase": {},
              "layers": {}, "names": {"npc": {}, "item": {}},
+             "limits": {}, "exclusive_series": [],
              "stats": {"core": 0, "arts": 0, "resonance": 0, "books": 0, "excluded": []},
              "warnings": []}
     data = metadata.get("martial")
@@ -664,6 +685,8 @@ def enrich(module, meta_obj, state=None):
     target["phases"] = meta_obj.get("phases") or {}
     target["tier_phase"] = meta_obj.get("tier_phase") or {}
     target["layers"] = meta_obj.get("layers") or {}
+    target["limits"] = meta_obj.get("limits") or target.get("limits") or {}
+    target["exclusive_series"] = meta_obj.get("exclusive_series") or target.get("exclusive_series") or []
     target["names"] = meta_obj.get("names") or {"npc": {}, "item": {}}
     target["catalog_stats"] = meta_obj.get("stats") or {}
     target["warnings"] = list(meta_obj.get("warnings") or [])

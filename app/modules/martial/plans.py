@@ -53,16 +53,44 @@ def _current_tier(rows, meta):
     return best_key
 
 
-def _art_matches(core, art):
-    if _int(core.get("tier")) and _int(art.get("tier")) != _int(core.get("tier")):
+def tier_compatible(core, art):
+    """ISIL CombatModel.IsSkillTierCompatible：功法高于心法不可装；
+    心法 skill_tier<=3 时须同档，>3 时允许不高于心法的档位。"""
+    ct, at = _int(core.get("tier")), _int(art.get("tier"))
+    if not ct or not at:
+        return True
+    if at > ct:
         return False
-    element = _int(core.get("element"))
-    if element and _int(art.get("element")) != element:
+    return not (ct <= 3 and at < ct)
+
+
+def series_compatible(core, art, exclusive_ids):
+    """ISIL CombatModel.IsCompanionSeriesCompatible（按 companion_id 而非门派 id）。
+    旧快照缺字段或缺专属系列表时返回 None，交由调用方降级处理。"""
+    if "companion" not in core or "companion" not in art or exclusive_ids is None:
+        return None
+    exclusive = {_int(x) for x in exclusive_ids}
+    cc, ac, cid = _int(core.get("companion")), _int(art.get("companion")), _int(core.get("id"))
+    if ac in exclusive:
+        return cid == ac and cc == ac
+    return cc <= 0 or cc == ac
+
+
+def art_matches_core(core, art, meta=None):
+    core_el = _int(core.get("element"))
+    if core_el and _int(art.get("element")) != core_el:
         return False
-    sect = _int(core.get("sect"))
-    if sect and _int(art.get("sect")) != sect:
+    if not tier_compatible(core, art):
         return False
-    return True
+    sc = series_compatible(core, art, (meta or {}).get("exclusive_series"))
+    if sc is None:
+        sect = _int(core.get("sect"))
+        return not sect or _int(art.get("sect")) == sect
+    return sc
+
+
+def _art_matches(core, art, meta=None):
+    return art_matches_core(core, art, meta)
 
 
 def _mismatch_text(meta, core, art):
@@ -70,10 +98,17 @@ def _mismatch_text(meta, core, art):
     if _int(core.get("element")) and _int(art.get("element")) != _int(core.get("element")):
         bits.append("元素 %s≠%s" % (_element_name(meta, art.get("element")),
                                   _element_name(meta, core.get("element"))))
-    if _int(core.get("tier")) and _int(art.get("tier")) != _int(core.get("tier")):
-        bits.append("境界 %s≠%s" % (_tier_name(meta, art.get("tier")),
-                                  _tier_name(meta, core.get("tier"))))
-    return "、".join(bits) or "元素/境界记录缺失"
+    if not tier_compatible(core, art):
+        rel = "高于" if _int(art.get("tier")) > _int(core.get("tier")) else "低于要求档位"
+        bits.append("功法境界%s（%s / 心法 %s）" % (
+            rel, _tier_name(meta, art.get("tier")) or "未识别境界",
+            _tier_name(meta, core.get("tier")) or "未识别境界"))
+    sc = series_compatible(core, art, (meta or {}).get("exclusive_series"))
+    if sc is False:
+        bits.append("功法系列与心法专属系列不符")
+    elif sc is None and _int(core.get("sect")) and _int(art.get("sect")) != _int(core.get("sect")):
+        bits.append("门派 %s≠%s" % (_sect_name(meta, art.get("sect")), _sect_name(meta, core.get("sect"))))
+    return "、".join(bits) or "元素/境界/系列记录缺失"
 
 
 def _acquire_cost(row):
@@ -110,6 +145,9 @@ def _source_text(meta, row):
     compre = row.get("comprehend") or {}
     if compre:
         bits.append("参悟 %d 分钟" % _int(compre.get("time")))
+    routes = [str(x) for x in row.get("routes") or [] if x]
+    if routes:
+        bits.append("来源路线：" + "、".join(routes))
     return " · ".join(bit for bit in bits if bit)
 
 
@@ -194,8 +232,9 @@ def _plan_fix(rows, meta):
         })
 
     placed = set()
+    # swapped 只存替换后的心法 id，不可用来过滤功法（跨域 id 可能撞号）。
     idle_arts = sorted(
-        [row for row in arts if row.get("state") == "已学会未运转" and _int(row.get("id")) not in swapped],
+        [row for row in arts if row.get("state") == "已学会未运转"],
         key=lambda row: (0 if _int(row.get("sect")) == sect_id else 1,
                          _int(row.get("tier")), _int(row.get("id"))))
 
@@ -204,7 +243,7 @@ def _plan_fix(rows, meta):
             art_id = _int(row.get("id"))
             if art_id in placed:
                 continue
-            if _art_matches(core, row):
+            if _art_matches(core, row, meta):
                 placed.add(art_id)
                 return row
         return None
@@ -243,7 +282,7 @@ def _plan_fix(rows, meta):
 
             art_id = _int(cell.get("skill_id"))
             art = next((row for row in arts if _int(row.get("id")) == art_id), None)
-            if art and _art_matches(core, art):
+            if art and _art_matches(core, art, meta):
                 placed.add(art_id)
                 continue
             replacement = take_art(core)
@@ -338,7 +377,7 @@ def _plan_fix(rows, meta):
             continue
         steps.append({
             "text": "同系心法同时运转 %d 本（%s）" % (count, _element_name(meta, element)),
-            "detail": "游戏内对换/上限规则待复核，先保留现状",
+            "detail": "游戏装配规则判定同元素心法冲突，建议只保留一本（具体取舍请确认）",
             "cost": "",
             "confirm": REVIEW,
             "target": {"kind": "core_slots", "id": 0},

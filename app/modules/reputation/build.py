@@ -2,17 +2,21 @@
 """城镇声望：配置表 → 模块快照。
 
 数据来源（均已核对）：
-    tbtown                    城镇与城镇声望 id
-    tbcityreputation          城镇声望上下限
-    tbreputationtitle         城镇称号档位（titleType=2）
-    tbnpcbagrule              城镇货架（带 CITY_<城镇>_REP_GE_<阈值> 条件）
-    tbconditionexpr           货架门槛
-    tbcommissionforce         委托势力（force_type=1 → 城镇）
-    tbcommissionforcetaskrefresh 可刷新委托的城镇与刷新条数
-    tbcommissiontaskpool      委托池、难度、奖励掉落
-    tbrewarddrop / tbitem     灵石与城镇声望奖励
-    tbquest                   委托名称
+    tbtown / tbcityreputation  城镇、声望初始值与上下限
+    tbreputationtitle          城镇称号档位（titleType=2）
+    tbnpcbagrule               城镇货架（带 CITY_<城镇>_REP_GE_<阈值> 条件）
+                               每个 rotationGroup 为独立轮换组，每期每组抽 1 件上架
+                               （NpcBagModel.Initialize / NpcLogicManager.RefreshRotationGroup）
+    tbconditionexpr            货架门槛（玩家["城镇声望至少"](townId, value)）
+    tbcommissionforce          委托势力（force_type=1 → 城镇）
+    tbcommissionforcetaskrefresh 可刷新委托的城镇、入口场景与刷新条数
+    tbcommissiontaskpool       委托池、难度、奖励掉落
+    tbrewarddrop / tbitem       灵石与城镇声望奖励（variant type=1 全掉、数量 min~max 随机）
+    tbquest                    委托名称与目标
+    tbinteractaction / tbspaceinteractui / tbspace  场景委托入口按钮与场景名
+    tbconstants                SPIRIT_STONE_ITEM_ID、委托上限与周期常量
 """
+import json
 import re
 
 from meta_update import _int, _plain, _rows, _text
@@ -51,7 +55,7 @@ def _quest_index(tables, npcs):
             location, target = highlights[0], (highlights[-1] if len(highlights) > 1 else "")
         objective = "；".join(_plain(text) for text in raw_texts)
         count = 0
-        match = re.search(r"(?:采集|收集|击败|击杀|讨伐|交付|护送|寻找)\s*(\d+)\s*(?:个|只|名|位|株|份|张)", objective)
+        match = re.search(r"(?:采集|收集|击败|击杀|讨伐|交付|护送|寻找)[^0-9，。；]{0,12}?(\d+)\s*(?:个|只|名|位|株|份|张|块|颗|枚|瓶|根|朵)", objective)
         if match:
             count = int(match.group(1))
         quality = ""
@@ -110,45 +114,95 @@ def _item_index(tables):
 
 
 def _drops(tables):
+    """奖励掉落 → {drop_id: [(item_id, count_min, count_max)]}（取首个 variant，避免多层变体重复累加）。"""
     drops = {}
     for row in _rows_of(tables, "tbrewarddrop"):
         drop_id = _int(row.get("id"))
         if not drop_id:
             continue
+        variants = [v for v in row.get("variants") or [] if isinstance(v, dict)]
+        variant = variants[0] if variants else {}
         entries = []
-        for variant in row.get("variants") or []:
-            if not isinstance(variant, dict):
-                continue
-            for entry in variant.get("dropList") or []:
-                if isinstance(entry, dict) and _int(entry.get("itemId")):
-                    entries.append((_int(entry.get("itemId")),
-                                    _int(entry.get("itemCountMin"), 1),
-                                    _int(entry.get("itemCountMax"), 1)))
+        for entry in variant.get("dropList") or []:
+            if isinstance(entry, dict) and _int(entry.get("itemId")):
+                entries.append((_int(entry.get("itemId")),
+                                _int(entry.get("itemCountMin"), 1),
+                                _int(entry.get("itemCountMax"), 1)))
         drops[drop_id] = entries
     return drops
 
 
-def _city_condition(aliases, cond_id):
-    """CITY_120_REP_GE_800 → (120, 800)。"""
-    alias = aliases.get(_int(cond_id), "")
-    match = re.match(r"CITY_(\d+)_REP_GE_(\d+)$", alias)
-    if not match:
+def _city_condition(cond_rows, cond_id):
+    """解析城镇声望门槛，返回 (town_id, threshold)。
+
+    优先按 alias（CITY_120_REP_GE_800），缺失时回退条件表达式 AST 的「城镇声望至少」(townId, value)，
+    与 NpcDealBagGridCell.CollectCall / IsNpcItemDealUnlocked 口径一致。
+    """
+    row = cond_rows.get(_int(cond_id))
+    if not row:
         return None
-    return int(match.group(1)), int(match.group(2))
+    alias = str(row.get("alias") or "")
+    match = re.match(r"CITY_(\d+)_REP_GE_(\d+)$", alias)
+    if match:
+        return int(match.group(1)), int(match.group(2))
+    cond = row.get("condition")
+    if isinstance(cond, dict):
+        func = cond.get("func") or []
+        args = cond.get("args") or []
+        name = ""
+        if isinstance(func, list) and len(func) >= 2 and isinstance(func[1], dict):
+            idx = func[1].get("index")
+            if isinstance(idx, list) and len(idx) >= 2 and isinstance(idx[1], dict):
+                name = str(idx[1].get("value") or "")
+        if name == "城镇声望至少" and len(args) >= 2:
+            try:
+                return int(args[0][1]["value"]), int(args[1][1]["value"])
+            except (TypeError, ValueError, KeyError, IndexError):
+                return None
+    return None
 
 
-def _sum_drop(entries, rep_by_item):
-    stones, reputation, other = 0, {}, []
+def _sum_drop(entries, rep_by_item, stone_item_id):
+    stones_min = stones_max = 0
+    rep_min, rep_max = {}, {}
     for item_id, low, high in entries:
-        count = low if low == high else max(low, high)
-        if item_id == 50000:
-            stones += count
+        low = max(0, low)
+        high = max(low, high)
+        if item_id == stone_item_id:
+            stones_min += low
+            stones_max += high
         elif item_id in rep_by_item:
             town_id = rep_by_item[item_id]
-            reputation[town_id] = reputation.get(town_id, 0) + count
-        else:
-            other.append({"item": item_id, "count": count})
-    return stones, reputation, other
+            rep_min[town_id] = rep_min.get(town_id, 0) + low
+            rep_max[town_id] = rep_max.get(town_id, 0) + high
+    return stones_min, stones_max, rep_min, rep_max
+
+
+def _commission_actions(tables):
+    """找出「声誉.打开当前场景委托界面」的交互动作 id（ISIL IsCommissionEntryAction 口径）。"""
+    ids = set()
+    for row in _rows_of(tables, "tbinteractaction"):
+        expr = row.get("interactExpr")
+        blob = json.dumps(expr or {}, ensure_ascii=False)
+        if "打开当前场景委托界面" in blob:
+            ids.add(_int(row.get("id")))
+    return ids
+
+
+def _entry_info(tables, scene_id, action_ids):
+    """场景委托按钮名与场景名，全部从配置派生，不写死场景/按钮 id。"""
+    scene_name, label = "", ""
+    for row in _rows_of(tables, "tbspace"):
+        if _int(row.get("id")) == scene_id:
+            scene_name = _plain(row.get("spaceName"))
+            break
+    if action_ids and scene_id:
+        for row in _rows_of(tables, "tbspaceinteractui"):
+            if _int(row.get("spaceId")) == scene_id and _int(row.get("interactActionId")) in action_ids:
+                label = _plain(row.get("textName"))
+                if label:
+                    break
+    return scene_name, label or "委托"
 
 
 def build(tables):
@@ -156,8 +210,17 @@ def build(tables):
     npcs = _npc_names(tables)
     quests = _quest_index(tables, npcs)
     drops = _drops(tables)
-    aliases = {_int(row.get("id")): str(row.get("alias") or "")
-               for row in _rows_of(tables, "tbconditionexpr")}
+    cond_rows = {_int(row.get("id")): row for row in _rows_of(tables, "tbconditionexpr")
+                 if _int(row.get("id"))}
+    constants_rows = _rows_of(tables, "tbconstants")
+    constants = constants_rows[0] if constants_rows else {}
+
+    stone_item_id = _int(constants.get("SPIRIT_STONE_ITEM_ID"))
+    stone_name = items.get(stone_item_id, {}).get("name", "灵石")
+    max_accepted = _int(constants.get("COMMISSION_TASK_MAX_ACCEPTED_PER_FORCE"), 10) or 10
+    completion_days = _int(constants.get("COMMISSION_TASK_COMPLETION_DAYS"), 90)
+    refresh_days = _int(constants.get("COMMISSION_TASK_REFRESH_DAYS"), 30)
+    action_ids = _commission_actions(tables)
 
     towns = []
     for row in _rows_of(tables, "tbtown"):
@@ -171,7 +234,9 @@ def build(tables):
         })
     town_by_id = {item["id"]: item for item in towns}
 
-    # 城镇声望货币：50005=临州声望 …；按“城镇名+声望”匹配。
+    rep_cfg = {_int(row.get("id")): row for row in _rows_of(tables, "tbcityreputation")}
+
+    # 城镇声望货币：物品名「<城镇名>声望」与城镇名对应；灵石 id 取自 tbconstants.SPIRIT_STONE_ITEM_ID。
     rep_by_item, item_by_town = {}, {}
     for item_id, item in items.items():
         name = item["name"]
@@ -184,15 +249,17 @@ def build(tables):
                 item_by_town[town["id"]] = item_id
                 break
 
-    # 货架：同一城镇可能配置在多个 NPC 上，按 (城镇, 门槛) 合并。
-    shelf_tiers = {}
+    # 货架池：按 (rotation_group, threshold, item) 合并多 NPC 重复配置。
+    # rotation_group > 0 的每个组每期独立抽 1 件上架，同池高门槛组只是加开轮换槽位而非重复配置。
+    pool_items = {}
+    pool_meta = {}
     shelf_npcs = {}
     for rule in _rows_of(tables, "tbnpcbagrule"):
         npc_id = _int(rule.get("npcId"))
         for supply in rule.get("supplyItemList") or []:
             if not isinstance(supply, dict):
                 continue
-            condition = _city_condition(aliases, supply.get("dealCondId"))
+            condition = _city_condition(cond_rows, supply.get("dealCondId"))
             if not condition:
                 continue
             town_id, threshold = condition
@@ -201,18 +268,23 @@ def build(tables):
             item_id = _int(supply.get("itemId"))
             item = items.get(item_id) or {"name": "未识别物品", "price": 0,
                                           "quality": 0, "type": 0}
-            shelf_npcs.setdefault(town_id, {}).setdefault(npc_id, 0)
-            shelf_npcs[town_id][npc_id] += 1
-            tier = shelf_tiers.setdefault(town_id, {}).setdefault(threshold, {})
-            tier[item_id] = {
+            group = _int(supply.get("rotationGroup"))
+            stock = max(1, _int(supply.get("count"), 1))
+            pool_items.setdefault((town_id, group, threshold), {})[item_id] = {
                 "item": item_id,
                 "name": item["name"],
                 "price": _int(item.get("price")),
                 "quality": _int(item.get("quality")),
                 "type": _int(item.get("type")),
+                "count": stock,
                 "cost_item": _int(supply.get("costItemId")),
-                "cost_count": _int(supply.get("count"), 1),
             }
+            pool_meta[(town_id, group)] = {
+                "rotation": group > 0,
+                "supply_type": _int(supply.get("supplyType")),
+            }
+            shelf_npcs.setdefault(town_id, {}).setdefault(npc_id, 0)
+            shelf_npcs[town_id][npc_id] += 1
 
     # 委托势力：force_type=1 对应城镇；force_type=2 是宗门委托，不在此模块。
     force_to_town = {}
@@ -237,7 +309,8 @@ def build(tables):
         if force_id not in force_to_town:
             continue
         drop_id = _int(row.get("reward_drop_id"))
-        stones, reputation, _other = _sum_drop(drops.get(drop_id) or [], rep_by_item)
+        stones_min, stones_max, rep_min, rep_max = _sum_drop(
+            drops.get(drop_id) or [], rep_by_item, stone_item_id)
         quest_id = _int(row.get("quest_id"))
         quest = quests.get(quest_id) or {}
         town_id = force_to_town[force_id]
@@ -258,8 +331,10 @@ def build(tables):
             "weight": _int(row.get("weight")),
             "scope": _int(row.get("refresh_scope")),
             "realm_section": _int(row.get("realm_section")),
-            "reputation": reputation.get(town_id, 0),
-            "stones": stones,
+            "reputation": rep_min.get(town_id, 0),
+            "reputation_max": rep_max.get(town_id, 0),
+            "stones": stones_min,
+            "stones_max": stones_max,
         })
 
     titles_by_town = {}
@@ -283,45 +358,66 @@ def build(tables):
         town_id = town["id"]
         force_id = next((key for key, value in force_to_town.items() if value == town_id), 0)
         info = refresh.get(force_id) or {}
-        raw_tiers = shelf_tiers.get(town_id) or {}
+        town_pools = []
+        by_threshold = {}
+        for (tid, group, threshold), item_map in sorted(pool_items.items()):
+            if tid != town_id:
+                continue
+            pmeta = pool_meta.get((tid, group)) or {}
+            tier_items = sorted(item_map.values(), key=lambda item: (item["price"], item["item"]))
+            town_pools.append({
+                "group": group,
+                "threshold": threshold,
+                "rotation": bool(pmeta.get("rotation")),
+                "draws": 1 if group > 0 else len(tier_items),
+                "supply_type": _int(pmeta.get("supply_type")),
+                "items": tier_items,
+            })
+            tier = by_threshold.setdefault(threshold, {"items": {}, "pools": 0, "slots": 0})
+            tier["pools"] += 1
+            tier["slots"] += 1 if group > 0 else len(tier_items)
+            for entry in tier_items:
+                tier["items"][entry["item"]] = entry
         tiers = []
-        seen_sets = {}
-        duplicates = []
-        for threshold in sorted(raw_tiers):
-            tier_items = sorted(raw_tiers[threshold].values(), key=lambda item: item["item"])
-            ids = frozenset(item["item"] for item in tier_items)
-            same_as = seen_sets.get(ids, 0)
-            if same_as:
-                duplicates.append("%d（同 %d）" % (threshold, same_as))
-            else:
-                seen_sets[ids] = threshold
+        for threshold in sorted(by_threshold):
+            entry = by_threshold[threshold]
+            tier_items = sorted(entry["items"].values(), key=lambda item: (item["price"], item["item"]))
+            prices = [item["price"] for item in tier_items]
             tiers.append({
                 "threshold": threshold,
                 "items": tier_items,
-                "duplicate": bool(same_as),
-                "same_as": same_as,
-                "price": tier_items[0]["price"] if tier_items else 0,
+                "pools": entry["pools"],
+                "slots": entry["slots"],
+                "price": min(prices) if prices else 0,
+                "price_max": max(prices) if prices else 0,
             })
-        if duplicates:
-            warnings.append("%s 的 %s 档货架物品与较早档位完全相同（重复配置）"
-                            % (town["name"], "、".join(duplicates)))
+        scene_id = _int(info.get("scene"))
+        scene_name, entry_label = _entry_info(tables, scene_id, action_ids)
         npc_id = 0
         if shelf_npcs.get(town_id):
             npc_id = max(shelf_npcs[town_id].items(), key=lambda pair: pair[1])[0]
         pool = pool_by_force.get(force_id) or []
         pool.sort(key=lambda item: (item["difficulty"], -item["reputation"], item["id"]))
+        rep_row = rep_cfg.get(_int(town.get("reputation_id"))) or {}
         result.append({
             **town,
             "rep_item": item_by_town.get(town_id, 0),
+            "initial_reputation": _int(rep_row.get("initialReputation")),
+            "min_reputation": _int(rep_row.get("minReputation")),
+            "max_reputation": _int(rep_row.get("maxReputation")),
             "force": force_id,
             "active": bool(info.get("enabled")) and bool(pool),
             "refresh_count": _int(info.get("count")),
             "refresh_npc": _int(info.get("npc")),
             "refresh_npc_name": npcs.get(_int(info.get("npc")), ""),
+            "entry_scene": scene_id,
+            "scene_name": scene_name,
+            "entry_label": entry_label,
             "shelf": {
                 "npc": npc_id,
                 "npc_name": npcs.get(npc_id, ""),
                 "tiers": tiers,
+                "pools": town_pools,
                 "gates": [tier["threshold"] for tier in tiers],
             },
             "pool": pool,
@@ -333,10 +429,19 @@ def build(tables):
             warnings.append("%s 有委托但未配置声望货架" % town["name"])
         if town["shelf"]["tiers"] and not town["force"]:
             warnings.append("%s 有货架但未配置委托势力" % town["name"])
+        if not town["rep_item"] and town["pool"]:
+            warnings.append("%s 未匹配到城镇声望奖励物品，委托声望收益可能显示为 0" % town["name"])
     active = [town for town in result if town["active"]]
     result.sort(key=lambda town: (0 if town["active"] else 1, town["order"], town["id"]))
     return {
         "schema": 1,
+        "constants": {
+            "stone_item": stone_item_id,
+            "stone_name": stone_name,
+            "max_accepted": max_accepted,
+            "completion_days": completion_days,
+            "refresh_days": refresh_days,
+        },
         "towns": result,
         "active_count": len(active),
         "shelf_count": len([town for town in result if town["shelf"]["tiers"]]),
