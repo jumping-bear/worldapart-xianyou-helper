@@ -37,12 +37,16 @@ def build_bedroom(tables):
             slot = str(action.get("groupSlot") or "")
             actions_out.append({
                 "id": action_id, "slot": slot,
-                "label": SLOT_LABELS.get(slot) or slot or _text(interaction.get("label")) or str(action_id),
+                "label": SLOT_LABELS.get(slot) or _text(interaction.get("label")) or "未识别部位",
                 "type": action.get("type"),
             })
+        # 只保留有真实触摸互动的寝室（本模块统计成就「十八摸」）：
+        # 新版 tbnpcbedroom 混入大量纯聊天/灵宠房间，actions 为空会污染快照。
+        if not actions_out:
+            continue
         npc = npcs.get(npc_id) or {}
         result.append({
-            "cfg": npc_id, "npcName": _text(npc.get("npcName")) or ("#%s" % npc_id),
+            "cfg": npc_id, "npcName": _text(npc.get("npcName")) or "未识别角色",
             "bedroom": _text(bed.get("name")), "actions": actions_out,
         })
     if not result:

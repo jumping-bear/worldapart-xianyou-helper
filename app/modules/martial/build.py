@@ -28,7 +28,7 @@ def _realm_maps(tables):
     for row in _rows(tables.get("tbcultivaterealm")):
         if not isinstance(row, dict) or row.get("id") is None:
             continue
-        name = realms.get(str(row["id"])) or ("境界%s" % row["id"])
+        name = realms.get(str(row["id"])) or "未识别境界"
         for phase in row.get("phases") or []:
             phase = _int(phase)
             if phase:
@@ -75,7 +75,7 @@ def build(tables):
                 npc_names[str(row["id"])] = name
 
     def npc_name(npc_id):
-        return npc_names.get(str(npc_id)) or ("NPC %s" % npc_id)
+        return npc_names.get(str(npc_id)) or "未识别角色"
 
     item_names, item_prices = {}, {}
     for row in _rows(tables.get("tbitem")):
@@ -121,7 +121,7 @@ def build(tables):
         sect_id = _int(row["id"])
         sects.append({
             "id": sect_id,
-            "name": _text(row.get("sectName")) or ("门派 %s" % sect_id),
+            "name": _text(row.get("sectName")) or "未识别门派",
             "short": _text(row.get("short_name")),
             "elements": [_int(x) for x in row.get("element_ids") or [] if _int(x)],
             "open": bool(row.get("show_in_overview")),
@@ -162,11 +162,6 @@ def build(tables):
             out["visible"] = bool(row.get(visible_key))
         return out
 
-    intro = {}
-    for row in _rows(tables.get("tbsectintroskill")):
-        if isinstance(row, dict) and _int(row.get("skill_item_id")):
-            intro[str(_int(row.get("skill_item_id")))] = row
-
     raw_cores = [row for row in _rows(tables.get("tbpassiveskill"))
                  if isinstance(row, dict) and _int(row.get("ability_kind")) == 5]
     groups = {}
@@ -206,7 +201,7 @@ def build(tables):
             book_ids.add(book)
         core_passives.append({
             "id": core_id,
-            "name": _text(row.get("name")) or ("心法 %s" % core_id),
+            "name": _text(row.get("name")) or "未识别心法",
             "element": _int(row.get("element")),
             "tier": _int(row.get("skill_tier")),
             "sect": _int(row.get("sect_id")),
@@ -225,24 +220,20 @@ def build(tables):
     if not core_passives:
         raise ValueError("心法配置为空（tbpassiveskill ability_kind=5）")
 
-    arts, missing_intro = [], 0
+    arts = []
     for row in _rows(tables.get("tbskill")):
         if not isinstance(row, dict) or _int(row.get("ability_kind")) != 2 or not row.get("sect_id"):
             continue
         art_id, book = _int(row.get("id")), _int(row.get("item_id"))
         desc = _plain((levels.get(art_id) or {}).get("des")) or _plain(row.get("des"))
-        intro_row = intro.get(str(book)) if book else None
-        if book and intro_row is None:
-            missing_intro += 1
         if book:
             book_ids.add(book)
         arts.append({
             "id": art_id,
-            "name": _text(row.get("name")) or ("功法 %s" % art_id),
+            "name": _text(row.get("name")) or "未识别功法",
             "element": _int(row.get("element")),
             "tier": _int(row.get("skill_tier")),
             "sect": _int(row.get("sect_id")),
-            "mystery": bool((intro_row or {}).get("is_mystery")),
             "book": book,
             "price": item_prices.get(str(book), 0) if book else 0,
             "teach": teach_of(art_teach.get(art_id), "consult_visible"),
@@ -255,8 +246,8 @@ def build(tables):
         })
     if not arts:
         raise ValueError("功法配置为空（tbskill ability_kind=2 且 sect_id 非空）")
-    if missing_intro:
-        warnings.append("说明：%d 本功法在门派配置里没有标注，秘传标记按「非秘传」显示" % missing_intro)
+    # 注：tbsectintroskill 的 is_mystery 在游戏代码里对应总览页隐藏真名的「？？？」占位
+    # （SECT_COMMON_MYSTERY_NAME_WIDE），并非功法固有属性，不用于秘传标记。
 
     resonance_rows = [row for row in _rows(tables.get("tbskill"))
                       if isinstance(row, dict) and _int(row.get("ability_kind")) == 3]

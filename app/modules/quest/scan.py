@@ -889,7 +889,7 @@ def scan(obj, meta_obj, state=None):
         side = bool(local) or bool(info.get("side"))
         return {
             "id": qid,
-            "name": local.get("name") or info.get("name") or ("任务 %s" % qid),
+            "name": local.get("name") or info.get("name") or "未识别任务",
             "type_name": ("支线" if local else (info.get("type_name") or "其他任务")),
             "side": side,
             "line": line_of.get(qid) or "",

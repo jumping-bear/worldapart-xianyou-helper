@@ -281,7 +281,7 @@ def build_items(tables):
             continue
         layer = row.get("propLayerId")
         npcs[str(row["id"])] = {
-            "name": _text(row.get("npcName")) or _text(row.get("npcTitle")) or ("#%s" % row["id"]),
+            "name": _text(row.get("npcName")) or _text(row.get("npcTitle")) or "未识别角色",
             "realm": realms.get(str(layer or 0)) or _text(row.get("layerZeroShowText")) or "凡人",
             "can_steal": bool(row.get("can_steal", True)) if has_flag else True,
             "demand": demands.get(str(row["id"])) or [],

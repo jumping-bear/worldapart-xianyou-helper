@@ -3,7 +3,7 @@
 const TAB_KEY='worldapart.martial.tab.v1';
 const FILTER_KEY='worldapart.martial.filters.v1';
 const TABS=[['overview','总览'],['core','心法'],['arts','功法'],['resonance','共鸣'],['build','搭配']];
-const FILTER_DEFAULTS={q:'',sect:'',element:'',tier:'',state:'',source:'',mystery:''};
+const FILTER_DEFAULTS={q:'',sect:'',element:'',tier:'',state:'',source:''};
 const STATE_CLASS={'已运转':'on','已学会未运转':'learned','卷册在包':'bag','尚未获得':'off','特殊':'special'};
 const LEVEL_CLASS={high:'high',mid:'mid',low:'low',info:'info',warn:'warn'};
 let tab=store.get(TAB_KEY,'overview');
@@ -214,7 +214,7 @@ function planCard(plan){
 
 function schoolCard(school){
  const core=school.core||{};
- const arts=(school.arts||[]).map(item=>`<button type="button" class="martial-chip martial-chip-btn" data-target-kind="art" data-target-id="${esc(item.id)}">${esc(item.name)}${item.mystery?'<i>秘传</i>':''}${item.state==='已学会未运转'?'<i>未运转</i>':item.state==='尚未获得'?'<i>未获得</i>':''}</button>`).join('')||'<span class="muted">无同系功法</span>';
+ const arts=(school.arts||[]).map(item=>`<button type="button" class="martial-chip martial-chip-btn" data-target-kind="art" data-target-id="${esc(item.id)}">${esc(item.name)}${item.state==='已学会未运转'?'<i>未运转</i>':item.state==='尚未获得'?'<i>未获得</i>':''}</button>`).join('')||'<span class="muted">无同系功法</span>';
  return `<article class="martial-school"><div class="martial-school-head"><b>${esc(school.name)}</b>${school.current?'<span class="badge">当前门派</span>':''}<span class="badge">${esc(school.element_name||'元素待识别')}</span><span class="badge">${esc(school.tier_name||'境界待识别')}</span>${confirmBadge(school.status)}</div>
   <div class="martial-line"><b>心法</b><button type="button" class="martial-link" data-target-kind="core" data-target-id="${esc(core.id||0)}">${esc(core.name||'—')}</button>${stateBadge(core.state)}${core.slots?`<span class="muted">${esc(core.slots)} 格</span>`:''}</div>
   <div class="martial-line"><b>同系功法</b><span class="martial-chips">${arts}</span></div>
@@ -246,7 +246,6 @@ function coreTab(m){
 }
 function artsTab(m){
  return `<div class="martial-filters" id="martial-arts-filters">${filterOptions(m,rowsOf(m,'arts'))}
-  <label class="martial-field"><span>秘传</span><select data-f="mystery"><option value="">全部</option><option value="1">仅秘传</option><option value="0">非秘传</option></select></label>
  </div><div id="martial-compare-bar"></div><div id="martial-arts-list"></div>`;
 }
 
@@ -287,8 +286,6 @@ function matches(row,kind){
  if(filters.tier&&String(row.tier)!==filters.tier)return false;
  if(filters.state&&row.state!==filters.state)return false;
  if(filters.source&&row.source!==filters.source)return false;
- if(kind==='arts'&&filters.mystery==='1'&&!row.mystery)return false;
- if(kind==='arts'&&filters.mystery==='0'&&row.mystery)return false;
  return true;
 }
 
@@ -339,7 +336,6 @@ function artCard(m,row){
  return `<details class="martial-art" id="ma-${esc(row.id)}"><summary>
    <span class="martial-name">${esc(row.name)}</span>
    <span class="badge">${esc(row.sect_name)}</span><span class="badge">${esc(row.element_name)}</span><span class="badge">${esc(row.tier_name)}</span>
-   ${row.mystery?'<span class="badge martial-mystery">秘传</span>':''}
    ${stateBadge(row.state)}${sourceBadge(row.source)}
    <label class="martial-pick"><input type="checkbox" data-cmp="${esc(row.id)}"${compareIds.includes(String(row.id))?' checked':''}><span>对比</span></label>
    <span class="martial-price">${priceText(row.price)}</span>
@@ -419,7 +415,6 @@ function compareTable(rows){
   ['门派',row=>esc(row.sect_name||'—')],
   ['元素',row=>esc(row.element_name||'—')],
   ['境界',row=>esc(row.tier_name||'—')],
-  ['秘传',row=>row.mystery?'是':'否'],
   ['状态',row=>stateBadge(row.state)],
   ['来源',row=>esc(row.source||'—')],
   ['价格',row=>priceText(row.price)],
@@ -428,7 +423,7 @@ function compareTable(rows){
   ['效果原文',row=>`<span class="martial-compare-desc">${esc(row.desc||'—')}</span>`],
   ['参悟',row=>esc(comprehendText(row.comprehend))],
  ];
- return `<div class="martial-compare-wrap"><table class="martial-compare"><thead><tr><th>维度</th>${rows.map(row=>`<th><button type="button" class="martial-link" data-target-kind="art" data-target-id="${esc(row.id)}">${esc(row.name)}</button>${row.mystery?'<span class="badge martial-mystery">秘传</span>':''}</th>`).join('')}</tr></thead><tbody>${metrics.map(item=>`<tr><th>${esc(item[0])}</th>${rows.map(row=>`<td>${item[1](row)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+ return `<div class="martial-compare-wrap"><table class="martial-compare"><thead><tr><th>维度</th>${rows.map(row=>`<th><button type="button" class="martial-link" data-target-kind="art" data-target-id="${esc(row.id)}">${esc(row.name)}</button></th>`).join('')}</tr></thead><tbody>${metrics.map(item=>`<tr><th>${esc(item[0])}</th>${rows.map(row=>`<td>${item[1](row)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
   <div class="martial-same-note">只做并列对照，不排序、不显示推荐指数；数值直接从效果原文提取。</div>`;
 }
 
@@ -612,7 +607,7 @@ function renderBuildArts(m){
  });
  box.innerHTML=rows.length?rows.map(row=>{
   const matched=cores.some(core=>sameCore(row,core));
-  return `<label class="martial-build-row${matched?' match':''}"><input type="checkbox" data-build-art="${esc(row.id)}"${buildArtIds.includes(String(row.id))?' checked':''}><span class="martial-build-name">${esc(row.name)}</span><span class="badge">${esc(row.sect_name)}</span><span class="badge">${esc(row.element_name)}</span><span class="badge">${esc(row.tier_name)}</span>${row.mystery?'<span class="badge martial-mystery">秘传</span>':''}${stateBadge(row.state)}</label>`;
+  return `<label class="martial-build-row${matched?' match':''}"><input type="checkbox" data-build-art="${esc(row.id)}"${buildArtIds.includes(String(row.id))?' checked':''}><span class="martial-build-name">${esc(row.name)}</span><span class="badge">${esc(row.sect_name)}</span><span class="badge">${esc(row.element_name)}</span><span class="badge">${esc(row.tier_name)}</span>${stateBadge(row.state)}</label>`;
  }).join(''):'<div class="muted">没有匹配的功法</div>';
  box.querySelectorAll('[data-build-art]').forEach(node=>node.addEventListener('change',()=>{
   const id=String(node.dataset.buildArt);

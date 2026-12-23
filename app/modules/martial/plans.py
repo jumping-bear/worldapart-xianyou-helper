@@ -24,8 +24,8 @@ def _sect_map(meta):
 def _sect_name(meta, sect_id):
     sect = _sect_map(meta).get(_int(sect_id))
     if sect:
-        return sect.get("name") or ("门派 %s" % sect_id)
-    return "通用" if not _int(sect_id) else ("门派 %s" % sect_id)
+        return sect.get("name") or "未识别门派"
+    return "通用" if not _int(sect_id) else "未识别门派"
 
 
 def _element_name(meta, element):
@@ -40,7 +40,7 @@ def _tier_name(meta, tier):
     start = (meta.get("tier_phase") or {}).get(str(tier))
     if start and str(start) in phases:
         return phases[str(start)]
-    return phases.get(str(tier)) or ("境界%s" % tier)
+    return phases.get(str(tier)) or "未识别境界"
 
 
 def _current_tier(rows, meta):
@@ -451,7 +451,6 @@ def build_schools(rows, meta):
             and (not element or _int(row.get("element")) == element)
         ]
         art_pool.sort(key=lambda row: (0 if row.get("state") != "尚未获得" else 1,
-                                       0 if row.get("mystery") else 1,
                                        _int(row.get("id"))))
         picked = art_pool[:4]
         notes = []
@@ -490,7 +489,6 @@ def build_schools(rows, meta):
                 "id": _int(row.get("id")),
                 "name": row.get("name"),
                 "state": row.get("state"),
-                "mystery": bool(row.get("mystery")),
             } for row in picked],
             "learned": sum(1 for row in picked
                            if row.get("state") in ("已运转", "已学会未运转")),

@@ -140,7 +140,7 @@ def scan_martial(obj, meta, state=None):
         slot_rows.append({
             "slot": _int(slot.get("slot_index"), _int(key)),
             "core_id": core_id,
-            "name": (cores.get(core_id) or {}).get("name") or ("心法 %s" % core_id if core_id else ""),
+            "name": (cores.get(core_id) or {}).get("name") or ("未识别心法" if core_id else ""),
             "element": _int((cores.get(core_id) or {}).get("element")),
             "element_name": elements.get(str(_int((cores.get(core_id) or {}).get("element"))), "待识别"),
             "tier": _int((cores.get(core_id) or {}).get("tier")),
@@ -201,7 +201,7 @@ def scan_martial(obj, meta, state=None):
             "source": _core_source(core),
             "in_bag": bool(in_bag),
             "bag": in_bag,
-            "init_arts": [dict(arts.get(skill_id) or {"id": skill_id, "name": "功法 %s" % skill_id, "book": 0})
+            "init_arts": [dict(arts.get(skill_id) or {"id": skill_id, "name": "未识别功法", "book": 0})
                           for skill_id in core.get("init") or []],
             "same_name": [],
         }})
@@ -236,7 +236,7 @@ def scan_martial(obj, meta, state=None):
             "sect_name": (sects.get(str(art.get("sect"))) or {}).get("name") or "待识别",
             "state": state,
             "source": _art_source(art, owners),
-            "init_of": [{"id": cid, "name": (cores.get(cid) or {}).get("name") or ("心法 %s" % cid)}
+            "init_of": [{"id": cid, "name": (cores.get(cid) or {}).get("name") or "未识别心法"}
                         for cid in owners],
             "in_bag": bool(in_bag),
             "bag": in_bag,

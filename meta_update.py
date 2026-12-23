@@ -17,7 +17,7 @@ from app.tablekit import (  # noqa: F401
     TEXT_REVISION,
 )
 
-CACHE_SCHEMA = 21
+CACHE_SCHEMA = 22
 TABLES = {
     "tbnpcbasecfg", "tbnpcbedroom", "tbscenepresentationinteraction",
     "tbscenepresentationaction", "tbspace", "tbnpctalent", "tbcultivaterealm",
@@ -201,11 +201,15 @@ def unpack(data):
 
 
 def resolve_table(name):
-    """把资源表名映射到规范名；精确匹配优先，其次取带版本后缀的最长前缀。
+    """把资源表名映射到规范名：tbconstants/tbstrconfig 及分片保留原名，其余精确匹配或版本前缀匹配。
 
-    只接受数字或 _-./ 开头的剩余部分，避免 tbitemuseeffect 这类同前缀表被误认成 tbitem。
+    tbconstants.<域> / tbstrconfig.<域> 分片必须保留完整后缀，不能折叠成主表名：
+    未在模块 TABLES 中登记的新分片一旦折叠成 tbconstants，会在先到先得提取时顶掉真正的主表。
+    版本前缀只接受数字或 _- 开头的剩余部分，避免 tbitemuseeffect 这类同前缀表被误认成 tbitem。
     """
     name = str(name or "").lower()
+    if name in ("tbconstants", "tbstrconfig") or name.startswith(("tbconstants.", "tbstrconfig.")):
+        return name
     known_tables = _known_tables()
     if name in known_tables:
         return name
@@ -214,7 +218,7 @@ def resolve_table(name):
         if not name.startswith(known) or len(known) <= len(best):
             continue
         rest = name[len(known):]
-        if rest[:1] in "_-.0123456789":
+        if rest[:1] in "_-0123456789":
             best = known
     return best
 

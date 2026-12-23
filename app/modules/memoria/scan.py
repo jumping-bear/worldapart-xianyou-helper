@@ -13,6 +13,9 @@ _AVATARS_FILE = os.path.join(_ROOT, "memoria_avatars_meta.json")
 # 存档 stats 的键 → 展示文案（对应 tbmemoriabondtype.stat）
 STAT_LABELS = {"1": "传音", "2": "切磋", "3": "赠礼", "4": "托付", "5": "买卖", "6": "受赠"}
 
+# 存档 questComponent.quests[id].state：与 acquire._QUEST_STATE_LABELS 同源，未知状态不显示裸数字
+QUEST_STATES = {1: "进行中", 2: "已完成", 3: "已提交", 5: "已放弃", 6: "待提交"}
+
 # {0} 无法解析时的降级名词，避免出现「」空壳
 FALLBACK_ARG = {
     1: "一件物品", 2: "一桩事", 3: "某个交情", 4: "一段留影", 5: "一场胜负",
@@ -141,7 +144,7 @@ def _friend_rows(mem, meta_obj):
             continue
         npc_key = str(npc_id)
         name = ((names.get("npc") or {}).get(npc_key)
-                or (cast.get(npc_key) or {}).get("name") or ("NPC %s" % npc_id))
+                or (cast.get(npc_key) or {}).get("name") or "未识别角色")
         grouped, total = {}, 0
         for record in slot.get("records") or []:
             if not isinstance(record, dict):
@@ -182,6 +185,109 @@ def _friend_rows(mem, meta_obj):
         })
     rows.sort(key=lambda row: (-row["latest"], row["name"]))
     return rows
+
+
+def _quest_states(player):
+    saved = (player.get("questComponent") or {}).get("quests") or {}
+    states = {}
+    if isinstance(saved, dict):
+        for key, value in saved.items():
+            key_int = _int(key)
+            if key_int is None or not isinstance(value, dict):
+                continue
+            state = _int(value.get("state"), None)
+            if state is not None:
+                states[key_int] = state
+    return states
+
+
+def _quest_cg_module(meta_obj, player, unlocked, viewed):
+    """「红尘」（cat=4）扫描：收录/未看直接读 memoria.unlocked / viewed（游戏 SyncQuestCgs 写入）。"""
+    qc_meta = meta_obj.get("quest_cg") or {}
+    labels = qc_meta.get("labels") or {}
+    cast = meta_obj.get("cast") or {}
+    npc_names = (meta_obj.get("names") or {}).get("npc") or {}
+    qstates = _quest_states(player)
+    chains_out = []
+    for chain in qc_meta.get("chains") or []:
+        if not isinstance(chain, dict):
+            continue
+        npc_id = _int(chain.get("npc"), 0) or 0
+        npc_key = str(npc_id)
+        profile = cast.get(npc_key) or {}
+        npc_name = profile.get("name") or npc_names.get(npc_key) or "未识别角色"
+        raw_nodes = chain.get("nodes") or []
+        by_id = {n.get("id"): n for n in raw_nodes if isinstance(n, dict)}
+        nodes_out = []
+        for node in raw_nodes:
+            if not isinstance(node, dict):
+                continue
+            node_id = node.get("id")
+            got = node_id in unlocked
+            seen = bool(got) and node_id in viewed
+            quest_id = _int(node.get("quest"), 0) or 0
+            quest_name = node.get("quest_name") or ""
+            hint = ""
+            if not got:
+                if quest_name:
+                    state_label = (QUEST_STATES.get(qstates.get(quest_id), "")
+                                   if quest_id in qstates else "未接取")
+                    # 标题本身已是任务名时不再重复「任务「同名」」，只保留进度状态
+                    title = node.get("title") or ""
+                    if title and title != quest_name:
+                        hint = "任务「%s」%s" % (
+                            quest_name, "· " + state_label if state_label else "")
+                    else:
+                        hint = state_label
+                elif (node.get("option_label") or node.get("dlg_only")) and by_id.get(node.get("parent")):
+                    parent_title = (by_id.get(node.get("parent")) or {}).get("title") or ""
+                    if parent_title:
+                        hint = "出自「%s」" % parent_title
+            nodes_out.append({
+                "id": node_id,
+                "parent": _int(node.get("parent"), 0) or 0,
+                "title": node.get("title") or "未识别剧情",
+                "option_label": node.get("option_label") or "",
+                "summary": node.get("summary") or "",
+                "quote": node.get("quote") or "",
+                "got": got,
+                "viewed": seen,
+                "date": _date(unlocked.get(node_id)) if got else "",
+                "hint": hint,
+            })
+        total = len(nodes_out)
+        got_count = sum(1 for item in nodes_out if item["got"])
+        viewed_count = sum(1 for item in nodes_out if item["viewed"])
+        terminal_quest = _int(chain.get("terminal_quest"), 0) or 0
+        # 对齐 BuildChain：terminal_quest_id 任务 state==3（已提交）即「此篇已终」
+        done = bool(terminal_quest and qstates.get(terminal_quest) == 3)
+        chains_out.append({
+            "id": chain.get("id"),
+            "title": chain.get("title") or "未识别篇章",
+            "sub_group": _int(chain.get("sub_group"), 0) or 0,
+            "npc": npc_id,
+            "npc_name": npc_name,
+            "npc_title": profile.get("title") or "",
+            "avatar": _avatar_for(npc_id),
+            "sort": _int(chain.get("sort"), 0) or 0,
+            "done": done,
+            "started": got_count > 0,
+            "got": got_count,
+            "total": total,
+            "viewed": viewed_count,
+            "unseen": max(0, got_count - viewed_count),
+            "nodes": nodes_out,
+        })
+    stats = {
+        "got": sum(row["got"] for row in chains_out),
+        "total": sum(row["total"] for row in chains_out),
+        "viewed": sum(row["viewed"] for row in chains_out),
+        "unseen": sum(row["unseen"] for row in chains_out),
+        "done_chains": sum(1 for row in chains_out if row["done"]),
+        "started_chains": sum(1 for row in chains_out if row["started"]),
+        "total_chains": len(chains_out),
+    }
+    return {"labels": labels, "chains": chains_out}, stats
 
 
 def scan_memoria(obj, meta_obj):
@@ -228,7 +334,7 @@ def scan_memoria(obj, meta_obj):
             if card is None:
                 card = shooting[npc_key] = {
                     "npc": npc_id,
-                    "name": profile.get("name") or ("NPC %s" % npc_id),
+                    "name": profile.get("name") or "未识别角色",
                     "title": profile.get("title", ""),
                     "avatar": _avatar_for(npc_id),
                     "gender": profile.get("gender", 0),
@@ -243,7 +349,7 @@ def scan_memoria(obj, meta_obj):
             npc_key = str(npc_id)
             profile = cast.get(npc_key) or {}
             row.update({
-                "name": profile.get("name") or ("NPC %s" % npc_id),
+                "name": profile.get("name") or "未识别角色",
                 "npc_title": profile.get("title", ""),
                 "avatar": _avatar_for(npc_id),
                 "dao": npc_id in dao,
@@ -252,7 +358,7 @@ def scan_memoria(obj, meta_obj):
         elif category == 3:
             row.update({
                 "quest": entry.get("quest") or 0,
-                "name": entry.get("event_name") or ("奇遇 %s" % (entry.get("quest") or 0)),
+                "name": entry.get("event_name") or "未识别奇遇",
                 "desc": entry.get("event_desc") or "",
                 "realm": entry.get("realm") or 0,
                 "realm_name": entry.get("realm_name") or "未知境界",
@@ -285,6 +391,7 @@ def scan_memoria(obj, meta_obj):
     bonds.sort(key=lambda row: (0 if row["got"] else 1, row.get("sort") or 0))
 
     friends = _friend_rows(mem, meta_obj)
+    quest_cg_obj, quest_cg_stats = _quest_cg_module(meta_obj, player, unlocked, viewed)
     totals = {
         "shooting": {"got": sum(card["got"] for card in shooting_rows),
                      "total": sum(card["total"] for card in shooting_rows),
@@ -297,19 +404,22 @@ def scan_memoria(obj, meta_obj):
         "adventure": {"got": sum(1 for row in adventure if row["got"]),
                       "total": len(adventure),
                       "viewed": sum(1 for row in adventure if row["viewed"])},
+        "quest_cg": quest_cg_stats,
         "friends": {"count": len(friends),
                     "records": sum(row["count"] for row in friends)},
     }
     totals["unseen"] = (totals["shooting"]["got"] - totals["shooting"]["viewed"]
                         + totals["bond"]["got"] - totals["bond"]["viewed"]
-                        + totals["adventure"]["got"] - totals["adventure"]["viewed"])
+                        + totals["adventure"]["got"] - totals["adventure"]["viewed"]
+                        + quest_cg_stats["unseen"])
     totals["unlocked"] = (totals["shooting"]["got"] + totals["bond"]["got"]
-                          + totals["adventure"]["got"])
+                          + totals["adventure"]["got"] + quest_cg_stats["got"])
     totals["entries"] = (totals["shooting"]["total"] + totals["bond"]["total"]
-                         + totals["adventure"]["total"])
+                         + totals["adventure"]["total"] + quest_cg_stats["total"])
     return {
         "shooting": shooting_rows, "bonds": bonds,
         "adventure": adventure, "friends": friends,
+        "quest_cg": quest_cg_obj,
         "stats": totals,
         "character": {"name": player.get("playerName") or "未命名"},
         "hint": "" if mem else "该存档尚未产生忆海数据，以下均为未收录状态。",
@@ -342,9 +452,11 @@ def summary(module):
     shooting = stats.get("shooting") or {}
     bond = stats.get("bond") or {}
     adventure = stats.get("adventure") or {}
+    quest_cg = stats.get("quest_cg") or {}
     friends = stats.get("friends") or {}
-    return ("留影石：留影 %d/%d 段（当前可达 %d），结缘 %d/%d 位，奇遇留影 %d/%d 桩，故交 %d 人；未看 %d 条" % (
+    return ("留影石：留影 %d/%d 段（当前可达 %d），结缘 %d/%d 位，奇遇留影 %d/%d 桩，红尘 %d/%d 段，故交 %d 人；未看 %d 条" % (
         shooting.get("got", 0), shooting.get("total", 0), shooting.get("reachable", 0),
         bond.get("got", 0), bond.get("total", 0),
         adventure.get("got", 0), adventure.get("total", 0),
+        quest_cg.get("got", 0), quest_cg.get("total", 0),
         friends.get("count", 0), stats.get("unseen", 0)))

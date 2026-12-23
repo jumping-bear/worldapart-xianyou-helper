@@ -108,7 +108,7 @@ def scan_talent(obj, meta):
             continue
         rows.append({
             "uid": str(cfg), "cfg": cfg,
-            "who": info.get("name") or ("#%s" % cfg),
+            "who": info.get("name") or "未识别角色",
             "title": info.get("title") or "", "location": location,
             "region": region,
             "location_path": " / ".join(path) if path else "",

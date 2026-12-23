@@ -57,7 +57,7 @@ def build_talent(tables):
                 "unlock_conditions": conditions,
             })
         npcs[str(row["id"])] = {
-            "name": _text(row.get("npcName")) or _text(row.get("npcTitle")) or ("#%s" % row["id"]),
+            "name": _text(row.get("npcName")) or _text(row.get("npcTitle")) or "未识别角色",
             "title": _text(row.get("npcTitle")),
             "can_be_dao_companion": bool(row.get("can_be_dao_companion")),
             "slots": slots,

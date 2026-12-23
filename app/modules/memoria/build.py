@@ -37,7 +37,7 @@ def _npc_cast(tables, npc_ids):
         if npc_id not in npc_ids:
             continue
         cast[str(npc_id)] = {
-            "name": _clean(row.get("npcName")) or ("NPC %s" % npc_id),
+            "name": _clean(row.get("npcName")) or "未识别角色",
             "title": _clean(row.get("npcTitle")),
             "gender": _int(row.get("gender")),
             "pet": bool(row.get("isPet")),
@@ -73,7 +73,7 @@ def _realms(tables):
         if not isinstance(row, dict) or row.get("id") is None:
             continue
         realm_id = _int(row["id"])
-        name = _clean(row.get("realm_name")) or ("境界%s" % realm_id)
+        name = _clean(row.get("realm_name")) or "未识别境界"
         realms[str(realm_id)] = name
         for phase in row.get("phases") or []:
             phases[str(_int(phase))] = name
@@ -191,6 +191,153 @@ def _shooting_unlock(entry_row, quest_info, npc_id, entry_by_npc_sub, shooting_t
     return result
 
 
+def _clean_plain(value):
+    """L10nText/字符串去富文本、零宽字符并压成单行。"""
+    return " ".join(_plain(value).replace("\u200b", "").split()).strip()
+
+
+def _clip_line(text, limit):
+    text = " ".join(str(text or "").split())
+    if limit and len(text) > limit:
+        return text[:limit - 1].rstrip() + "…"
+    return text
+
+
+def _str_config(tables):
+    for row in _rows(tables.get("tbstrconfig.memoria")):
+        if isinstance(row, dict):
+            return row
+    return {}
+
+
+def _label(str_cfg, key, fallback):
+    return _clean_plain(str_cfg.get(key)) or fallback
+
+
+def _dialogue_lines(tables, dialogue_ids):
+    """tbdialogue 按 id 聚合 (subId, 纯文本台词)，只处理红尘条目用到的对话。"""
+    grouped = {}
+    if not dialogue_ids:
+        return grouped
+    for row in _rows(tables.get("tbdialogue")):
+        if not isinstance(row, dict):
+            continue
+        did = _int(row.get("id"), 0)
+        if did not in dialogue_ids:
+            continue
+        text = _clean_plain(row.get("text"))
+        if text:
+            grouped.setdefault(did, []).append((_int(row.get("subId"), 0), text))
+    for did in grouped:
+        grouped[did].sort(key=lambda item: item[0])
+    return grouped
+
+
+def _pick_quote(lines, node_row):
+    """对齐 QuestCgGraphBuilder.ResolveQuote 的 start/end_sub_id 区间取第一句有效台词。"""
+    start = _int(node_row.get("start_sub_id"), None)
+    end = _int(node_row.get("end_sub_id"), None)
+    for sub_id, text in lines or []:
+        if start is not None and sub_id < start:
+            continue
+        if end is not None and sub_id > end:
+            continue
+        return _clip_line(text, 120)
+    return ""
+
+
+def _quest_cg_meta(tables):
+    """留影石「红尘」（cat=4）：篇链、分支节点与游戏内文案。
+
+    结构口径（读 QuestCgGraphBuilder / MemoriaQuestCgPageViewModel 确认）：
+    - parent_entry_id 为空为主干顺序节点，非空为挂在该父节点下的分支选项（配 option_label）；
+    - 篇完结看 terminal_quest_id 对应任务是否已提交（scan 阶段按存档 state==3 判定）；
+    - 标题/简介/引文兜底顺序对齐 ResolveTitle / ResolveSummary / ResolveQuote。
+    """
+    str_cfg = _str_config(tables)
+    labels = {
+        "title": _label(str_cfg, "MEMORIA_LM_QUEST_CG", "红尘"),
+        "page_sub": _label(str_cfg, "MEMORIA_PAGE_SUB_QUEST_CG", ""),
+        "group_all": _label(str_cfg, "MEMORIA_QUEST_CG_GROUP_ALL", "全部"),
+        "sub_groups": {
+            "1": _label(str_cfg, "MEMORIA_QUEST_CG_GROUP_RED_DUST", "红尘"),
+            "2": _label(str_cfg, "MEMORIA_QUEST_CG_GROUP_WORLD", "世间"),
+        },
+        "tail_done": _label(str_cfg, "MEMORIA_QUEST_CG_TAIL_DONE", "此篇已终"),
+        "tail_ongoing": _label(str_cfg, "MEMORIA_QUEST_CG_TAIL_ONGOING", "前路未竟"),
+        "branch_locked": _label(str_cfg, "MEMORIA_QUEST_CG_BRANCH_LOCKED", "未历此途"),
+    }
+
+    raw_entries = {_int(row.get("id")): row for row in _rows(tables.get("tbmemoriaentry"))
+                   if isinstance(row, dict) and row.get("id") is not None}
+    chain_rows = [row for row in _rows(tables.get("tbmemoriaquestcgchain"))
+                  if isinstance(row, dict) and row.get("id") is not None]
+    chain_rows.sort(key=lambda row: (_int(row.get("sort"), 0), _int(row.get("id"), 0)))
+    nodes_by_chain = {}
+    for row in _rows(tables.get("tbmemoriaquestcgnode")):
+        if not isinstance(row, dict) or row.get("entry_id") is None:
+            continue
+        nodes_by_chain.setdefault(_int(row.get("chain_id"), 0), []).append(row)
+
+    dialogue_ids = {_int(row.get("dialogue_id"), 0) for cid in nodes_by_chain
+                    for node in nodes_by_chain[cid]
+                    for row in [raw_entries.get(_int(node.get("entry_id"), 0)) or {}]
+                    if _int(row.get("dialogue_id"), 0)}
+    dlg_lines = _dialogue_lines(tables, dialogue_ids)
+
+    quests = _quest_rows(tables.get("tbquest"))
+    quest_by_id = {_int(row.get("id")): row for row in quests
+                   if isinstance(row, dict) and row.get("id") is not None}
+
+    def build_node(node):
+        entry_id = _int(node.get("entry_id"), 0)
+        entry = raw_entries.get(entry_id) or {}
+        quest_id = _int(node.get("unlock_quest_id"), 0) or 0
+        quest = (quest_by_id.get(quest_id) or {}) if quest_id else {}
+        option_label = _clean_plain(node.get("option_label"))
+        title = (_clean_plain(entry.get("title")) or _clean_plain(quest.get("name"))
+                 or option_label or "未识别剧情")
+        summary = _clip_line(_clean_plain(node.get("summary"))
+                             or _clean_plain(quest.get("description")), 220)
+        quote = _pick_quote(dlg_lines.get(_int(entry.get("dialogue_id"), 0)), node)
+        return {
+            "id": entry_id,
+            "parent": _int(node.get("parent_entry_id"), 0) or 0,
+            "sort": _int(entry.get("sort"), 0) or 0,
+            "option_label": option_label,
+            "title": title,
+            "summary": summary,
+            "quote": quote,
+            "quest": quest_id,
+            "quest_name": _clean_plain(quest.get("name")) if quest_id else "",
+            "dlg_only": bool((not quest_id) and _int(node.get("unlock_dialogue_id"), 0)),
+        }
+
+    chains, seen_chain_ids = [], set()
+    for row in chain_rows:
+        cid = _int(row.get("id"), 0)
+        seen_chain_ids.add(cid)
+        chains.append({
+            "id": cid,
+            "title": _clean_plain(row.get("title")) or "未识别篇章",
+            "sub_group": _int(row.get("sub_group"), 0) or 0,
+            "npc": _int(row.get("npc_id"), 0) or 0,
+            "sort": _int(row.get("sort"), 0) or 0,
+            "terminal_quest": _int(row.get("terminal_quest_id"), 0) or 0,
+            "nodes": [build_node(node) for node in nodes_by_chain.get(cid, [])],
+        })
+    # 配置若出现未挂在 tbmemoriaquestcgchain 的节点，也不静默丢弃
+    for cid, rows in sorted(nodes_by_chain.items()):
+        if cid in seen_chain_ids or not cid:
+            continue
+        chains.append({
+            "id": cid, "title": "未识别篇章", "sub_group": 0, "npc": 0, "sort": 0,
+            "terminal_quest": 0, "nodes": [build_node(node) for node in rows],
+        })
+
+    return {"labels": labels, "chains": chains}
+
+
 def build_memoria(tables):
     entries = []
     npc_ids = set()
@@ -242,7 +389,7 @@ def build_memoria(tables):
         if entry["cat"] != 3:
             continue
         quest = quest_by_id.get(entry["quest"]) or {}
-        entry["event_name"] = _clean(quest.get("name")) or ("奇遇 %s" % entry["quest"])
+        entry["event_name"] = _clean(quest.get("name")) or "未识别奇遇"
         entry["event_desc"] = _plain(quest.get("description"))
         entry["realm_name"] = realms.get(str(entry["realm"])) or ""
 
@@ -264,11 +411,13 @@ def build_memoria(tables):
     shooting_total = sum(1 for row in entries if row["cat"] == 1)
     shooting_reachable = sum(1 for row in entries
                              if row["cat"] == 1 and row.get("unlock", {}).get("reachable"))
+    quest_cg = _quest_cg_meta(tables)
     stats = {
         "entries": len(entries),
         "shooting": shooting_total,
         "bond": sum(1 for row in entries if row["cat"] == 2),
         "adventure": sum(1 for row in entries if row["cat"] == 3),
+        "quest_cg": sum(1 for row in entries if row["cat"] == 4),
         "bond_types": len(bond_types),
         "shooting_reachable": shooting_reachable,
         "shooting_blocked": shooting_total - shooting_reachable,
@@ -280,6 +429,7 @@ def build_memoria(tables):
         "cast": _npc_cast(tables, npc_ids),
         "bond_types": bond_types,
         "names": names,
+        "quest_cg": quest_cg,
         "stats": stats,
     }
 
