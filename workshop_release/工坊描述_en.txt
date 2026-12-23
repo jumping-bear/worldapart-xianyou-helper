@@ -1,5 +1,5 @@
-[h1]Xianyou Helper v2.5.0 - Pocket Guide[/h1]
-[b]17 modules, one save file read, green and save-safe: where to go, what is left, what is worth it - worked out for you.[/b]
+[h1]Xianyou Helper v2.5.1 - Pocket Guide[/h1]
+[b]18 modules, one save file read, green and save-safe: where to go, what is left, what is worth it - worked out for you.[/b]
 [b]Installation[/b]
 [list]
 [*]1. Subscribe and wait for the download.
