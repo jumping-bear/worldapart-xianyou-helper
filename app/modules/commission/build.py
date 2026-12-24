@@ -3,8 +3,8 @@ import re
 from collections import defaultdict
 
 from app.tablekit import _plain, _table_rows, build_spaces
-from app.modules.quest.build import _quest_drop_items
-from app.modules.quest.delivery import requirements
+from app.game_data.delivery import requirements
+from app.game_data.rewards import quest_drop_items as _quest_drop_items
 
 
 def build(tables):

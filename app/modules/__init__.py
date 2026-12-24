@@ -74,6 +74,9 @@ class Plugin(object):
         self.SCHEMA = _positive(getattr(package, "SCHEMA", 1), 1)
         self.SELECT = str(getattr(package, "SELECT", "") or "latest")
         self.SNAPSHOT = str(getattr(package, "SNAPSHOT", "") or "")
+        # 可选：声明 rows 中作为全局角色摘要的键（如 event 的 "character"），
+        # 共享层按声明提取，不再对单个模块写特判。
+        self.PROFILE = str(getattr(package, "PROFILE", "") or "")
         self.DIRECTORY = directory
         self.HAS_BUILD = callable(getattr(package, "build", None))
         self.build = getattr(package, "build", None) if self.HAS_BUILD else None

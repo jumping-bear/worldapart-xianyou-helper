@@ -2,11 +2,8 @@
 """支线扫描：任务状态、奖励、剧情线与前置链路。"""
 import os
 
+from app.game_data.records import DONE_STATES, DOING_STATES
 from app.tablekit import interact_attr_level as _shared_attr_level
-
-
-DONE_STATES = (2, 3)
-DOING_STATES = (1, 6)
 
 # 展示层状态对齐游戏官方终态：已完成/已提交归已完成，待提交、失败、放弃各自独立；
 # 「已错过」只用于永久不可再接的任务，不与「未触发（满足条件还能做）」混用。
@@ -389,175 +386,7 @@ def _fallback_storylines(rows):
     return out
 
 
-def scan(obj, meta_obj, state=None):
-    player = obj.get("playerModel") or {}
-    component = player.get("questComponent") or {}
-    saved = component.get("quests") or {}
-    saved = {_int(key): value for key, value in saved.items() if isinstance(value, dict)}
-    states = meta_obj.get("states") or {}
-    realms = meta_obj.get("realms") or {}
-    layer = (player.get("combat") or {}).get("cultivate_layer_id")
-    player_realm = _realm_for_layer(meta_obj.get("phases") or {}, layer)
-
-    retired, npc_places = set(), {}
-    favor, npc_realms = {}, {}
-    phases = meta_obj.get("phases") or {}
-    spaces = obj.get("spaces") or {}
-    space_names = meta_obj.get("space_names") or {}
-    npc_homes = meta_obj.get("npc_homes") or {}
-    npc_names = meta_obj.get("npc_names") or {}
-    for record in (obj.get("npcs") or {}).values():
-        if not isinstance(record, dict):
-            continue
-        npc_id = _int(record.get("npcCfgId"))
-        favor[npc_id] = _int(record.get("intimacy"))
-        cultivation = record.get("cultivation_state") or {}
-        if cultivation.get("cultivate_layer_id") is not None:
-            npc_realms[npc_id] = _realm_for_layer(phases, cultivation.get("cultivate_layer_id"))
-        if _int(record.get("worldStatus")) == 2:
-            retired.add(npc_id)
-        space_uuid = record.get("currentSpaceUuid") or ""
-        space = spaces.get(space_uuid) or {}
-        if space.get("spaceId"):
-            npc_places[npc_id] = _int(space.get("spaceId"))
-    behavior = player.get("behavior_value") or {}
-    city_rep = behavior.get("city_reputes") or {}
-    sect_rep = behavior.get("sect_reputes") or {}
-    ctx = {
-        "favor": favor, "city_rep": city_rep,
-        "sect_rep": max([_int(v) for v in sect_rep.values()] or [0]),
-        "player_realm": player_realm, "layer": _int(layer),
-        "money": _money(player, meta_obj),
-        "quests": {quest_id: _int((value or {}).get("state"), 0)
-                   for quest_id, value in saved.items()},
-        "attr_exp": player.get("interact_attributes") or {},
-        "attr_levels": meta_obj.get("attr_levels") or {},
-        "attr_level_realms": meta_obj.get("attr_level_realms") or {},
-        "sect_id": _int(player.get("current_sect_id")),
-        "sig_artifact_id": _int((player.get("signature_artifact") or {}).get("signature_artifact_id")),
-        "sect_names": meta_obj.get("sect_names") or {},
-        "npc_realms": npc_realms,
-        "phases": phases, "layer_phase": meta_obj.get("layer_phase") or {},
-        "phase_names": meta_obj.get("phase_names") or {},
-        "phase_order": meta_obj.get("phase_order") or {},
-        "realms": realms,
-    }
-    egg_notes = meta_obj.get("egg_notes") or []
-
-    rows = []
-    for quest in meta_obj.get("quests") or []:
-        quest_id = _int(quest.get("id"))
-        item = saved.get(quest_id) or {}
-        code = _int(item.get("state"), 0)
-        realm_ids = [_int(value) for value in (quest.get("realm_ids") or []) if _int(value)]
-        giver = quest.get("giver") or {}
-        giver_id = _int(giver.get("id"))
-        location = quest.get("location") or {}
-        cond = quest.get("acq_cond") or None
-        cond_ok, cond_fail = None, ""
-        cond_eval = None
-        if cond:
-            cond_eval = _eval_tree(cond.get("tree"), ctx)
-            cond_ok = cond_eval["ok"]
-            cond_fail = "；".join(cond_eval["gaps"])
-        gate_eval = []
-        for gate in (quest.get("option_gates") or []):
-            ev = _eval_gate(gate, ctx)
-            gate_eval.append({
-                "dialogue": _int(gate.get("dialogue")),
-                "sub": _int(gate.get("sub")),
-                "option": gate.get("option") or "",
-                "text": gate.get("text") or "",
-                "hint": gate.get("hint") or "",
-                "hint_missing": bool(gate.get("hint_missing")),
-                "context": gate.get("context") or {},
-                "eval": ev,
-            })
-        reasons = []
-        # realm_id_list 是适用境界列表，不等于“不在列表就已错过”：
-        # 玩家境界低于列表最低境界时属于「条件不足（尚未达到开启境界）」，绝不判永久错过；
-        # 高于列表时也不凭空推断失效，交给正常触发/接取条件判定。
-        min_realm_need = 0
-        if realm_ids and player_realm and player_realm < min(realm_ids):
-            min_realm_need = min(realm_ids)
-            realm_gap = "境界达到「%s」（当前 %s）" % (
-                realms.get(str(min_realm_need)) or "未识别境界",
-                realms.get(str(player_realm)) or "当前境界")
-            cond_fail = (realm_gap + "；" + cond_fail) if cond_fail else realm_gap
-            if cond_ok is None:
-                cond_ok = False
-        if giver_id and giver_id in retired:
-            reasons.append("委托人%s已退隐" % (giver.get("name") or ""))
-        space_closed = bool(location.get("realm") and player_realm
-                            and player_realm > _int(location.get("realm")))
-        egg_note = next((note for note in egg_notes
-                         if _int(note.get("quest")) == quest_id
-                         or quest_id in [_int(v) for v in note.get("to") or []]), None)
-        rows.append({
-            "id": quest_id,
-            "name": quest.get("name") or "未命名支线",
-            "group": quest.get("group") or "",
-            "desc": quest.get("desc") or "",
-            "hidden": bool(quest.get("hidden")),
-            "prev_external": _int(quest.get("prev_external")),
-            "type_name": quest.get("type_name") or "支线",
-            "acq_source": _int(quest.get("acq_source")),
-            "acq_option": quest.get("acq_option") or "",
-            "retry_of": _int(quest.get("retry_of")),
-            "retry_ids": quest.get("retry_ids") or [],
-            "one_off": bool(quest.get("one_off")),
-            "branch": bool(quest.get("branch")),
-            "branch_key": quest.get("branch_key") or "",
-            "branch_with": quest.get("branch_with") or [],
-            "chain_id": quest.get("chain_id") or "",
-            "chain_name": quest.get("chain_name") or "",
-            "chain_index": _int(quest.get("chain_index")),
-            "rewards": quest.get("rewards") or [],
-            "reward_stone": _int(quest.get("reward_stone")),
-            "location": quest.get("location"),
-            "spot": quest.get("spot") or "",
-            "giver": quest.get("giver"),
-            "giver_place": space_names.get(str(npc_places.get(giver_id) or ""), ""),
-            "place_text": ((location or {}).get("name")
-                           or space_names.get(str(npc_places.get(giver_id) or ""), "")
-                           or ("常驻%s" % npc_homes[str(giver_id)]
-                               if giver_id and npc_homes.get(str(giver_id)) else "")),
-            "prev": _int(quest.get("prev")),
-            "next": quest.get("next") or [],
-            "branch_of": _int(quest.get("acq_branch_of")),
-            "branch_siblings": quest.get("acq_branch_siblings") or [],
-            "prev_options": quest.get("prev_options") or [],
-            "acq_cond": cond,
-            "acq_readable": (cond or {}).get("readable") or "",
-            "option_gates": quest.get("option_gates") or [],
-            "trigger_detail": quest.get("trigger_detail"),
-            "trigger_text": quest.get("trigger_text") or "",
-            "trigger_label": (quest.get("trigger_detail") or {}).get("label") or "",
-            "cond_text": (cond or {}).get("text") or "",
-            "cond_fail_text": cond_fail,
-            "cond_ok": cond_ok,
-            "cond_eval": cond_eval,
-            "gate_eval": gate_eval,
-            "egg_note": egg_note,
-            "gate": quest.get("gate"),
-            "acq_dialogue": quest.get("acq_dialogue"),
-            "acq_flows": quest.get("acq_flows") or [],
-            "objectives": quest.get("objectives") or [],
-            "realm_ids": realm_ids, "realm_min_need": min_realm_need,
-            "space_closed": space_closed,
-            "npc_retired": bool(giver_id and giver_id in retired),
-            "unreachable": bool(reasons),
-            "unreachable_text": "；".join(reasons),
-            "accepted": bool(item),
-            "accept_time": _int(item.get("acceptTime")),
-            "state": code,
-            "state_name": states.get(str(code)) or "未知状态",
-            "done": code in DONE_STATES,
-            "doing": code in DOING_STATES,
-            "same_name": quest.get("same_name") or [],
-            "legacy_entry": bool(quest.get("legacy_entry")),
-        })
-
+def _scan_place_and_phase_helpers(meta_obj, phases, realms, rows):
     by_id = {row["id"]: row for row in rows}
     # 多个剧情入口汇到同一环时，优先接在实际走过的那条分支后面。
     for row in rows:
@@ -618,6 +447,10 @@ def scan(obj, meta_obj, state=None):
                 or _realm_text(value))
 
     quest_index = meta_obj.get("quest_index") or {}
+    return by_id, phase_order, layer_phase, _current_phase, _gate_phase, quest_index
+
+
+def _scan_mark_legacy_and_branches(_current_phase, _gate_phase, by_id, favor, layer, layer_phase, npc_names, phase_order, quest_index, rows, saved, space_names):
     for row in rows:
         gate = row.get("gate") or {}
         detail = gate.get("trigger_detail") or {}
@@ -690,6 +523,8 @@ def scan(obj, meta_obj, state=None):
             if not check["ok"]:
                 cond_eval.setdefault("gaps", []).append(check["text"])
 
+
+def _scan_link_branch_siblings(by_id, meta_obj, rows):
     siblings = {}
     for ids in (meta_obj.get("flow_accepts") or {}).values():
         ids = [_int(value) for value in ids]
@@ -785,62 +620,9 @@ def scan(obj, meta_obj, state=None):
                 break
 
     # 剧情线信息（章节/线名）：同名任务与前置按钮要标清“哪一个”，不能只给任务名。
-    quest_index = meta_obj.get("quest_index") or {}
-    line_of, chapter_of = {}, {}
-    for line in (meta_obj.get("storylines") or []):
-        for qid in line.get("quests") or []:
-            line_of[_int(qid)] = line.get("name") or ""
-            chapter_of[_int(qid)] = line.get("chapter") or ""
-    name_ids = {}
-    for row in rows:
-        if row["name"]:
-            name_ids.setdefault(row["name"], []).append(row["id"])
-    dup_names = {name: ids for name, ids in name_ids.items() if len(ids) > 1}
 
-    def _ref_label(name, qid):
-        """同名任务只写名字会认错，后面补章节：完成「小蝶所托」（炼气）后出现。"""
-        qid = _int(qid)
-        chapter = chapter_of.get(qid) or ""
-        if name and name in dup_names and chapter:
-            return "「%s」（%s）" % (name, chapter)
-        return "「%s」" % (name or "前置任务")
 
-    for row in rows:
-        dep_names = []
-
-        def _add_dep(qid):
-            qid = _int(qid)
-            info = quest_index.get(str(qid)) or {}
-            gr = by_id.get(qid)
-            nm = (gr or {}).get("name") or info.get("name")
-            if not nm:
-                return
-            tname = (gr or {}).get("type_name") or info.get("type_name") or ""
-            label_txt = "「%s」%s" % (nm, ("（%s）" % tname) if tname and tname != "支线" else "")
-            if label_txt not in dep_names:
-                dep_names.append(label_txt)
-
-        for gid in ((row.get("gate") or {}).get("quests") or []):
-            qid = _int(gid)
-            gr = by_id.get(qid)
-            if gr is not None:
-                if not gr.get("done") and gr.get("status_key") != "missed":
-                    _add_dep(qid)
-            elif _int((saved.get(qid) or {}).get("state"), 0) not in DONE_STATES:
-                _add_dep(qid)
-        ext_prev = _int(row.get("prev_external"))
-        if ext_prev and _int((saved.get(ext_prev) or {}).get("state"), 0) not in DONE_STATES:
-            _add_dep(ext_prev)
-        ce = row.get("cond_eval") or {}
-        if ce.get("logic") != "满足其一":
-            for check in ce.get("checks") or []:
-                if (check.get("kind") == "quest_done" and check.get("ok") is False
-                        and not check.get("neg") and _int(check.get("quest")) != row["id"]):
-                    qid = _int(check.get("quest"))
-                    if qid and _int((saved.get(qid) or {}).get("state"), 0) not in DONE_STATES:
-                        _add_dep(qid)
-        row["dep_unmet"] = dep_names
-
+def _scan_quest_lines_and_relations(_ref_label, by_id, dup_names, npc_homes, rows):
     for row in rows:
         exclusive_failed = any(check.get("kind") == "quest_none" and check.get("ok") is False
                                for check in ((row.get("cond_eval") or {}).get("checks") or []))
@@ -1043,32 +825,8 @@ def scan(obj, meta_obj, state=None):
                 trigger_line = trigger_line.replace(old, _ref_label(other["name"], qid), 1)
         row["trigger_line"] = trigger_line
 
-    # 同名任务：把“另一个同名任务是什么状态、在哪条线”一并给前端，页面才讲得清。
-    for row in rows:
-        ids = row.get("same_name") or []
-        if not ids:
-            continue
-        info = []
-        for qid in ids:
-            other = by_id.get(_int(qid))
-            if not other:
-                continue
-            info.append({
-                "id": other["id"],
-                "name": other["name"],
-                "chapter": chapter_of.get(other["id"]) or "",
-                "line": line_of.get(other["id"]) or "",
-                "region": ((other.get("location") or {}).get("region") or ""),
-                "giver": (other.get("giver") or {}).get("name") or "",
-                "status_label": other["status_label"],
-                "status_key": other["status_key"],
-                "done": other["done"],
-            })
-        if info:
-            row["ambiguous"] = True
-            row["same_name_info"] = info
 
-    # 怎么触发 + 前置任务：让玩家不只知道“要完成 XXX”，还知道 XXX 是什么、在哪、能不能点过去。
+def _scan_prereq_and_artifacts(by_id, chapter_of, ctx, line_of, meta_obj, npc_homes, quest_index, rows):
     artifacts = meta_obj.get("artifacts") or {}
     ext_prereq_meta = meta_obj.get("external_prereqs") or {}
 
@@ -1190,30 +948,10 @@ def scan(obj, meta_obj, state=None):
                     seen.add(qid)
                     refs.append(ref)
         row["prereq"] = refs
+    return artifacts
 
-    # 系统内部任务（境界馈赠发奖载体、四法宝成契跟踪器）：不占普通支线列表/剧情线/完成率分母，
-    # 但境界馈赠本身对玩家有“去主城领破境馈赠”的实用价值，给出明确领取状态与原文说明。
-    for row in rows:
-        nm = row.get("name") or ""
-        is_gift = bool(row.get("hidden")) and nm.startswith("境界馈赠·")
-        is_tracker = bool(row.get("hidden")) and nm.endswith("成契") and not row.get("acq_option")
-        artifact_hint = (artifacts.get("internal") or {}).get(str(row["id"]))
-        row["system_internal"] = bool(is_gift or is_tracker or artifact_hint)
-        if artifact_hint:
-            row["status_hint"] = artifact_hint
-        if is_gift:
-            gl = _int(row.get("gate_layer"))
-            cur_phase = layer_phase.get(str(_int(layer))) or ""
-            ready_gift = bool(gl and phase_order.get(cur_phase, -1)
-                              >= phase_order.get(str(gl), 10 ** 6))
-            row["custom_status"] = "已领取" if row["done"] else ("可前往主城领取" if ready_gift else "未达领取境界")
-            if row["done"]:
-                row["status_hint"] = "该阶段破境馈赠已领取"
-            elif ready_gift:
-                row["status_hint"] = "已到领取条件：" + (row.get("desc") or "前往任意一座主城领取破境馈赠")
-            else:
-                row["status_hint"] = "规则：" + (row.get("desc") or "达到该境界后前往任意一座主城领取破境馈赠")
 
+def _scan_storylines(artifacts, by_id, ctx, meta_obj, rows):
     retry_prefix, accept_prefix = "jiedan_sect_invite_retry_", "jiedan_sect_invitation_"
     prepared_lines = []
     for src in (meta_obj.get("storylines") or _fallback_storylines(rows)):
@@ -1351,6 +1089,292 @@ def scan(obj, meta_obj, state=None):
             "next": next_node["id"] if next_node else 0,
             "doing": sum(1 for node in nodes if node["status_key"] == "doing"),
         })
+    return storylines
+
+
+def scan(obj, meta_obj, state=None):
+    player = obj.get("playerModel") or {}
+    component = player.get("questComponent") or {}
+    saved = component.get("quests") or {}
+    saved = {_int(key): value for key, value in saved.items() if isinstance(value, dict)}
+    states = meta_obj.get("states") or {}
+    realms = meta_obj.get("realms") or {}
+    layer = (player.get("combat") or {}).get("cultivate_layer_id")
+    player_realm = _realm_for_layer(meta_obj.get("phases") or {}, layer)
+
+    retired, npc_places = set(), {}
+    favor, npc_realms = {}, {}
+    phases = meta_obj.get("phases") or {}
+    spaces = obj.get("spaces") or {}
+    space_names = meta_obj.get("space_names") or {}
+    npc_homes = meta_obj.get("npc_homes") or {}
+    npc_names = meta_obj.get("npc_names") or {}
+    for record in (obj.get("npcs") or {}).values():
+        if not isinstance(record, dict):
+            continue
+        npc_id = _int(record.get("npcCfgId"))
+        favor[npc_id] = _int(record.get("intimacy"))
+        cultivation = record.get("cultivation_state") or {}
+        if cultivation.get("cultivate_layer_id") is not None:
+            npc_realms[npc_id] = _realm_for_layer(phases, cultivation.get("cultivate_layer_id"))
+        if _int(record.get("worldStatus")) == 2:
+            retired.add(npc_id)
+        space_uuid = record.get("currentSpaceUuid") or ""
+        space = spaces.get(space_uuid) or {}
+        if space.get("spaceId"):
+            npc_places[npc_id] = _int(space.get("spaceId"))
+    behavior = player.get("behavior_value") or {}
+    city_rep = behavior.get("city_reputes") or {}
+    sect_rep = behavior.get("sect_reputes") or {}
+    ctx = {
+        "favor": favor, "city_rep": city_rep,
+        "sect_rep": max([_int(v) for v in sect_rep.values()] or [0]),
+        "player_realm": player_realm, "layer": _int(layer),
+        "money": _money(player, meta_obj),
+        "quests": {quest_id: _int((value or {}).get("state"), 0)
+                   for quest_id, value in saved.items()},
+        "attr_exp": player.get("interact_attributes") or {},
+        "attr_levels": meta_obj.get("attr_levels") or {},
+        "attr_level_realms": meta_obj.get("attr_level_realms") or {},
+        "sect_id": _int(player.get("current_sect_id")),
+        "sig_artifact_id": _int((player.get("signature_artifact") or {}).get("signature_artifact_id")),
+        "sect_names": meta_obj.get("sect_names") or {},
+        "npc_realms": npc_realms,
+        "phases": phases, "layer_phase": meta_obj.get("layer_phase") or {},
+        "phase_names": meta_obj.get("phase_names") or {},
+        "phase_order": meta_obj.get("phase_order") or {},
+        "realms": realms,
+    }
+    egg_notes = meta_obj.get("egg_notes") or []
+
+    rows = []
+    for quest in meta_obj.get("quests") or []:
+        quest_id = _int(quest.get("id"))
+        item = saved.get(quest_id) or {}
+        code = _int(item.get("state"), 0)
+        realm_ids = [_int(value) for value in (quest.get("realm_ids") or []) if _int(value)]
+        giver = quest.get("giver") or {}
+        giver_id = _int(giver.get("id"))
+        location = quest.get("location") or {}
+        cond = quest.get("acq_cond") or None
+        cond_ok, cond_fail = None, ""
+        cond_eval = None
+        if cond:
+            cond_eval = _eval_tree(cond.get("tree"), ctx)
+            cond_ok = cond_eval["ok"]
+            cond_fail = "；".join(cond_eval["gaps"])
+        gate_eval = []
+        for gate in (quest.get("option_gates") or []):
+            ev = _eval_gate(gate, ctx)
+            gate_eval.append({
+                "dialogue": _int(gate.get("dialogue")),
+                "sub": _int(gate.get("sub")),
+                "option": gate.get("option") or "",
+                "text": gate.get("text") or "",
+                "hint": gate.get("hint") or "",
+                "hint_missing": bool(gate.get("hint_missing")),
+                "context": gate.get("context") or {},
+                "eval": ev,
+            })
+        reasons = []
+        # realm_id_list 是适用境界列表，不等于“不在列表就已错过”：
+        # 玩家境界低于列表最低境界时属于「条件不足（尚未达到开启境界）」，绝不判永久错过；
+        # 高于列表时也不凭空推断失效，交给正常触发/接取条件判定。
+        min_realm_need = 0
+        if realm_ids and player_realm and player_realm < min(realm_ids):
+            min_realm_need = min(realm_ids)
+            realm_gap = "境界达到「%s」（当前 %s）" % (
+                realms.get(str(min_realm_need)) or "未识别境界",
+                realms.get(str(player_realm)) or "当前境界")
+            cond_fail = (realm_gap + "；" + cond_fail) if cond_fail else realm_gap
+            if cond_ok is None:
+                cond_ok = False
+        if giver_id and giver_id in retired:
+            reasons.append("委托人%s已退隐" % (giver.get("name") or ""))
+        space_closed = bool(location.get("realm") and player_realm
+                            and player_realm > _int(location.get("realm")))
+        egg_note = next((note for note in egg_notes
+                         if _int(note.get("quest")) == quest_id
+                         or quest_id in [_int(v) for v in note.get("to") or []]), None)
+        rows.append({
+            "id": quest_id,
+            "name": quest.get("name") or "未命名支线",
+            "group": quest.get("group") or "",
+            "desc": quest.get("desc") or "",
+            "hidden": bool(quest.get("hidden")),
+            "prev_external": _int(quest.get("prev_external")),
+            "type_name": quest.get("type_name") or "支线",
+            "acq_source": _int(quest.get("acq_source")),
+            "acq_option": quest.get("acq_option") or "",
+            "retry_of": _int(quest.get("retry_of")),
+            "retry_ids": quest.get("retry_ids") or [],
+            "one_off": bool(quest.get("one_off")),
+            "branch": bool(quest.get("branch")),
+            "branch_key": quest.get("branch_key") or "",
+            "branch_with": quest.get("branch_with") or [],
+            "chain_id": quest.get("chain_id") or "",
+            "chain_name": quest.get("chain_name") or "",
+            "chain_index": _int(quest.get("chain_index")),
+            "rewards": quest.get("rewards") or [],
+            "reward_stone": _int(quest.get("reward_stone")),
+            "location": quest.get("location"),
+            "spot": quest.get("spot") or "",
+            "giver": quest.get("giver"),
+            "giver_place": space_names.get(str(npc_places.get(giver_id) or ""), ""),
+            "place_text": ((location or {}).get("name")
+                           or space_names.get(str(npc_places.get(giver_id) or ""), "")
+                           or ("常驻%s" % npc_homes[str(giver_id)]
+                               if giver_id and npc_homes.get(str(giver_id)) else "")),
+            "prev": _int(quest.get("prev")),
+            "next": quest.get("next") or [],
+            "branch_of": _int(quest.get("acq_branch_of")),
+            "branch_siblings": quest.get("acq_branch_siblings") or [],
+            "prev_options": quest.get("prev_options") or [],
+            "acq_cond": cond,
+            "acq_readable": (cond or {}).get("readable") or "",
+            "option_gates": quest.get("option_gates") or [],
+            "trigger_detail": quest.get("trigger_detail"),
+            "trigger_text": quest.get("trigger_text") or "",
+            "trigger_label": (quest.get("trigger_detail") or {}).get("label") or "",
+            "cond_text": (cond or {}).get("text") or "",
+            "cond_fail_text": cond_fail,
+            "cond_ok": cond_ok,
+            "cond_eval": cond_eval,
+            "gate_eval": gate_eval,
+            "egg_note": egg_note,
+            "gate": quest.get("gate"),
+            "acq_dialogue": quest.get("acq_dialogue"),
+            "acq_flows": quest.get("acq_flows") or [],
+            "objectives": quest.get("objectives") or [],
+            "realm_ids": realm_ids, "realm_min_need": min_realm_need,
+            "space_closed": space_closed,
+            "npc_retired": bool(giver_id and giver_id in retired),
+            "unreachable": bool(reasons),
+            "unreachable_text": "；".join(reasons),
+            "accepted": bool(item),
+            "accept_time": _int(item.get("acceptTime")),
+            "state": code,
+            "state_name": states.get(str(code)) or "未知状态",
+            "done": code in DONE_STATES,
+            "doing": code in DOING_STATES,
+            "same_name": quest.get("same_name") or [],
+            "legacy_entry": bool(quest.get("legacy_entry")),
+        })
+
+    by_id, phase_order, layer_phase, _current_phase, _gate_phase, quest_index = _scan_place_and_phase_helpers(meta_obj, phases, realms, rows)
+    _scan_mark_legacy_and_branches(_current_phase, _gate_phase, by_id, favor, layer, layer_phase, npc_names, phase_order, quest_index, rows, saved, space_names)
+
+    _scan_link_branch_siblings(by_id, meta_obj, rows)
+    quest_index = meta_obj.get("quest_index") or {}
+    line_of, chapter_of = {}, {}
+    for line in (meta_obj.get("storylines") or []):
+        for qid in line.get("quests") or []:
+            line_of[_int(qid)] = line.get("name") or ""
+            chapter_of[_int(qid)] = line.get("chapter") or ""
+    name_ids = {}
+    for row in rows:
+        if row["name"]:
+            name_ids.setdefault(row["name"], []).append(row["id"])
+    dup_names = {name: ids for name, ids in name_ids.items() if len(ids) > 1}
+
+    def _ref_label(name, qid):
+        """同名任务只写名字会认错，后面补章节：完成「小蝶所托」（炼气）后出现。"""
+        qid = _int(qid)
+        chapter = chapter_of.get(qid) or ""
+        if name and name in dup_names and chapter:
+            return "「%s」（%s）" % (name, chapter)
+        return "「%s」" % (name or "前置任务")
+
+    for row in rows:
+        dep_names = []
+
+        def _add_dep(qid):
+            qid = _int(qid)
+            info = quest_index.get(str(qid)) or {}
+            gr = by_id.get(qid)
+            nm = (gr or {}).get("name") or info.get("name")
+            if not nm:
+                return
+            tname = (gr or {}).get("type_name") or info.get("type_name") or ""
+            label_txt = "「%s」%s" % (nm, ("（%s）" % tname) if tname and tname != "支线" else "")
+            if label_txt not in dep_names:
+                dep_names.append(label_txt)
+
+        for gid in ((row.get("gate") or {}).get("quests") or []):
+            qid = _int(gid)
+            gr = by_id.get(qid)
+            if gr is not None:
+                if not gr.get("done") and gr.get("status_key") != "missed":
+                    _add_dep(qid)
+            elif _int((saved.get(qid) or {}).get("state"), 0) not in DONE_STATES:
+                _add_dep(qid)
+        ext_prev = _int(row.get("prev_external"))
+        if ext_prev and _int((saved.get(ext_prev) or {}).get("state"), 0) not in DONE_STATES:
+            _add_dep(ext_prev)
+        ce = row.get("cond_eval") or {}
+        if ce.get("logic") != "满足其一":
+            for check in ce.get("checks") or []:
+                if (check.get("kind") == "quest_done" and check.get("ok") is False
+                        and not check.get("neg") and _int(check.get("quest")) != row["id"]):
+                    qid = _int(check.get("quest"))
+                    if qid and _int((saved.get(qid) or {}).get("state"), 0) not in DONE_STATES:
+                        _add_dep(qid)
+        row["dep_unmet"] = dep_names
+
+    _scan_quest_lines_and_relations(_ref_label, by_id, dup_names, npc_homes, rows)
+
+    # 同名任务：把“另一个同名任务是什么状态、在哪条线”一并给前端，页面才讲得清。
+    for row in rows:
+        ids = row.get("same_name") or []
+        if not ids:
+            continue
+        info = []
+        for qid in ids:
+            other = by_id.get(_int(qid))
+            if not other:
+                continue
+            info.append({
+                "id": other["id"],
+                "name": other["name"],
+                "chapter": chapter_of.get(other["id"]) or "",
+                "line": line_of.get(other["id"]) or "",
+                "region": ((other.get("location") or {}).get("region") or ""),
+                "giver": (other.get("giver") or {}).get("name") or "",
+                "status_label": other["status_label"],
+                "status_key": other["status_key"],
+                "done": other["done"],
+            })
+        if info:
+            row["ambiguous"] = True
+            row["same_name_info"] = info
+
+    # 怎么触发 + 前置任务：让玩家不只知道“要完成 XXX”，还知道 XXX 是什么、在哪、能不能点过去。
+    artifacts = _scan_prereq_and_artifacts(by_id, chapter_of, ctx, line_of, meta_obj, npc_homes, quest_index, rows)
+
+    # 系统内部任务（境界馈赠发奖载体、四法宝成契跟踪器）：不占普通支线列表/剧情线/完成率分母，
+    # 但境界馈赠本身对玩家有“去主城领破境馈赠”的实用价值，给出明确领取状态与原文说明。
+    for row in rows:
+        nm = row.get("name") or ""
+        is_gift = bool(row.get("hidden")) and nm.startswith("境界馈赠·")
+        is_tracker = bool(row.get("hidden")) and nm.endswith("成契") and not row.get("acq_option")
+        artifact_hint = (artifacts.get("internal") or {}).get(str(row["id"]))
+        row["system_internal"] = bool(is_gift or is_tracker or artifact_hint)
+        if artifact_hint:
+            row["status_hint"] = artifact_hint
+        if is_gift:
+            gl = _int(row.get("gate_layer"))
+            cur_phase = layer_phase.get(str(_int(layer))) or ""
+            ready_gift = bool(gl and phase_order.get(cur_phase, -1)
+                              >= phase_order.get(str(gl), 10 ** 6))
+            row["custom_status"] = "已领取" if row["done"] else ("可前往主城领取" if ready_gift else "未达领取境界")
+            if row["done"]:
+                row["status_hint"] = "该阶段破境馈赠已领取"
+            elif ready_gift:
+                row["status_hint"] = "已到领取条件：" + (row.get("desc") or "前往任意一座主城领取破境馈赠")
+            else:
+                row["status_hint"] = "规则：" + (row.get("desc") or "达到该境界后前往任意一座主城领取破境馈赠")
+
+    storylines = _scan_storylines(artifacts, by_id, ctx, meta_obj, rows)
 
     vis = [r for r in rows if not r.get("system_internal")]
     reward_rows = [r for r in vis if r["rewards"]]
@@ -1386,7 +1410,7 @@ def scan(obj, meta_obj, state=None):
         "player_realm": player_realm,
         "player_realm_name": realms.get(str(player_realm)) or "",
     }
-    from .delivery import with_inventory
+    from app.game_data.delivery import with_inventory
     deliveries = with_inventory(meta_obj.get("deliveries", {}), player)
     for delivery in deliveries.values():
         qid = delivery["id"]

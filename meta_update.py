@@ -605,8 +605,9 @@ def load_metadata(game_dir, builtin_dir, modules=("bedroom", "talent"), cache_di
         if migrated:
             try:
                 _atomic_json(_module_cache_path(cache_dir, module), entry)
-            except Exception:
-                pass
+            except Exception as e:
+                report["warnings"].append("%s 旧缓存迁移写入失败：%s" % (
+                    _module_label(module, specs.get(module)), e))
         data = entry.get("data")
         if inspection and data is not None and entry.get("fingerprint") == inspection["fingerprint"]:
             result[module] = data
@@ -656,8 +657,8 @@ def load_metadata(game_dir, builtin_dir, modules=("bedroom", "talent"), cache_di
                             for module, message in errors.items()},
                 "time": int(time.time()),
             })
-        except Exception:
-            pass
+        except Exception as e:
+            report["warnings"].append("配置状态缓存写入失败：%s" % e)
     for module in unresolved:
         entry = failed_modules.get(module)
         if entry and entry.get("schema") == _module_schema(module, specs.get(module)):

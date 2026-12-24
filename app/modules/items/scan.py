@@ -3,7 +3,7 @@
 import math
 
 from app.game_data.calendar import day_index
-from app.game_data.inventory import bag_slots, item_id
+from app.game_data.inventory import bag_records as _bag_records, bag_items, bag_slots, item_id
 
 
 def _as_int(value, default=0):
@@ -36,32 +36,8 @@ def _pct_from_fraction(frac):
     return max(0, min(100, int(math.floor(_clamp01(frac) * 100.0 + 0.5))))
 
 
-def _bag_records(bag):
-    """逐条读取背包条目，保留 purpose / 装备标记（偷、索要、赠礼各自按 ISIL 口径过滤）。"""
-    entries = bag.get("items") if isinstance(bag, dict) else bag
-    keyed = isinstance(entries, dict)
-    result = []
-    for key, entry in bag_slots(entries):
-        if isinstance(entry, dict):
-            iid = _as_int(item_id(entry, key if keyed else None), 0)
-            raw_count = entry.get("count") if "count" in entry else entry.get("num", 1)
-            count = _as_int(raw_count, 1)
-            raw_purpose = entry.get("purpose", entry.get("Purpose"))
-            purpose = _as_int(raw_purpose) if raw_purpose is not None else None
-            equipped = entry.get("is_equipped", entry.get("isEquipped", entry.get("IsEquipped", False)))
-            result.append({"iid": iid, "count": count, "purpose": purpose,
-                           "equipped": bool(equipped)})
-        elif key is not None:
-            # 兼容 [编号, 数量] 二元组列表；列表下标不充当编号（key 来自 entry[0]）。
-            iid = _as_int(key, 0)
-            result.append({"iid": iid, "count": _as_int(entry, 0),
-                           "purpose": None, "equipped": False})
-    return result
 
 
-def bag_items(bag):
-    """列表中的键为槽位，字典中的键可以作为物品编号；返回 [[物品id, 数量]]。"""
-    return [[r["iid"], r["count"]] for r in _bag_records(bag) if r["iid"] > 0]
 
 
 def _gift_bucket(layer, limits):
@@ -574,7 +550,7 @@ def scan(obj, meta_obj, state=None):
     rows = scan_items(obj, meta_obj)
     if isinstance(state, dict):
         player = obj.get("playerModel") if isinstance(obj, dict) else None
-        from app.modules.quest.scan import DONE_STATES, DOING_STATES
+        from app.game_data.records import DONE_STATES, DOING_STATES
         states = (_quest_states(player) or {}) if isinstance(player, dict) else {}
         state["finished"] = {k for k, status in states.items() if status in DONE_STATES}
         state["active"] = {k for k, status in states.items() if status in DOING_STATES}

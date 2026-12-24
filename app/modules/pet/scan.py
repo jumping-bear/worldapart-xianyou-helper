@@ -463,25 +463,8 @@ def summary(module):
         _as_int(ov.get("deployed_count")), _as_int(ov.get("slots_total")))
 
 
-def scan(obj, meta, state=None):
-    obj = obj if isinstance(obj, dict) else {}
-    meta = meta if isinstance(meta, dict) else {}
-    player = obj.get("playerModel") if isinstance(obj.get("playerModel"), dict) else {}
-    spaces_sv = obj.get("spaces") if isinstance(obj.get("spaces"), dict) else {}
-    npcs_sv = obj.get("npcs") if isinstance(obj.get("npcs"), dict) else {}
-    gt = obj.get("currentGameTime") if isinstance(obj.get("currentGameTime"), dict) else {}
-    abs_month = _abs_month(gt)
-    year, month, day = _as_int(gt.get("year")), _as_int(gt.get("month")), _as_int(gt.get("day"))
-
-    # 背包（玩家）
-    bag_counts = _bag_counts(player.get("bag"))
-    constants = meta.get("constants") or {}
-    common_contract_item = _as_int(constants.get("common_contract_item"))
-    touch_gain = _as_int(constants.get("touch_gain"))
-    touch_months = _as_int(constants.get("touch_months"))
-
+def _collect_talent_perks(meta, talent_state):
     # 御兽已学天赋节点 → PetPerks
-    talent_state = player.get("talent_path") if isinstance(player.get("talent_path"), dict) else {}
     learned_raw = talent_state.get("talent_path_learned_nodes") or []
     learned = set(_as_int(x) for x in learned_raw if _as_int(x) > 0)
     perks = {k: 0 for k in _PERK_VALUE_KINDS}
@@ -514,81 +497,19 @@ def scan(obj, meta, state=None):
             elif kind == "dispatch_evo_bonus":
                 perks["dispatch_evo_bonus"] = True
 
-    # 任务状态表（含解锁任务）
-    qc = player.get("questComponent") if isinstance(player.get("questComponent"), dict) else {}
-    quests_sv = qc.get("quests") if isinstance(qc.get("quests"), dict) else {}
-    battle_pets = player.get("battle_pets") if isinstance(player.get("battle_pets"), dict) else {}
-    owned_raw = battle_pets.get("pets") if isinstance(battle_pets.get("pets"), list) else []
-    owned_map = {}
-    for p in owned_raw:
-        if isinstance(p, dict):
-            nid = _as_int(p.get("npc"))
-            if nid > 0:
-                owned_map[nid] = p
+    return learned, perks, talent_nodes_meta
 
-    unlock_q_meta = meta.get("unlock_quest") or {}
-    unlock_qid = _as_int(unlock_q_meta.get("id"))
-    unlock_q_state, _ = _quest_state_label(unlock_qid, quests_sv) if unlock_qid else ("", False)
-    # IsBattlePetUnlocked: OwnedPets.Count > 0 或 解锁任务 state == 3
-    feature_unlocked = bool(len(owned_map) > 0 or unlock_q_state == "已完成")
 
-    # 随行槽位：GetTeamSlots(perks) = Math.Max(0, BATTLE_PET_DEPLOY_LIMIT) + DeploymentSlots，再截断 SavedTeam 长度
-    base_slots = max(0, _as_int(constants.get("deploy_limit"), 3))
-    slots_total = max(0, base_slots + perks["deploy_slots"])
-    team_raw = battle_pets.get("team") if isinstance(battle_pets.get("team"), list) else []
-    team_ids = []
-    for v in team_raw[:slots_total]:
-        tid = _as_int(v)
-        if tid > 0 and tid in owned_map and tid not in team_ids:
-            team_ids.append(tid)
-    deployed_set = set(team_ids)
-
-    # NPC 存档按 npcCfgId 建索引（同一配置多条时优先非 worldStatus==2 的记录）
-    npc_by_cfg = {}
-    iterable_npcs = list(npcs_sv.values())
-    for rec in iterable_npcs:
-        if not isinstance(rec, dict):
-            continue
-        cfg_id = _as_int(rec.get("npcCfgId"))
-        if cfg_id <= 0:
-            continue
-        prev = npc_by_cfg.get(cfg_id)
-        if prev is None or (_as_int(prev.get("worldStatus")) == 2 and _as_int(rec.get("worldStatus")) != 2):
-            npc_by_cfg[cfg_id] = rec
-
-    space_meta = meta.get("spaces") or {}
-
-    def _space_label_of(rec):
-        if not isinstance(rec, dict):
-            return ""
-        uuid = rec.get("currentSpaceUuid")
-        sp = spaces_sv.get(uuid) if uuid else None
-        sid = _as_int(sp.get("spaceId")) if isinstance(sp, dict) else 0
-        if sid and str(sid) in space_meta:
-            return space_meta[str(sid)].get("label") or ""
-        return ""
-
-    # 信物持有者实时查询：按存档每条物品的 purpose 区分「货架/交易(0/1/2)」「可索要(3)」「可偷」
-    # 依据：NpcBagModel.IsTradeVisibleItem（purpose<=1 或 ==2）、IsDemandItem（purpose==3）。
+def _collect_contract_acquisition(meta, npc_by_cfg, space_label_of, ctx):
+    common_contract_item = ctx["common_contract_item"]
+    spirit_stone_id = ctx["spirit_stone_id"]
+    initial_max_int = ctx["initial_max_int"]
+    demand_action_id = ctx["demand_action_id"]
+    demand_use_limit = ctx["demand_use_limit"]
+    cycle_key_now = ctx["cycle_key_now"]
+    msg_tips = ctx["msg_tips"]
+    npc_can_steal = ctx["npc_can_steal"]
     pet_ids = set(_as_int(p.get("id")) for p in (meta.get("pets") or []) if _as_int(p.get("id")) > 0)
-    spirit_stone_id = _as_int(constants.get("spirit_stone_item"))
-    initial_max_int = _as_int(constants.get("initial_max_intimacy"))
-    demand_meta_cfg = meta.get("demand") or {}
-    action_cfg = demand_meta_cfg.get("action") or {}
-    demand_action_id = _as_int(action_cfg.get("action_id"))
-    demand_use_limit = _as_int(action_cfg.get("use_limit"))
-    cycle_key_now = _cycle_key_for_action(
-        meta, _as_int(action_cfg.get("cycle_type")),
-        _as_int(action_cfg.get("cycle_value")), abs_month)
-    msg_tips = meta.get("msg_tips") or {}
-    npc_can_steal = meta.get("npc_can_steal") or {}
-    player_layer_id = _as_int((player.get("combat") or {}).get("cultivate_layer_id"))
-    player_ctx = {
-        "layer_id": player_layer_id,
-        "learned": learned,
-        "include_npc_channels": True,
-    }
-
     contract_items_needed = set()
     for p in (meta.get("pets") or []):
         cid = _as_int(p.get("contract_item"))
@@ -606,7 +527,7 @@ def scan(obj, meta, state=None):
                 continue
             bag = rec.get("bag") if isinstance(rec.get("bag"), dict) else {}
             entries = bag.get("items")
-            where = _space_label_of(rec)
+            where = space_label_of(rec)
             npc_name = (meta.get("npc_names") or {}).get(str(cfg_id)) or "未识别角色"
             npc_totals = {}
             can_steal_npc = bool(npc_can_steal.get(str(cfg_id)))
@@ -671,32 +592,35 @@ def scan(obj, meta, state=None):
                 "steal": sorted(steal_acc[cid].values(), key=lambda x: x["name"] or ""),
             }
 
-    # 当前培养最高开放等阶（未开放化形时最高 < evolved_rank；开放后取 max_stage_rank）
-    evolved_rank = _as_int(meta.get("evolved_rank"), 3)
-    nascent_unlocked = bool(meta.get("nascent_unlocked"))
-    stage_rank_nums = sorted(set(
-        _as_int(k) for p in (meta.get("pets") or []) for k in (p.get("stages") or {}) if _as_int(k) >= 0
-    ))
-    max_stage_rank = _as_int(meta.get("max_stage_rank"), max(stage_rank_nums) if stage_rank_nums else 0)
-    below_evolved = [r for r in stage_rank_nums if r < evolved_rank]
-    max_open_rank = (max_stage_rank if max_stage_rank > 0 else evolved_rank) if nascent_unlocked else (
-        max(below_evolved) if below_evolved else 0)
+    return acq_pre_by_item
 
-    bond_mem = player.get("memoria") if isinstance(player.get("memoria"), dict) else {}
-    pets_meta_list = [p for p in (meta.get("pets") or []) if isinstance(p, dict)]
-    rank_names = {str(k): (v.get("name") or "") for k, v in (meta.get("ranks") or {}).items() if isinstance(v, dict)}
 
-    states = {}
-    all_list = []
-    owned_list = []
-    pending_choices = []
-    ready_breakthroughs = []
-    touch_ready_list = []
-
-    for pet_cfg in pets_meta_list:
+def _build_pet_state(pet_cfg, ctx):
+        meta = ctx["meta"]
+        bag_counts = ctx["bag_counts"]
+        perks = ctx["perks"]
+        owned_map = ctx["owned_map"]
+        max_open_rank = ctx["max_open_rank"]
+        npc_by_cfg = ctx["npc_by_cfg"]
+        battle_pets = ctx["battle_pets"]
+        abs_month = ctx["abs_month"]
+        feature_unlocked = ctx["feature_unlocked"]
+        touch_months = ctx["touch_months"]
+        touch_gain = ctx["touch_gain"]
+        quests_sv = ctx["quests_sv"]
+        bond_mem = ctx["bond_mem"]
+        acq_pre_by_item = ctx["acq_pre_by_item"]
+        player_ctx = ctx["player_ctx"]
+        rank_names = ctx["rank_names"]
+        max_stage_rank = ctx["max_stage_rank"]
+        nascent_unlocked = ctx["nascent_unlocked"]
+        evolved_rank = ctx["evolved_rank"]
+        space_label_of = ctx["space_label_of"]
+        common_contract_item = ctx["common_contract_item"]
+        deployed_set = ctx["deployed_set"]
         nid = _as_int(pet_cfg.get("id"))
         if not nid:
-            continue
+            return None
         name = pet_cfg.get("name") or "未识别灵宠"
         initial_rank = _as_int(pet_cfg.get("initial_rank"))
         grade = _as_int(pet_cfg.get("grade"))
@@ -732,7 +656,7 @@ def scan(obj, meta, state=None):
         gone = bool(npc_rec and world_status == 2)
         present = bool(npc_rec and world_status == 0)
         not_activated = bool(npc_rec and world_status == 1)
-        cur_loc = _space_label_of(npc_rec)
+        cur_loc = space_label_of(npc_rec)
         init_locs = pet_cfg.get("init_spaces") or []
         location = cur_loc or (init_locs[0] if init_locs else "")
         intimacy = _as_int(npc_rec.get("intimacy"), None) if npc_rec and npc_rec.get("intimacy") is not None else None
@@ -883,6 +807,168 @@ def scan(obj, meta, state=None):
             "quests": quest_states,
             "memories": memories, "memory_count": mem_count, "memory_stats": mem_stats,
         }
+        return st
+
+
+def _normalize_dispatch_meta(meta):
+    out_meta = meta
+    if _as_int(meta.get("schema"), 0) < 4 and isinstance(meta.get("dispatch"), dict):
+        disp = dict(meta["dispatch"])
+        disp_rows = []
+        for dr in (meta["dispatch"].get("rows") or []):
+            if isinstance(dr, dict):
+                dr2 = dict(dr)
+                dr2["needs"] = [dict(nd, must=False) if isinstance(nd, dict) and nd.get("type") == "who"
+                                else nd for nd in (dr.get("needs") or [])]
+                disp_rows.append(dr2)
+            else:
+                disp_rows.append(dr)
+        disp["rows"] = disp_rows
+        out_meta = dict(meta, dispatch=disp)
+    return out_meta
+
+
+def scan(obj, meta, state=None):
+    obj = obj if isinstance(obj, dict) else {}
+    meta = meta if isinstance(meta, dict) else {}
+    player = obj.get("playerModel") if isinstance(obj.get("playerModel"), dict) else {}
+    spaces_sv = obj.get("spaces") if isinstance(obj.get("spaces"), dict) else {}
+    npcs_sv = obj.get("npcs") if isinstance(obj.get("npcs"), dict) else {}
+    gt = obj.get("currentGameTime") if isinstance(obj.get("currentGameTime"), dict) else {}
+    abs_month = _abs_month(gt)
+    year, month, day = _as_int(gt.get("year")), _as_int(gt.get("month")), _as_int(gt.get("day"))
+
+    # 背包（玩家）
+    bag_counts = _bag_counts(player.get("bag"))
+    constants = meta.get("constants") or {}
+    common_contract_item = _as_int(constants.get("common_contract_item"))
+    touch_gain = _as_int(constants.get("touch_gain"))
+    touch_months = _as_int(constants.get("touch_months"))
+
+    talent_state = player.get("talent_path") if isinstance(player.get("talent_path"), dict) else {}
+    learned, perks, talent_nodes_meta = _collect_talent_perks(meta, talent_state)
+    # 任务状态表（含解锁任务）
+    qc = player.get("questComponent") if isinstance(player.get("questComponent"), dict) else {}
+    quests_sv = qc.get("quests") if isinstance(qc.get("quests"), dict) else {}
+    battle_pets = player.get("battle_pets") if isinstance(player.get("battle_pets"), dict) else {}
+    owned_raw = battle_pets.get("pets") if isinstance(battle_pets.get("pets"), list) else []
+    owned_map = {}
+    for p in owned_raw:
+        if isinstance(p, dict):
+            nid = _as_int(p.get("npc"))
+            if nid > 0:
+                owned_map[nid] = p
+
+    unlock_q_meta = meta.get("unlock_quest") or {}
+    unlock_qid = _as_int(unlock_q_meta.get("id"))
+    unlock_q_state, _ = _quest_state_label(unlock_qid, quests_sv) if unlock_qid else ("", False)
+    # IsBattlePetUnlocked: OwnedPets.Count > 0 或 解锁任务 state == 3
+    feature_unlocked = bool(len(owned_map) > 0 or unlock_q_state == "已完成")
+
+    # 随行槽位：GetTeamSlots(perks) = Math.Max(0, BATTLE_PET_DEPLOY_LIMIT) + DeploymentSlots，再截断 SavedTeam 长度
+    base_slots = max(0, _as_int(constants.get("deploy_limit"), 3))
+    slots_total = max(0, base_slots + perks["deploy_slots"])
+    team_raw = battle_pets.get("team") if isinstance(battle_pets.get("team"), list) else []
+    team_ids = []
+    for v in team_raw[:slots_total]:
+        tid = _as_int(v)
+        if tid > 0 and tid in owned_map and tid not in team_ids:
+            team_ids.append(tid)
+    deployed_set = set(team_ids)
+
+    # NPC 存档按 npcCfgId 建索引（同一配置多条时优先非 worldStatus==2 的记录）
+    npc_by_cfg = {}
+    iterable_npcs = list(npcs_sv.values())
+    for rec in iterable_npcs:
+        if not isinstance(rec, dict):
+            continue
+        cfg_id = _as_int(rec.get("npcCfgId"))
+        if cfg_id <= 0:
+            continue
+        prev = npc_by_cfg.get(cfg_id)
+        if prev is None or (_as_int(prev.get("worldStatus")) == 2 and _as_int(rec.get("worldStatus")) != 2):
+            npc_by_cfg[cfg_id] = rec
+
+    space_meta = meta.get("spaces") or {}
+
+    def _space_label_of(rec):
+        if not isinstance(rec, dict):
+            return ""
+        uuid = rec.get("currentSpaceUuid")
+        sp = spaces_sv.get(uuid) if uuid else None
+        sid = _as_int(sp.get("spaceId")) if isinstance(sp, dict) else 0
+        if sid and str(sid) in space_meta:
+            return space_meta[str(sid)].get("label") or ""
+        return ""
+
+    # 信物持有者实时查询：按存档每条物品的 purpose 区分「货架/交易(0/1/2)」「可索要(3)」「可偷」
+    # 依据：NpcBagModel.IsTradeVisibleItem（purpose<=1 或 ==2）、IsDemandItem（purpose==3）。
+    pet_ids = set(_as_int(p.get("id")) for p in (meta.get("pets") or []) if _as_int(p.get("id")) > 0)
+    spirit_stone_id = _as_int(constants.get("spirit_stone_item"))
+    initial_max_int = _as_int(constants.get("initial_max_intimacy"))
+    demand_meta_cfg = meta.get("demand") or {}
+    action_cfg = demand_meta_cfg.get("action") or {}
+    demand_action_id = _as_int(action_cfg.get("action_id"))
+    demand_use_limit = _as_int(action_cfg.get("use_limit"))
+    cycle_key_now = _cycle_key_for_action(
+        meta, _as_int(action_cfg.get("cycle_type")),
+        _as_int(action_cfg.get("cycle_value")), abs_month)
+    msg_tips = meta.get("msg_tips") or {}
+    npc_can_steal = meta.get("npc_can_steal") or {}
+    player_layer_id = _as_int((player.get("combat") or {}).get("cultivate_layer_id"))
+    player_ctx = {
+        "layer_id": player_layer_id,
+        "learned": learned,
+        "include_npc_channels": True,
+    }
+
+    acq_pre_by_item = _collect_contract_acquisition(meta, npc_by_cfg, _space_label_of, {
+        "common_contract_item": common_contract_item, "spirit_stone_id": spirit_stone_id,
+        "initial_max_int": initial_max_int, "demand_action_id": demand_action_id,
+        "demand_use_limit": demand_use_limit, "cycle_key_now": cycle_key_now,
+        "msg_tips": msg_tips, "npc_can_steal": npc_can_steal,
+    })
+
+    # 当前培养最高开放等阶（未开放化形时最高 < evolved_rank；开放后取 max_stage_rank）
+    evolved_rank = _as_int(meta.get("evolved_rank"), 3)
+    nascent_unlocked = bool(meta.get("nascent_unlocked"))
+    stage_rank_nums = sorted(set(
+        _as_int(k) for p in (meta.get("pets") or []) for k in (p.get("stages") or {}) if _as_int(k) >= 0
+    ))
+    max_stage_rank = _as_int(meta.get("max_stage_rank"), max(stage_rank_nums) if stage_rank_nums else 0)
+    below_evolved = [r for r in stage_rank_nums if r < evolved_rank]
+    max_open_rank = (max_stage_rank if max_stage_rank > 0 else evolved_rank) if nascent_unlocked else (
+        max(below_evolved) if below_evolved else 0)
+
+    bond_mem = player.get("memoria") if isinstance(player.get("memoria"), dict) else {}
+    pets_meta_list = [p for p in (meta.get("pets") or []) if isinstance(p, dict)]
+    rank_names = {str(k): (v.get("name") or "") for k, v in (meta.get("ranks") or {}).items() if isinstance(v, dict)}
+
+    states = {}
+    all_list = []
+    owned_list = []
+    pending_choices = []
+    ready_breakthroughs = []
+    touch_ready_list = []
+
+    pet_ctx = {
+        "meta": meta, "bag_counts": bag_counts, "perks": perks, "owned_map": owned_map,
+        "max_open_rank": max_open_rank, "npc_by_cfg": npc_by_cfg, "battle_pets": battle_pets,
+        "abs_month": abs_month, "feature_unlocked": feature_unlocked,
+        "touch_months": touch_months, "touch_gain": touch_gain, "quests_sv": quests_sv,
+        "bond_mem": bond_mem, "acq_pre_by_item": acq_pre_by_item, "player_ctx": player_ctx,
+        "rank_names": rank_names, "max_stage_rank": max_stage_rank,
+        "nascent_unlocked": nascent_unlocked, "evolved_rank": evolved_rank,
+        "space_label_of": _space_label_of,
+        "common_contract_item": common_contract_item, "deployed_set": deployed_set,
+    }
+    for pet_cfg in pets_meta_list:
+        st = _build_pet_state(pet_cfg, pet_ctx)
+        if st is None:
+            continue
+        nid, name, owned = st["id"], st["name"], st["owned"]
+        pending_rank, next_info = st["pending_rank"], st["next"]
+        can_touch, location = st["touch"]["can"], st["location"]
         states[str(nid)] = st
         all_list.append(st)
         if owned:
@@ -924,22 +1010,7 @@ def scan(obj, meta, state=None):
         "upgrade_ready_count": len(ready_breakthroughs),
     }
 
-    # 旧内置快照（schema<4）曾把派遣 who 词条 must 写死为 True；兼容降级为 False（当前配置 needWhoMust 全 false），
-    # 新快照按 needWhoMust 配置原值，重建快照后精确到每行。
-    out_meta = meta
-    if _as_int(meta.get("schema"), 0) < 4 and isinstance(meta.get("dispatch"), dict):
-        disp = dict(meta["dispatch"])
-        disp_rows = []
-        for dr in (meta["dispatch"].get("rows") or []):
-            if isinstance(dr, dict):
-                dr2 = dict(dr)
-                dr2["needs"] = [dict(nd, must=False) if isinstance(nd, dict) and nd.get("type") == "who"
-                                else nd for nd in (dr.get("needs") or [])]
-                disp_rows.append(dr2)
-            else:
-                disp_rows.append(dr)
-        disp["rows"] = disp_rows
-        out_meta = dict(meta, dispatch=disp)
+    out_meta = _normalize_dispatch_meta(meta)
 
     return {
         "meta": out_meta,

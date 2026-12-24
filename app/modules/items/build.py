@@ -482,12 +482,12 @@ def _item_extras(items, tables):
 
 def _source_index(items, tables):
     from app import tablekit
-    from app.modules.realm.build import _drop_index, _monster_catalog, _sources
-    from app.modules.quest.delivery import delivery_index
+    from app.game_data.delivery import delivery_index
+    from app.game_data.item_sources import drop_index, monster_catalog, sources as item_sources
 
     ids = set(map(int, items))
-    teams = _monster_catalog(tables, ids, _drop_index(tables))
-    sources = _sources(tables, ids, teams)
+    teams = monster_catalog(tables, ids, drop_index(tables))
+    sources = item_sources(tables, ids, teams)
     for key, item in items.items():
         labels = []
         for row in sources.get(int(key), []):

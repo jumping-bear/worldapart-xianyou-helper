@@ -54,6 +54,14 @@ def _read_save(path):
 # 只存在进程内存里，工具重启即清空，不会读到跨版本的旧结构。
 _best_cache = {}
 
+# 非致命但应让玩家/排查者看到的降级动作（缓存读写失败等），下一次 render 汇总进 warnings。
+_DIAGNOSTICS = []
+
+
+def _note(message):
+    if message and message not in _DIAGNOSTICS:
+        _DIAGNOSTICS.append(message)
+
 
 def _file_stamp(path):
     try:
@@ -96,8 +104,8 @@ def _read_summary_cache(key, schema, meta_fp, path):
                 and list(data.get("stamp") or ()) == list(file_stamp)
                 and isinstance(data.get("rows"), list)):
             return data["rows"]
-    except Exception:
-        pass
+    except Exception as exc:
+        _note("扫描摘要缓存读取失败，本次重新扫描：%s" % exc)
     return None
 
 
@@ -114,8 +122,8 @@ def _write_summary_cache(key, schema, meta_fp, path, rows):
         with open(tmp, "w", encoding="utf-8", newline="") as fh:
             json.dump(payload, fh, ensure_ascii=False, separators=(",", ":"))
         os.replace(tmp, target)
-    except Exception:
-        pass
+    except Exception as exc:
+        _note("扫描摘要缓存写入失败，下次仍会全量扫描：%s" % exc)
 
 
 def _merge_rows_for_spec(key, spec, merge_items, meta_obj, prepared):
@@ -147,6 +155,9 @@ def render(dec, cfg):
                          "label_en": getattr(spec, "LABEL_EN", None) or getattr(spec, "LABEL", spec.KEY)}
                         for spec in specs],
                "modules": {}, "warnings": []}
+    if _DIAGNOSTICS:
+        payload["warnings"].extend(_DIAGNOSTICS)
+        del _DIAGNOSTICS[:]
     # 插件发现工坊文件不完整时会保留旧版并写这个文件，页面顶部直接提示玩家处理。
     try:
         error_path = os.path.join(str(dec), "_update_error.txt")
@@ -277,9 +288,13 @@ def render(dec, cfg):
             rows = spec.scan({}, metas[key], prepared[key])
             item = _source_payload("", 0, "", rows, report["modules"][key])
         payload["modules"][key] = spec.enrich(item, metas[key], prepared[key])
-    event_rows = ((payload["modules"].get("event") or {}).get("rows") or {})
-    if isinstance(event_rows, dict) and event_rows.get("character"):
-        payload["character"] = event_rows["character"]
+    for spec in specs:
+        profile = getattr(spec, "PROFILE", "")
+        if not profile:
+            continue
+        rows = (payload["modules"].get(spec.KEY) or {}).get("rows")
+        if isinstance(rows, dict) and rows.get(profile):
+            payload[profile] = rows[profile]
     if not files:
         payload["warnings"].append("还没有可用存档副本，请先启动游戏并等待插件导出。")
     elif errors:

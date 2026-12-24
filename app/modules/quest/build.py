@@ -11,6 +11,7 @@ from meta_update import (
 from app import tablekit
 from app import acquire
 from .delivery import delivery_index
+from app.game_data.rewards import quest_drop_items as _quest_drop_items
 
 # 层 id → 本境界内层数（29 → 筑基 9 层），避免页面上出现“第 29 层”。
 _LAYER_NUMBERS = {}
@@ -242,30 +243,6 @@ def _quest_flow_effects(flows, start):
     return rewards, items_got, intimacy
 
 
-def _quest_drop_items(drops, drop_id, depth=0):
-    out = []
-    drop = drops.get(str(_int(drop_id)))
-    if not drop or depth > 3:
-        return out
-    for variant in drop.get("variants") or []:
-        if not isinstance(variant, dict):
-            continue
-        for entry in variant.get("dropList") or []:
-            if not isinstance(entry, dict):
-                continue
-            item_id = _int(entry.get("itemId"))
-            if not item_id:
-                continue
-            low = _int(entry.get("itemCountMin"), 1)
-            high = _int(entry.get("itemCountMax"), low)
-            out.append((item_id, low, high))
-        for child in variant.get("rewardDropList") or []:
-            if not isinstance(child, dict):
-                continue
-            child_id = _int(child.get("rewardDropId"))
-            if child_id:
-                out.extend(_quest_drop_items(drops, child_id, depth + 1))
-    return out
 
 
 def _quest_highlight(value):
@@ -1295,6 +1272,707 @@ def _artifact_guide(tables, items, realms):
     return {"internal": internal, "selection": sorted(selections), "tip": "".join(guide)}
 
 
+def _quest_option_gates_and_interactions(tables, attr_names, conds, dialogue_index, exclusive, full_quest_names, interact_triggers, interaction_actions, layer_phases, npcs, quests, realms):
+    option_gates = {}
+    for row in _rows(tables.get("tbdialogue")):
+        if not isinstance(row, dict):
+            continue
+        dialogue_id, sub_id = _int(row.get("id")), _int(row.get("subId"))
+        for option in row.get("options") or []:
+            if not isinstance(option, dict):
+                continue
+            cond_id = _int(option.get("optionCondition"))
+            cond_row = conds.get(cond_id) if cond_id else None
+            if cond_id and not cond_row:
+                continue
+            calls = []
+            _quest_walk_calls(option.get("optionExpr"), calls)
+            children = [_int(args[0]) for name, args in calls
+                        if name.rsplit(".", 1)[-1] == "接取任务" and args and args[0]]
+            side_children = [child_id for child_id in children if child_id in quests]
+            if not side_children:
+                continue
+            gate_tree = None
+            if cond_row:
+                leaf = _cond_leaf(cond_row.get("condition"), npcs, full_quest_names, attr_names,
+                                  realms, side_children[0], exclusive, layer_phases)
+                gate_tree = _cond_tree(cond_row.get("condition"), npcs, full_quest_names,
+                                       attr_names, realms, side_children[0], exclusive,
+                                       layer_phases)
+                text = _clip((leaf or {}).get("text")
+                             or (gate_tree or {}).get("text") or "无额外条件", 120)
+            else:
+                # 没有条件门槛的接取选项也要保留：玩家记住的是选项原文，不是任务名。
+                leaf = {}
+                text = "无额外条件"
+            hint = _text(option.get("optionGreyText"))
+            opt_text = _text(option.get("optionText"))
+            has_condition = bool(text and text != "无额外条件")
+            gate = {"cond": cond_id, "text": text,
+                    "dialogue": dialogue_id, "sub": sub_id, "option": opt_text,
+                    "hint": hint, "hint_missing": has_condition and not bool(hint),
+                    "children": children, "leaf": leaf or {}, "tree": gate_tree,
+                    "context": _dialogue_context(
+                        dialogue_id, sub_id, dialogue_index, npcs)}
+            option_gates[(dialogue_id, sub_id, cond_id, opt_text)] = gate
+            for child_id in side_children:
+                if gate not in quests[child_id]["option_gates"]:
+                    quests[child_id]["option_gates"].append(gate)
+                target = quests[child_id]
+                # 这类支线不是“走到地点就能接”，而是某段对话里的一个选项结果；
+                # 把对话人、选项原文和条件补成触发说明，避免看起来像无条件可接。
+                if not target.get("trigger_text") and opt_text:
+                    ctx = gate.get("context") or {}
+                    npc = (ctx.get("npc_name") or "").strip()
+                    hit = interact_triggers.get(dialogue_id) or interact_triggers.get(child_id) or {}
+                    place = hit.get("place") or ""
+                    spot = hit.get("spot") or ""
+                    opener = hit.get("open") or ""
+                    cond_text = text if (text and text != "无额外条件") else ""
+                    if str(tablekit.TEXT_LANGUAGE).lower().startswith("en"):
+                        cond_text = _gate_text_en(leaf, full_quest_names, layer_phases, realms) if cond_text else ""
+                        if spot and place:
+                            where = "at “%s” in %s, " % (spot, place)
+                        elif spot:
+                            where = "at “%s”, " % spot
+                        else:
+                            where = ("at %s, " % place) if place else ""
+                        if npc:
+                            phrase = "%stalk to “%s” and choose “%s”" % (where, npc, opt_text)
+                        else:
+                            phrase = "%schoose “%s” in the story dialogue" % (where, opt_text)
+                        if cond_text:
+                            phrase += " (%s)" % cond_text
+                        if opener:
+                            phrase = "After %s, %s" % (opener, phrase)
+                    else:
+                        if spot and place:
+                            where = "在%s的%s处" % (place, spot)
+                        elif spot:
+                            where = "在%s处" % spot
+                        elif place:
+                            where = ("在 %s " % place) if re.search(r"[A-Za-z]", place) else ("在%s" % place)
+                        else:
+                            where = ""
+                        if npc:
+                            phrase = "%s与「%s」对话时选择「%s」" % (where, npc, opt_text)
+                        else:
+                            phrase = "%s剧情对话中选择「%s」" % (where, opt_text)
+                        if cond_text:
+                            phrase += "（%s）" % cond_text
+                        if opener:
+                            phrase = "%s 后，%s" % (opener, phrase)
+                    target["trigger_text"] = phrase
+                    target["trigger_detail"] = {
+                        "kind": "dialogue", "npc": npc, "npc_id": _int(ctx.get("npc")),
+                        "dialogue": dialogue_id, "line": sub_id,
+                        "option": opt_text, "condition": cond_text,
+                        "place": place, "open": opener, "spot": hit.get("spot") or "",
+                        "action": _int(hit.get("action")),
+                    }
+                    if hit.get("action"):
+                        target["interaction"] = hit
+
+    # 场景交互点也是“树上的节点”：互动后出现的对话选项，各自接取不同支线。
+    # 把同一交互点的选项收成一组，结构对齐任务节点，后续按分支渲染。
+    interaction_defs = {}
+    for action_id, info in interaction_actions.items():
+        options, seen_opts = [], set()
+        for gate in option_gates.values():
+            if _int(gate.get("dialogue")) not in info["targets"]:
+                continue
+            children = [child for child in gate.get("children") or [] if child in quests]
+            if not children:
+                continue
+            key = (_int(gate.get("sub")), gate.get("option") or "", tuple(children))
+            if key in seen_opts:
+                continue
+            seen_opts.add(key)
+            options.append({"text": gate.get("option") or "", "quest": children[0],
+                            "quests": children, "gate": gate.get("text") or ""})
+        for target in info["targets"]:
+            if target not in quests:
+                continue
+            target_quest = quests[target]
+            if any(opt["quest"] == target for opt in options):
+                continue
+            options.append({"text": "调查「%s」" % info["spot"], "quest": target,
+                            "quests": [target], "gate": ""})
+            if not target_quest.get("trigger_text"):
+                where = ("在%s的%s处" % (info.get("place"), info["spot"])
+                         if info.get("place") else ("在%s处" % info["spot"]))
+                target_quest["trigger_text"] = (
+                    ("%s 后，%s交互接取" % (info.get("open"), where)) if info.get("open")
+                    else ("%s交互接取" % where))
+                target_quest["trigger_detail"] = {
+                    "kind": "interaction", "action": action_id,
+                    "place": info.get("place") or "", "spot": info["spot"] or "",
+                    "open": info.get("open") or "",
+                }
+        if options:
+            interaction_defs[action_id] = {
+                "action": action_id, "spot": info.get("spot") or "",
+                "place": info.get("place") or "", "open": info.get("open") or "",
+                "options": options,
+            }
+            for option in options:
+                for child in option["quests"]:
+                    quests[child].setdefault("interaction", info)
+    return interaction_defs
+
+
+def _quest_fill_flow_accepts(flows, quests, side, tables):
+    for quest in quests.values():
+        if quest["prev"] and quest["prev"] not in quests:
+            quest["prev_external"] = quest["prev"]
+            quest["prev"] = 0
+
+    # 提交流水里的“接取任务”补全后续环，例如选完配菜后自动接取下一段剧情。
+    raw_by_id = {_int(row["id"]): row for row in side}
+    for quest_id, quest in quests.items():
+        flow_id = raw_by_id.get(quest_id, {}).get("questSubmitFlowId")
+        if flow_id is None:
+            continue
+        calls = []
+        _quest_walk_calls((flows.get(_int(flow_id)) or {}).get("action"), calls)
+        for name, args in calls:
+            if name.rsplit(".", 1)[-1] != "接取任务" or not args:
+                continue
+            child_id = _int(args[0])
+            if child_id in quests and child_id != quest_id and not quests[child_id]["prev"]:
+                quests[child_id]["prev"] = quest_id
+
+    # 对话选项里的“接取任务”补全分支环，例如 70100 的选配菜、70110 的饮酒选择。
+    for row in _rows(tables.get("tbdialogue")):
+        if not isinstance(row, dict):
+            continue
+        parent_id = _int(row.get("id"))
+        if parent_id not in quests:
+            continue
+        for option in row.get("options") or []:
+            if not isinstance(option, dict):
+                continue
+            calls = []
+            _quest_walk_calls(option.get("optionExpr"), calls)
+            for name, args in calls:
+                if name.rsplit(".", 1)[-1] != "接取任务" or not args:
+                    continue
+                child_id = _int(args[0])
+                if child_id in quests and child_id != parent_id and not quests[child_id]["prev"]:
+                    quests[child_id]["prev"] = parent_id
+
+    # 流水里的条件接取：按已提交的剧情选项决定接哪一环，等价于剧情分支。
+    flow_owner, flow_parents = {}, {}
+    for row in side:
+        for key in ("questAcqFlowId", "questSubmitFlowId"):
+            flow_id = _int(row.get(key))
+            if flow_id:
+                flow_owner.setdefault(flow_id, _int(row["id"]))
+    for flow_id, flow in flows.items():
+        for next_id in flow.get("nextIds") or []:
+            next_id = _int(next_id)
+            if next_id:
+                flow_parents.setdefault(next_id, [])
+                if _int(flow_id) not in flow_parents[next_id]:
+                    flow_parents[next_id].append(_int(flow_id))
+    for flow_id, flow in flows.items():
+        entries = [entry for entry in _flow_accept_entries(flow.get("action"))
+                   if entry["quest"] in quests]
+        group = []
+        for entry in entries:
+            if entry["quest"] not in group:
+                group.append(entry["quest"])
+        if not group:
+            continue
+        owners = []
+        for parent_id in flow_parents.get(_int(flow_id)) or []:
+            owner = flow_owner.get(parent_id) or (parent_id if parent_id in quests else 0)
+            if owner and owner not in owners:
+                owners.append(owner)
+        fallback = owners[0] if owners else 0
+        for entry in entries:
+            child_id = entry["quest"]
+            if len(group) > 1:
+                quests[child_id]["acq_branch_siblings"] = [x for x in group if x != child_id]
+            require = entry["require"]
+            if require and require in quests:
+                quests[child_id]["acq_branch_of"] = require
+            target = fallback or (require if require in quests else 0)
+            if target and not quests[child_id]["prev"]:
+                quests[child_id]["prev"] = target
+            if len(owners) > 1:
+                quests[child_id]["prev_options"] = owners
+
+
+def _quest_chains_and_branches(interaction_defs, npcs, quests, tables):
+    children = {}
+    for quest_id, quest in quests.items():
+        if quest["prev"]:
+            children.setdefault(quest["prev"], []).append(quest_id)
+    for quest_id, quest in quests.items():
+        quest["next"] = sorted(children.get(quest_id, []))
+
+    # 同名同文案的双版本任务：通常是两条主线路线各自的同一段剧情，只能走其中一条。
+    variant_groups, variant_of = {}, {}
+    for quest_id, quest in quests.items():
+        if quest["desc"]:
+            variant_groups.setdefault((quest["name"], quest["desc"]), []).append(quest_id)
+    for (name, _), ids in variant_groups.items():
+        if len(ids) > 1:
+            for quest_id in ids:
+                variant_of[quest_id] = name
+
+    # 剧情链：优先 quest_chain_id，其次 taskGroup，最后沿前置回溯到链首。
+    def chain_root(quest_id):
+        seen, current = set(), quest_id
+        while quests[current]["prev"] in quests and current not in seen:
+            seen.add(current)
+            current = quests[current]["prev"]
+        return current
+
+    for quest_id, quest in quests.items():
+        if quest_id in variant_of:
+            quest["chain_id"] = "v:%s" % variant_of[quest_id]
+        elif quest["chain"]:
+            quest["chain_id"] = "c%d" % quest["chain"]
+        elif quest["group"]:
+            quest["chain_id"] = "g:" + quest["group"]
+        else:
+            quest["chain_id"] = "r%d" % chain_root(quest_id)
+
+    chain_members = {}
+    for quest_id, quest in quests.items():
+        chain_members.setdefault(quest["chain_id"], []).append(quest_id)
+
+    # 同一场景交互点下的多条分支链并成一条剧情线，交互点作为根节点。
+    interaction_lines = {}
+    for quest in quests.values():
+        info = quest.get("interaction")
+        action = _int(info.get("action")) if isinstance(info, dict) else 0
+        if not action or action not in interaction_defs:
+            continue
+        definition = interaction_defs[action]
+        targets = [option["quest"] for option in definition.get("options") or []
+                   if option.get("quest")]
+        # 只有交互点接的是“链首任务”时，它才是这条线的起点。
+        # 像「继续查看画卷」接的是中段「雪中问询」，不能把整条画卷线改名为交互点。
+        def _is_line_root(quest_id):
+            node = quests.get(quest_id) or {}
+            if chain_root(quest_id) != quest_id:
+                return False
+            return _call_parts(node.get("triggerExpr") or {})[1] != "任务提交"
+        if targets and all(_is_line_root(quest_id) for quest_id in targets):
+            interaction_lines[quest["chain_id"]] = definition
+
+    # 失败重试记录不单独成线：挂回宿主任务，页面只在宿主卡上提示“失败可重试”。
+    for retry_id, host_id in _detect_retry_quests(quests, npcs, tables).items():
+        quests[retry_id]["retry_of"] = host_id
+        if host_id in quests:
+            quests[host_id].setdefault("retry_ids", []).append(retry_id)
+
+    chains = []
+    for chain_id, ids in chain_members.items():
+        members = set(ids)
+        first = quests[min(ids)]
+        if chain_id.startswith("v:"):
+            name = first["name"]
+        elif first["group"] and not _is_code_group(first["group"]):
+            name = first["group"]
+        elif first["group"]:
+            root_name = (quests.get(chain_root(ids[0])) or {}).get("name")
+            name = _group_display_name(first["group"], [root_name] + [quests[q].get("name") for q in ids])
+        elif len(ids) == 1:
+            name = first["name"]
+        else:
+            givers = {quests[quest_id]["giver"]["name"] for quest_id in ids
+                      if quests[quest_id].get("giver") and quests[quest_id]["giver"].get("name")}
+            if len(givers) == 1:
+                name = next(iter(givers))
+            else:
+                name = first["name"]
+        depth, queue = {}, [quest_id for quest_id in ids if quests[quest_id]["prev"] not in members]
+        if not queue:
+            queue = [min(ids)]
+        for quest_id in queue:
+            depth[quest_id] = 1
+        changed = True
+        while changed:
+            changed = False
+            for quest_id in ids:
+                prev_id = quests[quest_id]["prev"]
+                if prev_id in members and prev_id in depth and quest_id not in depth:
+                    depth[quest_id] = depth[prev_id] + 1
+                    changed = True
+        for quest_id in ids:
+            quests[quest_id]["chain_index"] = 1 if chain_id.startswith("v:") else depth.get(quest_id, 1)
+            quests[quest_id]["chain_name"] = name
+        chains.append({"id": chain_id, "name": name, "size": len(ids),
+                       "first": min(ids), "group": first["group"]})
+
+    used_names = {}
+    for chain in chains:
+        name = chain["name"]
+        if name in used_names:
+            name = "%s·%s" % (name, quests[chain["first"]]["name"])
+        used_names[name] = 1
+        chain["name"] = name
+        for quest_id in chain_members[chain["id"]]:
+            quests[quest_id]["chain_name"] = name
+
+    # 互斥分支：同一前置任务分出，或同一段对话的多个选项分别接取不同任务。
+    branches = {}
+
+    def mark_branch(quest_id, key, kind, prev_id=0):
+        quest = quests.get(quest_id)
+        if not quest:
+            return
+        quest["branch"] = True
+        if not quest["branch_key"]:
+            quest["branch_key"] = key
+        slot = branches.setdefault(key, {"key": key, "kind": kind, "prev": _int(prev_id),
+                                         "quests": [], "names": []})
+        if quest_id not in slot["quests"]:
+            slot["quests"].append(quest_id)
+            slot["names"].append(quest["name"])
+
+    prev_groups = {}
+    for quest_id, quest in quests.items():
+        if quest["prev"]:
+            prev_groups.setdefault((quest["chain_id"], quest["prev"]), []).append(quest_id)
+    for (chain_id, prev_id), ids in prev_groups.items():
+        if len(ids) > 1:
+            key = "p:%s:%d" % (chain_id, prev_id)
+            for quest_id in ids:
+                mark_branch(quest_id, key, "任务分支", prev_id)
+    for row in _rows(tables.get("tbdialogue")):
+        if not isinstance(row, dict):
+            continue
+        picked = []
+        for option in row.get("options") or []:
+            if not isinstance(option, dict):
+                continue
+            calls = []
+            _quest_walk_calls(option.get("optionExpr"), calls)
+            for name, args in calls:
+                if name.rsplit(".", 1)[-1] == "接取任务" and args:
+                    quest_id = _int(args[0])
+                    if quest_id in quests and quest_id not in picked:
+                        picked.append(quest_id)
+        if len(picked) > 1:
+            key = "d:%d:%d" % (_int(row.get("id")), _int(row.get("subId")))
+            for quest_id in picked:
+                mark_branch(quest_id, key, "对话分支")
+
+    for (name, _), ids in variant_groups.items():
+        if len(ids) > 1:
+            key = "v:%s" % name
+            for quest_id in ids:
+                mark_branch(quest_id, key, "同名路线")
+
+    for quest_id, quest in quests.items():
+        if quest["branch_key"]:
+            slot = branches.get(quest["branch_key"]) or {}
+            quest["branch_with"] = sorted(name for name in slot.get("names") or []
+                                          if name != quest["name"])
+    return interaction_lines, chains, branches
+
+
+def _quest_relations_and_edges(quests, tables):
+    phases = {}
+    phase_order, layer_phase = {}, {}
+    for row in _rows(tables["tbcultivaterealm"]):
+        if isinstance(row, dict):
+            realm_id = _int(row.get("id"))
+            for order, phase in enumerate(row.get("phases") or []):
+                phase_id = str(_int(phase))
+                phases[phase_id] = realm_id
+                # 阶段先后顺序：用 境界*100 + 阶段序号，避免把阶段 id 当层号比较。
+                phase_order[phase_id] = realm_id * 100 + order + 1
+    for row in _rows(tables.get("tbcultivatelayer")):
+        if isinstance(row, dict) and row.get("id") is not None:
+            layer_phase[str(_int(row["id"]))] = str(_int(row.get("phase")))
+
+    # 统一关系边：前端只用它排脊柱顺序与隐藏连线；节点详情直接从任务行读取。
+    edges = []
+
+    def add_edge(src, dst, kind, label="", **extra):
+        if not src or not dst or src == dst or src not in quests or dst not in quests:
+            return
+        if any(e["from"] == _int(src) and e["to"] == _int(dst) for e in edges):
+            return
+        edge = {"from": _int(src), "to": _int(dst), "kind": kind, "label": label or ""}
+        edge.update(extra)
+        if edge not in edges:
+            edges.append(edge)
+
+    for quest_id, quest in quests.items():
+        prev = quest["prev"]
+        if not prev:
+            continue
+        gate_texts = [g["text"] for g in quest["option_gates"] if quest_id in g["children"]]
+        if quest["branch_key"] and quest["branch_key"].startswith(("d:", "p:")):
+            add_edge(prev, quest_id, "branch", "；".join(gate_texts) or "二选一",
+                     branch_key=quest["branch_key"])
+        elif gate_texts:
+            add_edge(prev, quest_id, "conditional", gate_texts[0])
+        else:
+            add_edge(prev, quest_id, "sequential", "")
+
+    # 接取条件/触发表达式引用的任务关系：完成→triggered，进行中→conditional。
+    for quest_id, quest in quests.items():
+        acq = quest.get("acq_cond") or {}
+        tree = acq.get("tree")
+        for ref in _cond_task_refs(tree):
+            if ref["quest"] not in quests or ref["quest"] == quest_id:
+                continue
+            name = quests[ref["quest"]]["name"]
+            if ref["kind"] == "quest_done":
+                add_edge(ref["quest"], quest_id, "triggered",
+                         "完成「%s」后自动触发" % name, hidden=bool(quest["hidden"]))
+                continue
+            add_edge(ref["quest"], quest_id, "conditional",
+                     acq.get("text") or ref["text"], hidden=bool(quest["hidden"]),
+                     egg=_tree_has_kind(tree, "npc_realm"))
+        gate = quest.get("gate") or {}
+        for prev_quest_id in gate.get("quests") or []:
+            if prev_quest_id in quests:
+                add_edge(prev_quest_id, quest_id, "triggered",
+                         "完成「%s」后自动触发" % quests[prev_quest_id]["name"],
+                         hidden=bool(quest["hidden"]))
+    return phases, phase_order, layer_phase, edges
+
+
+def _quest_storylines_and_stats(all_rows, branches, chains, edges, flows, interaction_lines, quests, realms, side_types, type_names):
+    chain_order = {chain["id"]: index for index, chain in enumerate(
+        sorted(chains, key=lambda item: item["first"]))}
+    result = sorted(quests.values(), key=lambda q: (chain_order.get(q["chain_id"], 0),
+                                                   q["chain_index"], q["id"]))
+    groups = {}
+    group_names = {}
+    for quest in result:
+        key = quest["group"] or "未分组"
+        slot = groups.setdefault(key, {"name": key, "total": 0, "with_rewards": 0, "stones": 0})
+        group_names.setdefault(key, []).append(quest.get("name") or "")
+        slot["total"] += 1
+        if quest["rewards"]:
+            slot["with_rewards"] += 1
+        slot["stones"] += quest["reward_stone"]
+    for key, slot in groups.items():
+        slot["name"] = _group_display_name(key, group_names.get(key))
+
+    # 同一段剧情流程接取的多个任务：多半是同源分支，只有一个会真正进入任务栏。
+    flow_accepts, quest_flows = {}, {}
+    for flow_id, flow in flows.items():
+        entries = _flow_accept_entries(flow.get("action"))
+        picked = []
+        for entry in entries:
+            child_id = entry["quest"]
+            if child_id in quests and child_id not in picked:
+                picked.append(child_id)
+        if not picked:
+            continue
+        quest_flows.setdefault(flow_id, picked)
+        for child_id in picked:
+            quests[child_id]["acq_flows"] = sorted(set(quests[child_id].get("acq_flows") or []) | {flow_id})
+        # 带“已提交某任务”的条件接取已按分支处理，不再算是同源跳过。
+        conditional = any(entry["require"] for entry in entries if entry["quest"] in quests)
+        if len(picked) > 1 and not conditional:
+            flow_accepts[str(flow_id)] = picked
+
+    # 剧情线：优先按 taskGroup 合并（同一组的任务是一条线），无 group 的按 quest_chain 独立成线。
+    region_names = {"临州", "白獠部", "河望镇"}
+    for quest in quests.values():
+        region = (quest.get("location") or {}).get("region") or ""
+        if region:
+            region_names.add(region)
+    chapter_order, chapter_tones = _chapter_layout(realms)
+    storylines = _build_storylines(quests, edges, realms, region_names, chapter_order,
+                                   interaction_lines)
+
+    # 同名任务：不同章节/不同剧情链里可能各有一个「小蝶所托」这种同名任务，
+    # 玩家容易把已完成的那条当成眼前这条的前置。这里按名字分组，全部来自配置，不写死。
+    line_meta = {}
+    for line in storylines:
+        for quest_id in line.get("quests") or []:
+            line_meta[quest_id] = line
+    name_groups = {}
+    for quest_id, quest in quests.items():
+        name = quest["name"]
+        if name:
+            name_groups.setdefault(name, []).append(quest_id)
+    dup_names, same_name_map = {}, {}
+    for name, ids in name_groups.items():
+        if len(ids) < 2:
+            continue
+        ids = sorted(ids)
+        entries = []
+        for quest_id in ids:
+            quest = quests[quest_id]
+            line = line_meta.get(quest_id) or {}
+            entries.append({
+                "id": quest_id,
+                "chapter": line.get("chapter") or "",
+                "line": line.get("name") or quest.get("chain_name") or "",
+                "region": line.get("region") or (quest.get("location") or {}).get("region") or "",
+                "giver": (quest.get("giver") or {}).get("name") or "",
+            })
+        dup_names[name] = entries
+        for quest_id in ids:
+            same_name_map[quest_id] = [other for other in ids if other != quest_id]
+    for quest_id, quest in quests.items():
+        quest["same_name"] = sorted(same_name_map.get(quest_id, []))
+        # 死签名本身只说明“配置里没有入口”，要同时存在同名新版本才算被替代的旧版任务；
+        # 以后策划若给这类任务补回触发表达式，会自动不再是 legacy，不用改代码。
+        quest["legacy_entry"] = bool(quest.get("legacy_entry") and quest["same_name"])
+
+    stats = {
+        "quests": len(result),
+        "with_rewards": sum(1 for quest in result if quest["rewards"]),
+        "stones": sum(quest["reward_stone"] for quest in result),
+        "groups": len(groups),
+        "chains": len([chain for chain in chains if chain["size"] > 1]),
+        "branches": len([branch for branch in branches.values() if len(branch["quests"]) > 1]),
+        "hidden": sum(1 for quest in result if quest["hidden"]),
+        "branch": sum(1 for quest in result if quest["branch"]),
+        "edges": len(edges),
+        "storylines": len(storylines),
+        "option_gates": sum(len(quest["option_gates"]) for quest in result),
+    }
+    # 全表任务索引：条件里会引用主线/红尘/委托/奇遇任务，前端要能显示“它叫什么、属于哪类、在哪个模块”。
+    quest_index = {}
+    for row in all_rows:
+        qid = _int(row.get("id"))
+        if not qid:
+            continue
+        qtype = _int(row.get("type"))
+        quest_index[str(qid)] = {
+            "name": _plain(row.get("name")) or "",
+            "type": qtype,
+            "type_name": (type_names.get(qtype) or "").strip("[]"),
+            "side": qtype in side_types,
+        }
+    # 外部前置（主线/委托/入宗）触发表：把支线前置指向的非支线任务也附上“去哪做”，避免只写任务名玩家找不到。
+    row_by_id = {_int(r.get("id")): r for r in all_rows if isinstance(r, dict) and r.get("id") is not None}
+    return chain_order, result, groups, flow_accepts, chapter_order, chapter_tones, storylines, dup_names, stats, quest_index, row_by_id
+
+
+def _quest_external_prereqs(attr_names, conds, drops, exclusive, flows, full_quest_names, items, layer_phases, npcs, quests, realms, row_by_id, spaces, type_names):
+    ext_ids = set()
+    for quest in quests.values():
+        for gid in (quest.get("gate") or {}).get("quests") or []:
+            if _int(gid) not in quests and _int(gid) > 0:
+                ext_ids.add(_int(gid))
+        ext_prev = _int(quest.get("prev_external"))
+        if ext_prev and ext_prev not in quests:
+            ext_ids.add(ext_prev)
+        for ref in _cond_task_refs((quest.get("acq_cond") or {}).get("tree")):
+            if ref.get("kind") == "quest_done" and str(ref.get("text") or "").startswith("完成"):
+                rid = _int(ref.get("quest"))
+                if rid and rid not in quests:
+                    ext_ids.add(rid)
+    external_prereqs = {}
+    commission_parents = {}
+
+    def commission(eid):
+        row = row_by_id.get(eid) or {}
+        return type_names.get(_int(row.get("type")), "").strip("[]") in ("委托", "Commission")
+
+    def trace(eid):
+        if not commission(eid) or eid in commission_parents:
+            return
+        row = row_by_id[eid]
+        parents = commission_parents[eid] = []
+        gate = _quest_gate(row.get("triggerExpr")) or {}
+        refs = list(gate.get("quests") or [])
+        cond = conds.get(_int(row.get("acqCondition")))
+        if cond:
+            tree = _cond_tree(cond.get("condition"), npcs, full_quest_names,
+                              attr_names, realms, eid, exclusive, layer_phases)
+            refs.extend(leaf["quest"] for leaf in _required_leaves(tree)
+                        if leaf.get("kind") == "quest_done" and leaf.get("quest")
+                        and leaf.get("text", "").startswith("完成"))
+        for ref in dict.fromkeys(refs):
+            if ref != eid and commission(ref):
+                parents.append(ref)
+                trace(ref)
+
+    for root in ext_ids:
+        trace(root)
+    for eid in sorted(ext_ids.union(commission_parents)):
+        erow = row_by_id.get(eid)
+        if not erow:
+            continue
+        cond_row = conds.get(_int(erow.get("acqCondition")))
+        trig = ""
+        if cond_row:
+            tree_ext = _cond_tree(cond_row.get("condition"), npcs, full_quest_names,
+                                  attr_names, realms, eid, exclusive, layer_phases)
+            trig = _trigger_phrase(tree_ext, full_quest_names) or ""
+        if not trig:
+            gate_ext = _quest_gate(erow.get("triggerExpr"))
+            if gate_ext and (gate_ext.get("quests") or gate_ext.get("space") or gate_ext.get("npc")
+                             or gate_ext.get("layer") or gate_ext.get("event") == "接取条件满足"):
+                trig = (gate_ext.get("trigger_detail") or {}).get("label") or ""
+        opt_ext = _text(erow.get("acqOptionText")) or ""
+        parts_ext = []
+        if trig:
+            parts_ext.append(trig)
+        if opt_ext:
+            npc_name = npcs.get(_int(erow.get("acqNpcID"))) or ""
+            parts_ext.append(("找「%s」对话" % npc_name if npc_name else "对话") + "选择「%s」" % opt_ext)
+        how_ext = _clip("；".join(parts_ext), 120)
+        if not how_ext:
+            obj_descs = [_plain(o.get("description")) for o in (erow.get("objectives") or [])
+                         if isinstance(o, dict) and _plain(o.get("description"))]
+            target_txt = obj_descs[0] if obj_descs else _plain(erow.get("description"))
+            if _int(erow.get("acqSource")) == 2:
+                how_ext = _clip("随剧情/奇遇流程自动接取" + ("；目标：%s" % target_txt if target_txt else ""), 120)
+            else:
+                how_ext = _clip(_plain(erow.get("description")) or target_txt or "按对应任务流程接取", 120)
+        external_prereqs[str(eid)] = {
+            "name": _plain(erow.get("name")) or "未识别任务",
+            "type_name": (type_names.get(_int(erow.get("type"))) or "其他").strip("[]"),
+            "how": how_ext,
+        }
+        if eid in commission_parents:
+            objectives = erow.get("objectives") or []
+            # 只摘要必需条件，避免把互斥分支、取反的组合条件列为必做。
+            summary = []
+            for leaf in _required_leaves(tree_ext if cond_row else None):
+                text = leaf.get("text") or ""
+                if leaf.get("neg") or not text or re.search(r"\d{4,}|[a-zA-Z_]", text):
+                    continue
+                if leaf.get("kind") in ("quest_done", "quest_hold", "realm", "sect", "layer") or "境界" in text:
+                    summary.append(text)
+            gate = _quest_gate(erow.get("triggerExpr")) or {}
+            space = spaces.get(str(gate.get("space"))) or {}
+            if space.get("name"):
+                how_ext = "进入" + " · ".join(space.get("path") or [space["name"]])
+            rewards = []
+            pools = [r.get("rewardId") for r in [erow, *objectives] if r.get("rewardId")]
+            direct = []
+            for key in ("questSubmitFlowId", "questAcqFlowId"):
+                if erow.get(key):
+                    extra, fixed, _ = _quest_flow_effects(flows, erow[key])
+                    pools.extend(extra)
+                    direct.extend((item, n, n) for item, n in fixed)
+            for pool in pools:
+                direct.extend(_quest_drop_items(drops, pool))
+            for item, lo, hi in direct:
+                name = items.get(item, {}).get("name") or "未识别物品"
+                rewards.append(name + " ×" + (str(lo) if lo == hi else f"{lo}–{hi}"))
+            if tablekit.TEXT_LANGUAGE.startswith("en"):
+                how_ext = ("Enter " + " / ".join(space.get("path") or [space["name"]])
+                           if space.get("name") else opt_ext or _plain(erow.get("description")))
+                summary = [full_quest_names[x] for x in commission_parents[eid] if x in full_quest_names]
+            external_prereqs[str(eid)].update(
+                parents=commission_parents[eid], how=how_ext,
+                condition="、".join(dict.fromkeys(summary)),
+                targets=[_plain(o["description"]) for o in objectives if o.get("description")],
+                rewards=rewards)
+    return external_prereqs
+
+
 def build_quests(tables):
     """支线任务只读元数据：任务、奖励、前置链路、地点与互斥分支。"""
     quest_table = tables["tbquest"]
@@ -1708,692 +2386,20 @@ def build_quests(tables):
         }
 
     # 对话选项门槛：只保留“选项会接取支线任务”的条目；奇遇/委托/红尘的门槛不进本模块。
-    option_gates = {}
-    for row in _rows(tables.get("tbdialogue")):
-        if not isinstance(row, dict):
-            continue
-        dialogue_id, sub_id = _int(row.get("id")), _int(row.get("subId"))
-        for option in row.get("options") or []:
-            if not isinstance(option, dict):
-                continue
-            cond_id = _int(option.get("optionCondition"))
-            cond_row = conds.get(cond_id) if cond_id else None
-            if cond_id and not cond_row:
-                continue
-            calls = []
-            _quest_walk_calls(option.get("optionExpr"), calls)
-            children = [_int(args[0]) for name, args in calls
-                        if name.rsplit(".", 1)[-1] == "接取任务" and args and args[0]]
-            side_children = [child_id for child_id in children if child_id in quests]
-            if not side_children:
-                continue
-            gate_tree = None
-            if cond_row:
-                leaf = _cond_leaf(cond_row.get("condition"), npcs, full_quest_names, attr_names,
-                                  realms, side_children[0], exclusive, layer_phases)
-                gate_tree = _cond_tree(cond_row.get("condition"), npcs, full_quest_names,
-                                       attr_names, realms, side_children[0], exclusive,
-                                       layer_phases)
-                text = _clip((leaf or {}).get("text")
-                             or (gate_tree or {}).get("text") or "无额外条件", 120)
-            else:
-                # 没有条件门槛的接取选项也要保留：玩家记住的是选项原文，不是任务名。
-                leaf = {}
-                text = "无额外条件"
-            hint = _text(option.get("optionGreyText"))
-            opt_text = _text(option.get("optionText"))
-            has_condition = bool(text and text != "无额外条件")
-            gate = {"cond": cond_id, "text": text,
-                    "dialogue": dialogue_id, "sub": sub_id, "option": opt_text,
-                    "hint": hint, "hint_missing": has_condition and not bool(hint),
-                    "children": children, "leaf": leaf or {}, "tree": gate_tree,
-                    "context": _dialogue_context(
-                        dialogue_id, sub_id, dialogue_index, npcs)}
-            option_gates[(dialogue_id, sub_id, cond_id, opt_text)] = gate
-            for child_id in side_children:
-                if gate not in quests[child_id]["option_gates"]:
-                    quests[child_id]["option_gates"].append(gate)
-                target = quests[child_id]
-                # 这类支线不是“走到地点就能接”，而是某段对话里的一个选项结果；
-                # 把对话人、选项原文和条件补成触发说明，避免看起来像无条件可接。
-                if not target.get("trigger_text") and opt_text:
-                    ctx = gate.get("context") or {}
-                    npc = (ctx.get("npc_name") or "").strip()
-                    hit = interact_triggers.get(dialogue_id) or interact_triggers.get(child_id) or {}
-                    place = hit.get("place") or ""
-                    spot = hit.get("spot") or ""
-                    opener = hit.get("open") or ""
-                    cond_text = text if (text and text != "无额外条件") else ""
-                    if str(tablekit.TEXT_LANGUAGE).lower().startswith("en"):
-                        cond_text = _gate_text_en(leaf, full_quest_names, layer_phases, realms) if cond_text else ""
-                        if spot and place:
-                            where = "at “%s” in %s, " % (spot, place)
-                        elif spot:
-                            where = "at “%s”, " % spot
-                        else:
-                            where = ("at %s, " % place) if place else ""
-                        if npc:
-                            phrase = "%stalk to “%s” and choose “%s”" % (where, npc, opt_text)
-                        else:
-                            phrase = "%schoose “%s” in the story dialogue" % (where, opt_text)
-                        if cond_text:
-                            phrase += " (%s)" % cond_text
-                        if opener:
-                            phrase = "After %s, %s" % (opener, phrase)
-                    else:
-                        if spot and place:
-                            where = "在%s的%s处" % (place, spot)
-                        elif spot:
-                            where = "在%s处" % spot
-                        elif place:
-                            where = ("在 %s " % place) if re.search(r"[A-Za-z]", place) else ("在%s" % place)
-                        else:
-                            where = ""
-                        if npc:
-                            phrase = "%s与「%s」对话时选择「%s」" % (where, npc, opt_text)
-                        else:
-                            phrase = "%s剧情对话中选择「%s」" % (where, opt_text)
-                        if cond_text:
-                            phrase += "（%s）" % cond_text
-                        if opener:
-                            phrase = "%s 后，%s" % (opener, phrase)
-                    target["trigger_text"] = phrase
-                    target["trigger_detail"] = {
-                        "kind": "dialogue", "npc": npc, "npc_id": _int(ctx.get("npc")),
-                        "dialogue": dialogue_id, "line": sub_id,
-                        "option": opt_text, "condition": cond_text,
-                        "place": place, "open": opener, "spot": hit.get("spot") or "",
-                        "action": _int(hit.get("action")),
-                    }
-                    if hit.get("action"):
-                        target["interaction"] = hit
-
-    # 场景交互点也是“树上的节点”：互动后出现的对话选项，各自接取不同支线。
-    # 把同一交互点的选项收成一组，结构对齐任务节点，后续按分支渲染。
-    interaction_defs = {}
-    for action_id, info in interaction_actions.items():
-        options, seen_opts = [], set()
-        for gate in option_gates.values():
-            if _int(gate.get("dialogue")) not in info["targets"]:
-                continue
-            children = [child for child in gate.get("children") or [] if child in quests]
-            if not children:
-                continue
-            key = (_int(gate.get("sub")), gate.get("option") or "", tuple(children))
-            if key in seen_opts:
-                continue
-            seen_opts.add(key)
-            options.append({"text": gate.get("option") or "", "quest": children[0],
-                            "quests": children, "gate": gate.get("text") or ""})
-        for target in info["targets"]:
-            if target not in quests:
-                continue
-            target_quest = quests[target]
-            if any(opt["quest"] == target for opt in options):
-                continue
-            options.append({"text": "调查「%s」" % info["spot"], "quest": target,
-                            "quests": [target], "gate": ""})
-            if not target_quest.get("trigger_text"):
-                where = ("在%s的%s处" % (info.get("place"), info["spot"])
-                         if info.get("place") else ("在%s处" % info["spot"]))
-                target_quest["trigger_text"] = (
-                    ("%s 后，%s交互接取" % (info.get("open"), where)) if info.get("open")
-                    else ("%s交互接取" % where))
-                target_quest["trigger_detail"] = {
-                    "kind": "interaction", "action": action_id,
-                    "place": info.get("place") or "", "spot": info["spot"] or "",
-                    "open": info.get("open") or "",
-                }
-        if options:
-            interaction_defs[action_id] = {
-                "action": action_id, "spot": info.get("spot") or "",
-                "place": info.get("place") or "", "open": info.get("open") or "",
-                "options": options,
-            }
-            for option in options:
-                for child in option["quests"]:
-                    quests[child].setdefault("interaction", info)
+    interaction_defs = _quest_option_gates_and_interactions(tables, attr_names, conds, dialogue_index, exclusive, full_quest_names, interact_triggers, interaction_actions, layer_phases, npcs, quests, realms)
 
     # 只有指向本模块支线的前置才算数，避免把 NPC id 当成前置任务。
-    for quest in quests.values():
-        if quest["prev"] and quest["prev"] not in quests:
-            quest["prev_external"] = quest["prev"]
-            quest["prev"] = 0
+    _quest_fill_flow_accepts(flows, quests, side, tables)
 
-    # 提交流水里的“接取任务”补全后续环，例如选完配菜后自动接取下一段剧情。
-    raw_by_id = {_int(row["id"]): row for row in side}
-    for quest_id, quest in quests.items():
-        flow_id = raw_by_id.get(quest_id, {}).get("questSubmitFlowId")
-        if flow_id is None:
-            continue
-        calls = []
-        _quest_walk_calls((flows.get(_int(flow_id)) or {}).get("action"), calls)
-        for name, args in calls:
-            if name.rsplit(".", 1)[-1] != "接取任务" or not args:
-                continue
-            child_id = _int(args[0])
-            if child_id in quests and child_id != quest_id and not quests[child_id]["prev"]:
-                quests[child_id]["prev"] = quest_id
+    interaction_lines, chains, branches = _quest_chains_and_branches(interaction_defs, npcs, quests, tables)
 
-    # 对话选项里的“接取任务”补全分支环，例如 70100 的选配菜、70110 的饮酒选择。
-    for row in _rows(tables.get("tbdialogue")):
-        if not isinstance(row, dict):
-            continue
-        parent_id = _int(row.get("id"))
-        if parent_id not in quests:
-            continue
-        for option in row.get("options") or []:
-            if not isinstance(option, dict):
-                continue
-            calls = []
-            _quest_walk_calls(option.get("optionExpr"), calls)
-            for name, args in calls:
-                if name.rsplit(".", 1)[-1] != "接取任务" or not args:
-                    continue
-                child_id = _int(args[0])
-                if child_id in quests and child_id != parent_id and not quests[child_id]["prev"]:
-                    quests[child_id]["prev"] = parent_id
-
-    # 流水里的条件接取：按已提交的剧情选项决定接哪一环，等价于剧情分支。
-    flow_owner, flow_parents = {}, {}
-    for row in side:
-        for key in ("questAcqFlowId", "questSubmitFlowId"):
-            flow_id = _int(row.get(key))
-            if flow_id:
-                flow_owner.setdefault(flow_id, _int(row["id"]))
-    for flow_id, flow in flows.items():
-        for next_id in flow.get("nextIds") or []:
-            next_id = _int(next_id)
-            if next_id:
-                flow_parents.setdefault(next_id, [])
-                if _int(flow_id) not in flow_parents[next_id]:
-                    flow_parents[next_id].append(_int(flow_id))
-    for flow_id, flow in flows.items():
-        entries = [entry for entry in _flow_accept_entries(flow.get("action"))
-                   if entry["quest"] in quests]
-        group = []
-        for entry in entries:
-            if entry["quest"] not in group:
-                group.append(entry["quest"])
-        if not group:
-            continue
-        owners = []
-        for parent_id in flow_parents.get(_int(flow_id)) or []:
-            owner = flow_owner.get(parent_id) or (parent_id if parent_id in quests else 0)
-            if owner and owner not in owners:
-                owners.append(owner)
-        fallback = owners[0] if owners else 0
-        for entry in entries:
-            child_id = entry["quest"]
-            if len(group) > 1:
-                quests[child_id]["acq_branch_siblings"] = [x for x in group if x != child_id]
-            require = entry["require"]
-            if require and require in quests:
-                quests[child_id]["acq_branch_of"] = require
-            target = fallback or (require if require in quests else 0)
-            if target and not quests[child_id]["prev"]:
-                quests[child_id]["prev"] = target
-            if len(owners) > 1:
-                quests[child_id]["prev_options"] = owners
-
-    children = {}
-    for quest_id, quest in quests.items():
-        if quest["prev"]:
-            children.setdefault(quest["prev"], []).append(quest_id)
-    for quest_id, quest in quests.items():
-        quest["next"] = sorted(children.get(quest_id, []))
-
-    # 同名同文案的双版本任务：通常是两条主线路线各自的同一段剧情，只能走其中一条。
-    variant_groups, variant_of = {}, {}
-    for quest_id, quest in quests.items():
-        if quest["desc"]:
-            variant_groups.setdefault((quest["name"], quest["desc"]), []).append(quest_id)
-    for (name, _), ids in variant_groups.items():
-        if len(ids) > 1:
-            for quest_id in ids:
-                variant_of[quest_id] = name
-
-    # 剧情链：优先 quest_chain_id，其次 taskGroup，最后沿前置回溯到链首。
-    def chain_root(quest_id):
-        seen, current = set(), quest_id
-        while quests[current]["prev"] in quests and current not in seen:
-            seen.add(current)
-            current = quests[current]["prev"]
-        return current
-
-    for quest_id, quest in quests.items():
-        if quest_id in variant_of:
-            quest["chain_id"] = "v:%s" % variant_of[quest_id]
-        elif quest["chain"]:
-            quest["chain_id"] = "c%d" % quest["chain"]
-        elif quest["group"]:
-            quest["chain_id"] = "g:" + quest["group"]
-        else:
-            quest["chain_id"] = "r%d" % chain_root(quest_id)
-
-    chain_members = {}
-    for quest_id, quest in quests.items():
-        chain_members.setdefault(quest["chain_id"], []).append(quest_id)
-
-    # 同一场景交互点下的多条分支链并成一条剧情线，交互点作为根节点。
-    interaction_lines = {}
-    for quest in quests.values():
-        info = quest.get("interaction")
-        action = _int(info.get("action")) if isinstance(info, dict) else 0
-        if not action or action not in interaction_defs:
-            continue
-        definition = interaction_defs[action]
-        targets = [option["quest"] for option in definition.get("options") or []
-                   if option.get("quest")]
-        # 只有交互点接的是“链首任务”时，它才是这条线的起点。
-        # 像「继续查看画卷」接的是中段「雪中问询」，不能把整条画卷线改名为交互点。
-        def _is_line_root(quest_id):
-            node = quests.get(quest_id) or {}
-            if chain_root(quest_id) != quest_id:
-                return False
-            return _call_parts(node.get("triggerExpr") or {})[1] != "任务提交"
-        if targets and all(_is_line_root(quest_id) for quest_id in targets):
-            interaction_lines[quest["chain_id"]] = definition
-
-    # 失败重试记录不单独成线：挂回宿主任务，页面只在宿主卡上提示“失败可重试”。
-    for retry_id, host_id in _detect_retry_quests(quests, npcs, tables).items():
-        quests[retry_id]["retry_of"] = host_id
-        if host_id in quests:
-            quests[host_id].setdefault("retry_ids", []).append(retry_id)
-
-    chains = []
-    for chain_id, ids in chain_members.items():
-        members = set(ids)
-        first = quests[min(ids)]
-        if chain_id.startswith("v:"):
-            name = first["name"]
-        elif first["group"] and not _is_code_group(first["group"]):
-            name = first["group"]
-        elif first["group"]:
-            root_name = (quests.get(chain_root(ids[0])) or {}).get("name")
-            name = _group_display_name(first["group"], [root_name] + [quests[q].get("name") for q in ids])
-        elif len(ids) == 1:
-            name = first["name"]
-        else:
-            givers = {quests[quest_id]["giver"]["name"] for quest_id in ids
-                      if quests[quest_id].get("giver") and quests[quest_id]["giver"].get("name")}
-            if len(givers) == 1:
-                name = next(iter(givers))
-            else:
-                name = first["name"]
-        depth, queue = {}, [quest_id for quest_id in ids if quests[quest_id]["prev"] not in members]
-        if not queue:
-            queue = [min(ids)]
-        for quest_id in queue:
-            depth[quest_id] = 1
-        changed = True
-        while changed:
-            changed = False
-            for quest_id in ids:
-                prev_id = quests[quest_id]["prev"]
-                if prev_id in members and prev_id in depth and quest_id not in depth:
-                    depth[quest_id] = depth[prev_id] + 1
-                    changed = True
-        for quest_id in ids:
-            quests[quest_id]["chain_index"] = 1 if chain_id.startswith("v:") else depth.get(quest_id, 1)
-            quests[quest_id]["chain_name"] = name
-        chains.append({"id": chain_id, "name": name, "size": len(ids),
-                       "first": min(ids), "group": first["group"]})
-
-    used_names = {}
-    for chain in chains:
-        name = chain["name"]
-        if name in used_names:
-            name = "%s·%s" % (name, quests[chain["first"]]["name"])
-        used_names[name] = 1
-        chain["name"] = name
-        for quest_id in chain_members[chain["id"]]:
-            quests[quest_id]["chain_name"] = name
-
-    # 互斥分支：同一前置任务分出，或同一段对话的多个选项分别接取不同任务。
-    branches = {}
-
-    def mark_branch(quest_id, key, kind, prev_id=0):
-        quest = quests.get(quest_id)
-        if not quest:
-            return
-        quest["branch"] = True
-        if not quest["branch_key"]:
-            quest["branch_key"] = key
-        slot = branches.setdefault(key, {"key": key, "kind": kind, "prev": _int(prev_id),
-                                         "quests": [], "names": []})
-        if quest_id not in slot["quests"]:
-            slot["quests"].append(quest_id)
-            slot["names"].append(quest["name"])
-
-    prev_groups = {}
-    for quest_id, quest in quests.items():
-        if quest["prev"]:
-            prev_groups.setdefault((quest["chain_id"], quest["prev"]), []).append(quest_id)
-    for (chain_id, prev_id), ids in prev_groups.items():
-        if len(ids) > 1:
-            key = "p:%s:%d" % (chain_id, prev_id)
-            for quest_id in ids:
-                mark_branch(quest_id, key, "任务分支", prev_id)
-    for row in _rows(tables.get("tbdialogue")):
-        if not isinstance(row, dict):
-            continue
-        picked = []
-        for option in row.get("options") or []:
-            if not isinstance(option, dict):
-                continue
-            calls = []
-            _quest_walk_calls(option.get("optionExpr"), calls)
-            for name, args in calls:
-                if name.rsplit(".", 1)[-1] == "接取任务" and args:
-                    quest_id = _int(args[0])
-                    if quest_id in quests and quest_id not in picked:
-                        picked.append(quest_id)
-        if len(picked) > 1:
-            key = "d:%d:%d" % (_int(row.get("id")), _int(row.get("subId")))
-            for quest_id in picked:
-                mark_branch(quest_id, key, "对话分支")
-
-    for (name, _), ids in variant_groups.items():
-        if len(ids) > 1:
-            key = "v:%s" % name
-            for quest_id in ids:
-                mark_branch(quest_id, key, "同名路线")
-
-    for quest_id, quest in quests.items():
-        if quest["branch_key"]:
-            slot = branches.get(quest["branch_key"]) or {}
-            quest["branch_with"] = sorted(name for name in slot.get("names") or []
-                                          if name != quest["name"])
-
-    phases = {}
-    phase_order, layer_phase = {}, {}
-    for row in _rows(tables["tbcultivaterealm"]):
-        if isinstance(row, dict):
-            realm_id = _int(row.get("id"))
-            for order, phase in enumerate(row.get("phases") or []):
-                phase_id = str(_int(phase))
-                phases[phase_id] = realm_id
-                # 阶段先后顺序：用 境界*100 + 阶段序号，避免把阶段 id 当层号比较。
-                phase_order[phase_id] = realm_id * 100 + order + 1
-    for row in _rows(tables.get("tbcultivatelayer")):
-        if isinstance(row, dict) and row.get("id") is not None:
-            layer_phase[str(_int(row["id"]))] = str(_int(row.get("phase")))
-
-    # 统一关系边：前端只用它排脊柱顺序与隐藏连线；节点详情直接从任务行读取。
-    edges = []
-
-    def add_edge(src, dst, kind, label="", **extra):
-        if not src or not dst or src == dst or src not in quests or dst not in quests:
-            return
-        if any(e["from"] == _int(src) and e["to"] == _int(dst) for e in edges):
-            return
-        edge = {"from": _int(src), "to": _int(dst), "kind": kind, "label": label or ""}
-        edge.update(extra)
-        if edge not in edges:
-            edges.append(edge)
-
-    for quest_id, quest in quests.items():
-        prev = quest["prev"]
-        if not prev:
-            continue
-        gate_texts = [g["text"] for g in quest["option_gates"] if quest_id in g["children"]]
-        if quest["branch_key"] and quest["branch_key"].startswith(("d:", "p:")):
-            add_edge(prev, quest_id, "branch", "；".join(gate_texts) or "二选一",
-                     branch_key=quest["branch_key"])
-        elif gate_texts:
-            add_edge(prev, quest_id, "conditional", gate_texts[0])
-        else:
-            add_edge(prev, quest_id, "sequential", "")
-
-    # 接取条件/触发表达式引用的任务关系：完成→triggered，进行中→conditional。
-    for quest_id, quest in quests.items():
-        acq = quest.get("acq_cond") or {}
-        tree = acq.get("tree")
-        for ref in _cond_task_refs(tree):
-            if ref["quest"] not in quests or ref["quest"] == quest_id:
-                continue
-            name = quests[ref["quest"]]["name"]
-            if ref["kind"] == "quest_done":
-                add_edge(ref["quest"], quest_id, "triggered",
-                         "完成「%s」后自动触发" % name, hidden=bool(quest["hidden"]))
-                continue
-            add_edge(ref["quest"], quest_id, "conditional",
-                     acq.get("text") or ref["text"], hidden=bool(quest["hidden"]),
-                     egg=_tree_has_kind(tree, "npc_realm"))
-        gate = quest.get("gate") or {}
-        for prev_quest_id in gate.get("quests") or []:
-            if prev_quest_id in quests:
-                add_edge(prev_quest_id, quest_id, "triggered",
-                         "完成「%s」后自动触发" % quests[prev_quest_id]["name"],
-                         hidden=bool(quest["hidden"]))
+    phases, phase_order, layer_phase, edges = _quest_relations_and_edges(quests, tables)
 
     diagnostics = {"hidden_total": sum(1 for quest in quests.values() if quest["hidden"])}
 
     # 链内按环数排序，链按首任务 id 排序，保证 UI 稳定。
-    chain_order = {chain["id"]: index for index, chain in enumerate(
-        sorted(chains, key=lambda item: item["first"]))}
-    result = sorted(quests.values(), key=lambda q: (chain_order.get(q["chain_id"], 0),
-                                                   q["chain_index"], q["id"]))
-    groups = {}
-    group_names = {}
-    for quest in result:
-        key = quest["group"] or "未分组"
-        slot = groups.setdefault(key, {"name": key, "total": 0, "with_rewards": 0, "stones": 0})
-        group_names.setdefault(key, []).append(quest.get("name") or "")
-        slot["total"] += 1
-        if quest["rewards"]:
-            slot["with_rewards"] += 1
-        slot["stones"] += quest["reward_stone"]
-    for key, slot in groups.items():
-        slot["name"] = _group_display_name(key, group_names.get(key))
-
-    # 同一段剧情流程接取的多个任务：多半是同源分支，只有一个会真正进入任务栏。
-    flow_accepts, quest_flows = {}, {}
-    for flow_id, flow in flows.items():
-        entries = _flow_accept_entries(flow.get("action"))
-        picked = []
-        for entry in entries:
-            child_id = entry["quest"]
-            if child_id in quests and child_id not in picked:
-                picked.append(child_id)
-        if not picked:
-            continue
-        quest_flows.setdefault(flow_id, picked)
-        for child_id in picked:
-            quests[child_id]["acq_flows"] = sorted(set(quests[child_id].get("acq_flows") or []) | {flow_id})
-        # 带“已提交某任务”的条件接取已按分支处理，不再算是同源跳过。
-        conditional = any(entry["require"] for entry in entries if entry["quest"] in quests)
-        if len(picked) > 1 and not conditional:
-            flow_accepts[str(flow_id)] = picked
-
-    # 剧情线：优先按 taskGroup 合并（同一组的任务是一条线），无 group 的按 quest_chain 独立成线。
-    region_names = {"临州", "白獠部", "河望镇"}
-    for quest in quests.values():
-        region = (quest.get("location") or {}).get("region") or ""
-        if region:
-            region_names.add(region)
-    chapter_order, chapter_tones = _chapter_layout(realms)
-    storylines = _build_storylines(quests, edges, realms, region_names, chapter_order,
-                                   interaction_lines)
-
-    # 同名任务：不同章节/不同剧情链里可能各有一个「小蝶所托」这种同名任务，
-    # 玩家容易把已完成的那条当成眼前这条的前置。这里按名字分组，全部来自配置，不写死。
-    line_meta = {}
-    for line in storylines:
-        for quest_id in line.get("quests") or []:
-            line_meta[quest_id] = line
-    name_groups = {}
-    for quest_id, quest in quests.items():
-        name = quest["name"]
-        if name:
-            name_groups.setdefault(name, []).append(quest_id)
-    dup_names, same_name_map = {}, {}
-    for name, ids in name_groups.items():
-        if len(ids) < 2:
-            continue
-        ids = sorted(ids)
-        entries = []
-        for quest_id in ids:
-            quest = quests[quest_id]
-            line = line_meta.get(quest_id) or {}
-            entries.append({
-                "id": quest_id,
-                "chapter": line.get("chapter") or "",
-                "line": line.get("name") or quest.get("chain_name") or "",
-                "region": line.get("region") or (quest.get("location") or {}).get("region") or "",
-                "giver": (quest.get("giver") or {}).get("name") or "",
-            })
-        dup_names[name] = entries
-        for quest_id in ids:
-            same_name_map[quest_id] = [other for other in ids if other != quest_id]
-    for quest_id, quest in quests.items():
-        quest["same_name"] = sorted(same_name_map.get(quest_id, []))
-        # 死签名本身只说明“配置里没有入口”，要同时存在同名新版本才算被替代的旧版任务；
-        # 以后策划若给这类任务补回触发表达式，会自动不再是 legacy，不用改代码。
-        quest["legacy_entry"] = bool(quest.get("legacy_entry") and quest["same_name"])
-
-    stats = {
-        "quests": len(result),
-        "with_rewards": sum(1 for quest in result if quest["rewards"]),
-        "stones": sum(quest["reward_stone"] for quest in result),
-        "groups": len(groups),
-        "chains": len([chain for chain in chains if chain["size"] > 1]),
-        "branches": len([branch for branch in branches.values() if len(branch["quests"]) > 1]),
-        "hidden": sum(1 for quest in result if quest["hidden"]),
-        "branch": sum(1 for quest in result if quest["branch"]),
-        "edges": len(edges),
-        "storylines": len(storylines),
-        "option_gates": sum(len(quest["option_gates"]) for quest in result),
-    }
-    # 全表任务索引：条件里会引用主线/红尘/委托/奇遇任务，前端要能显示“它叫什么、属于哪类、在哪个模块”。
-    quest_index = {}
-    for row in all_rows:
-        qid = _int(row.get("id"))
-        if not qid:
-            continue
-        qtype = _int(row.get("type"))
-        quest_index[str(qid)] = {
-            "name": _plain(row.get("name")) or "",
-            "type": qtype,
-            "type_name": (type_names.get(qtype) or "").strip("[]"),
-            "side": qtype in side_types,
-        }
-    # 外部前置（主线/委托/入宗）触发表：把支线前置指向的非支线任务也附上“去哪做”，避免只写任务名玩家找不到。
-    row_by_id = {_int(r.get("id")): r for r in all_rows if isinstance(r, dict) and r.get("id") is not None}
-    ext_ids = set()
-    for quest in quests.values():
-        for gid in (quest.get("gate") or {}).get("quests") or []:
-            if _int(gid) not in quests and _int(gid) > 0:
-                ext_ids.add(_int(gid))
-        ext_prev = _int(quest.get("prev_external"))
-        if ext_prev and ext_prev not in quests:
-            ext_ids.add(ext_prev)
-        for ref in _cond_task_refs((quest.get("acq_cond") or {}).get("tree")):
-            if ref.get("kind") == "quest_done" and str(ref.get("text") or "").startswith("完成"):
-                rid = _int(ref.get("quest"))
-                if rid and rid not in quests:
-                    ext_ids.add(rid)
-    external_prereqs = {}
-    commission_parents = {}
-
-    def commission(eid):
-        row = row_by_id.get(eid) or {}
-        return type_names.get(_int(row.get("type")), "").strip("[]") in ("委托", "Commission")
-
-    def trace(eid):
-        if not commission(eid) or eid in commission_parents:
-            return
-        row = row_by_id[eid]
-        parents = commission_parents[eid] = []
-        gate = _quest_gate(row.get("triggerExpr")) or {}
-        refs = list(gate.get("quests") or [])
-        cond = conds.get(_int(row.get("acqCondition")))
-        if cond:
-            tree = _cond_tree(cond.get("condition"), npcs, full_quest_names,
-                              attr_names, realms, eid, exclusive, layer_phases)
-            refs.extend(leaf["quest"] for leaf in _required_leaves(tree)
-                        if leaf.get("kind") == "quest_done" and leaf.get("quest")
-                        and leaf.get("text", "").startswith("完成"))
-        for ref in dict.fromkeys(refs):
-            if ref != eid and commission(ref):
-                parents.append(ref)
-                trace(ref)
-
-    for root in ext_ids:
-        trace(root)
-    for eid in sorted(ext_ids.union(commission_parents)):
-        erow = row_by_id.get(eid)
-        if not erow:
-            continue
-        cond_row = conds.get(_int(erow.get("acqCondition")))
-        trig = ""
-        if cond_row:
-            tree_ext = _cond_tree(cond_row.get("condition"), npcs, full_quest_names,
-                                  attr_names, realms, eid, exclusive, layer_phases)
-            trig = _trigger_phrase(tree_ext, full_quest_names) or ""
-        if not trig:
-            gate_ext = _quest_gate(erow.get("triggerExpr"))
-            if gate_ext and (gate_ext.get("quests") or gate_ext.get("space") or gate_ext.get("npc")
-                             or gate_ext.get("layer") or gate_ext.get("event") == "接取条件满足"):
-                trig = (gate_ext.get("trigger_detail") or {}).get("label") or ""
-        opt_ext = _text(erow.get("acqOptionText")) or ""
-        parts_ext = []
-        if trig:
-            parts_ext.append(trig)
-        if opt_ext:
-            npc_name = npcs.get(_int(erow.get("acqNpcID"))) or ""
-            parts_ext.append(("找「%s」对话" % npc_name if npc_name else "对话") + "选择「%s」" % opt_ext)
-        how_ext = _clip("；".join(parts_ext), 120)
-        if not how_ext:
-            obj_descs = [_plain(o.get("description")) for o in (erow.get("objectives") or [])
-                         if isinstance(o, dict) and _plain(o.get("description"))]
-            target_txt = obj_descs[0] if obj_descs else _plain(erow.get("description"))
-            if _int(erow.get("acqSource")) == 2:
-                how_ext = _clip("随剧情/奇遇流程自动接取" + ("；目标：%s" % target_txt if target_txt else ""), 120)
-            else:
-                how_ext = _clip(_plain(erow.get("description")) or target_txt or "按对应任务流程接取", 120)
-        external_prereqs[str(eid)] = {
-            "name": _plain(erow.get("name")) or "未识别任务",
-            "type_name": (type_names.get(_int(erow.get("type"))) or "其他").strip("[]"),
-            "how": how_ext,
-        }
-        if eid in commission_parents:
-            objectives = erow.get("objectives") or []
-            # 只摘要必需条件，避免把互斥分支、取反的组合条件列为必做。
-            summary = []
-            for leaf in _required_leaves(tree_ext if cond_row else None):
-                text = leaf.get("text") or ""
-                if leaf.get("neg") or not text or re.search(r"\d{4,}|[a-zA-Z_]", text):
-                    continue
-                if leaf.get("kind") in ("quest_done", "quest_hold", "realm", "sect", "layer") or "境界" in text:
-                    summary.append(text)
-            gate = _quest_gate(erow.get("triggerExpr")) or {}
-            space = spaces.get(str(gate.get("space"))) or {}
-            if space.get("name"):
-                how_ext = "进入" + " · ".join(space.get("path") or [space["name"]])
-            rewards = []
-            pools = [r.get("rewardId") for r in [erow, *objectives] if r.get("rewardId")]
-            direct = []
-            for key in ("questSubmitFlowId", "questAcqFlowId"):
-                if erow.get(key):
-                    extra, fixed, _ = _quest_flow_effects(flows, erow[key])
-                    pools.extend(extra)
-                    direct.extend((item, n, n) for item, n in fixed)
-            for pool in pools:
-                direct.extend(_quest_drop_items(drops, pool))
-            for item, lo, hi in direct:
-                name = items.get(item, {}).get("name") or "未识别物品"
-                rewards.append(name + " ×" + (str(lo) if lo == hi else f"{lo}–{hi}"))
-            if tablekit.TEXT_LANGUAGE.startswith("en"):
-                how_ext = ("Enter " + " / ".join(space.get("path") or [space["name"]])
-                           if space.get("name") else opt_ext or _plain(erow.get("description")))
-                summary = [full_quest_names[x] for x in commission_parents[eid] if x in full_quest_names]
-            external_prereqs[str(eid)].update(
-                parents=commission_parents[eid], how=how_ext,
-                condition="、".join(dict.fromkeys(summary)),
-                targets=[_plain(o["description"]) for o in objectives if o.get("description")],
-                rewards=rewards)
+    chain_order, result, groups, flow_accepts, chapter_order, chapter_tones, storylines, dup_names, stats, quest_index, row_by_id = _quest_storylines_and_stats(all_rows, branches, chains, edges, flows, interaction_lines, quests, realms, side_types, type_names)
+    external_prereqs = _quest_external_prereqs(attr_names, conds, drops, exclusive, flows, full_quest_names, items, layer_phases, npcs, quests, realms, row_by_id, spaces, type_names)
 
     return {"schema": SCHEMA, "quests": result, "groups": sorted(groups.values(), key=lambda g: g["name"]),
             "deliveries": delivery_index(tables),

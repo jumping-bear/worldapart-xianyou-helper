@@ -1372,6 +1372,447 @@ def _attach_followups(event, quests, outcomes, ending_rewards):
         event["followups"] = followups
 
 
+def _event_accept_sources(attrs, cond_aliases, dialogues, flows, layer_numbers, layer_phases, quest_names, quests, realms, spaces, tables, ui_by_action):
+    dialogue_carriers = {}
+    for owner_id, owner in quests.items():
+        for objective in owner.get("objectives") or []:
+            if not isinstance(objective, dict):
+                continue
+            flow = flows.get(_int(objective.get("activeFlowId"))) or {}
+            call, index, args = _call_parts(flow.get("action") or {})
+            if index != "指定场景播放剧情" and call != "指定场景播放剧情":
+                continue
+            values = _const_args(args)
+            if len(values) >= 2 and isinstance(values[1], int):
+                dialogue_carriers.setdefault(_int(values[1]), []).append(owner_id)
+
+    accept_sources = {}
+
+    def add_accept_source(quest_id, item):
+        slot = accept_sources.setdefault(_int(quest_id), [])
+        if item not in slot:
+            slot.append(item)
+
+    for (dialogue_id, sub_id), row in dialogues.items():
+        if not isinstance(row, dict):
+            continue
+        options = [option for option in (row.get("options") or []) if isinstance(option, dict)]
+        accepted = [(_text(option.get("optionText")), _accept_ids(option.get("optionExpr")))
+                    for option in options]
+        accepted = [(text, ids) for text, ids in accepted if ids]
+        if not accepted:
+            continue
+        for text, ids in accepted:
+            others = [{"option": other_text, "quests": sorted(other_ids)}
+                      for other_text, other_ids in accepted
+                      if other_text and other_text != text]
+            for quest_id in ids:
+                carriers = dialogue_carriers.get(dialogue_id) or []
+                carrier = next((qid for qid in carriers if quest_names.get(qid)), 0)
+                carrier_name = quest_names.get(carrier) or ""
+                if carrier_name and text:
+                    obtain = "在「%s」剧情中选「%s」" % (carrier_name, text)
+                elif text:
+                    obtain = "在剧情对话中选「%s」" % text
+                else:
+                    obtain = "在剧情对话中接取"
+                add_accept_source(quest_id, {
+                    "kind": "dialogue", "dialogue": dialogue_id, "sub": sub_id,
+                    "option": text, "carrier": carrier, "carrier_name": carrier_name,
+                    "text": obtain, "alternatives": others,
+                })
+
+    for row in _rows(tables.get("tbinteractaction")):
+        if not isinstance(row, dict):
+            continue
+        ids = _accept_ids(row.get("interactExpr"))
+        if not ids:
+            continue
+        action_id = _int(row.get("id"))
+        action_text = _text(row.get("textInteract")) or "场景交互"
+        ui_rows = ui_by_action.get(action_id, [])
+        for quest_id in ids:
+            if not ui_rows:
+                add_accept_source(quest_id, {
+                    "kind": "interact", "action": action_id, "scene": 0, "scene_name": "",
+                    "action_text": action_text, "unlock": "",
+                    "text": "在场景中触发「%s」" % action_text,
+                })
+                continue
+            for ui in ui_rows:
+                scene_id = _int(ui.get("spaceId"))
+                scene = spaces.get(str(scene_id)) or {}
+                scene_name = scene.get("name") or ""
+                unlock = ""
+                if ui.get("unlockConditionExpr"):
+                    unlock_expr = acquire.resolve_aliases(
+                        ui.get("unlockConditionExpr"), cond_aliases)
+                    unlock = _gate_text(unlock_expr, attrs, quest_names,
+                                        realms, layer_phases, layer_numbers, quest_id)
+                text = ("在%s触发「%s」" % (scene_name, action_text)) if scene_name \
+                    else ("触发「%s」" % action_text)
+                if unlock:
+                    text += "（%s后出现）" % unlock
+                add_accept_source(quest_id, {
+                    "kind": "interact", "action": action_id, "scene": scene_id,
+                    "scene_name": scene_name, "action_text": action_text,
+                    "unlock": unlock, "text": text,
+                })
+
+    flow_carriers = {}
+    for owner_id, owner in quests.items():
+        for objective in owner.get("objectives") or []:
+            if isinstance(objective, dict):
+                flow_carriers.setdefault(_int(objective.get("activeFlowId")), owner_id)
+    for flow_id, row in flows.items():
+        if not isinstance(row, dict):
+            continue
+        ids = _accept_ids(row.get("action"))
+        if not ids:
+            continue
+        owner = flow_carriers.get(flow_id) or 0
+        owner_name = quest_names.get(owner) or ""
+        text = ("在「%s」流程中接取" % owner_name) if owner_name else "随任务流程接取"
+        for quest_id in ids:
+            add_accept_source(quest_id, {"kind": "flow", "flow": flow_id,
+                                         "carrier": owner, "carrier_name": owner_name,
+                                         "text": text})
+    return accept_sources
+
+
+def _event_open_checks(accept_sources, attrs, candidates, cond_aliases, cond_rows, layer_numbers, layer_phases, names, npc_homes, npc_names, quest_names, quests, realms, spaces, tables, ui_unlock):
+    def prereq_items(nodes, self_id=0, self_name=""):
+        """把开启条件里正向引用的任务/剧情标记整理成前置说明；OR 分支项标 or_branch。"""
+        quest_modes, flags = {}, []
+        quest_trees, quest_required = {}, {}
+        head = self_name.split("·", 1)[0].strip() if "·" in self_name else ""
+        for node in nodes:
+            for quest_id, state, negated, under_or, cnode in _prereq_quest_refs(node):
+                # 被「非」包裹的是排除条件（例如未接取某兄弟分支），不是要玩家去完成的前置。
+                if negated:
+                    continue
+                if self_id and quest_id == _int(self_id):
+                    continue
+                row = quests.get(quest_id) or {}
+                # 同系列 hidden 阶段任务（温养/已领之类的内部记账）不是玩家前置；
+                # 但「母奇遇·分支」里的母奇遇（如 第一件法宝 → 第一件法宝·白火认主）要保留。
+                if row.get("hidden") and self_id and quest_id // 10000 == _int(self_id) // 10000:
+                    if not head or (quest_names.get(quest_id) or "") != head:
+                        continue
+                quest_modes.setdefault(quest_id, set()).add(state)
+                if not under_or:
+                    quest_required[quest_id] = True
+                tree = acquire.collect(cnode, {"quest_names": quest_names, "attrs": attrs}, self_id)
+                slot = quest_trees.setdefault(quest_id, [])
+                if tree and tree not in slot:
+                    slot.append(tree)
+            for flag in _flag_refs(node):
+                if flag not in flags:
+                    flags.append(flag)
+        out = []
+        for quest_id in sorted(quest_modes):
+            row = quests.get(quest_id) or {}
+            sources = accept_sources.get(quest_id) or []
+            alternatives = []
+            for source in sources:
+                for alt in source.get("alternatives") or []:
+                    if alt not in alternatives:
+                        alternatives.append(alt)
+            obtain = [source.get("text") for source in sources if source.get("text")]
+            hidden = bool(row.get("hidden"))
+            quest_type = _int(row.get("type"))
+            if not obtain:
+                obtain = ["获取方式待确认（当前配置没有识别到接取入口）"] \
+                    if hidden or quest_type == 3 or quest_id not in quests \
+                    else ["随主线 / 任务流程推进"]
+            trees = quest_trees.get(quest_id) or []
+            check_tree = trees[0] if len(trees) == 1 else (
+                {"mode": "any", "parts": trees} if trees else None)
+            out.append({
+                "type": "quest", "quest": quest_id,
+                "name": quest_names.get(quest_id) or "未识别任务",
+                "hidden": hidden,
+                "quest_type": quest_type,
+                "missing": quest_id not in quests,
+                "modes": sorted(quest_modes[quest_id]),
+                "or_branch": not quest_required.get(quest_id, False),
+                "check_tree": check_tree,
+                "obtain": obtain,
+                "alternatives": alternatives,
+            })
+        for flag in flags:
+            out.append({"type": "flag", "name": flag,
+                        "note": "剧情标记（非任务），需在对应场景完成前置剧情"})
+        return out
+
+
+    # 场景交互点的开启条件（例：先完成某主线才出现），奇遇也从这里取，和支线同源。
+    interact_open = {}
+    interact_checks = {}
+    interact_nodes = {}
+    for row in _rows(tables.get("tbinteractaction")):
+        if not isinstance(row, dict):
+            continue
+        matched = {value for value in _expr_ints(row.get("interactExpr")) if value in candidates}
+        if not matched:
+            continue
+        node = row.get("openConditionExpr") or {}
+        action_id = _int(row.get("id"))
+        for quest_id in matched:
+            unlock_parts = []
+            unlock_trees = []
+            for unlock in ui_unlock.get(action_id, []):
+                unlock = acquire.resolve_aliases(unlock, cond_aliases)
+                interact_nodes.setdefault(quest_id, []).append(unlock)
+                text = _gate_text(unlock, attrs, quest_names, realms, layer_phases,
+                                  layer_numbers, quest_id)
+                if text:
+                    unlock_parts.append(text)
+                tree = acquire.collect(unlock, {"quest_names": quest_names, "realms": realms,
+                                                "layer_phases": layer_phases, "attrs": attrs,
+                                                "layer_local": layer_numbers})
+                if tree:
+                    unlock_trees.append(tree)
+            node = acquire.resolve_aliases(node, cond_aliases)
+            interact_nodes.setdefault(quest_id, []).append(node)
+            action_text = _gate_text(node, attrs, quest_names, realms, layer_phases,
+                                     layer_numbers, quest_id, ignore_family=True)
+            text = acquire.combine(" 且 ".join(unlock_parts), action_text)
+            if text:
+                interact_open[quest_id] = acquire.combine(interact_open.get(quest_id), text)
+            action_tree = acquire.collect(node, {"quest_names": quest_names, "attrs": attrs,
+                                                 "realms": realms, "layer_phases": layer_phases,
+                                                 "layer_local": layer_numbers,
+                                                 "ignore_family": True}, quest_id)
+            trees = unlock_trees + ([action_tree] if action_tree else [])
+            if trees:
+                interact_checks[quest_id] = ({"mode": "all", "parts": trees}
+                                             if len(trees) > 1 else trees[0])
+
+    def event_open(quest_id, quest, location=None):
+        """奇遇开启条件与支线共用同一套字段优先级：接取条件 > 触发表达式 > 对话选项 > 交互点。"""
+        sect = (location or {}).get("sect")
+        sect_text = ""
+        sect_tree = None
+        if sect:
+            sect_name = (location or {}).get("sect_name") or "未识别宗门"
+            sect_text = "加入「%s」" % sect_name
+            sect_tree = {"kind": "sect", "need": _int(sect)}
+        cond_row = cond_rows.get(str(_int(quest.get("acqCondition")))) or {}
+        base_text, base_tree, cond_expr = "", None, None
+        if cond_row:
+            cond_expr = acquire.resolve_aliases(cond_row.get("condition"), cond_aliases)
+            base_text = _gate_text(cond_expr, attrs, quest_names,
+                                   realms, layer_phases, layer_numbers, quest_id)
+            base_tree = acquire.collect(cond_expr,
+                                        {"quest_names": quest_names, "attrs": attrs,
+                                         "realms": realms, "layer_phases": layer_phases,
+                                         "layer_local": layer_numbers},
+                                        quest_id)
+        trigger = acquire.resolve_aliases(quest.get("triggerExpr") or {}, cond_aliases)
+        _name, call, targs = _call_parts(trigger)
+        prereq_nodes = ([cond_expr] if cond_expr is not None else []) \
+            + (interact_nodes.get(quest_id) or []) + [trigger]
+        prereqs = prereq_items(prereq_nodes, quest_id, names.get(quest_id) or "")
+
+        def _ret(kind, text, source, checks):
+            """接取条件与地点/交互门槛同时成立才算开启，不能只取其中一个。"""
+            if base_text and text.startswith("无额外开启条件"):
+                text = ""
+            if kind != "interaction" and interact_open.get(quest_id):
+                text = acquire.combine(text, interact_open[quest_id])
+                checks = _merge_checks(checks, interact_checks.get(quest_id))
+            if sect_tree:
+                text = acquire.combine(text, sect_text)
+                checks = _merge_checks(checks, sect_tree)
+            return {"kind": kind, "text": acquire.combine(base_text, text), "source": source,
+                    "checks": _merge_checks(base_tree, checks), "prereqs": prereqs,
+                    "trigger_note": _trigger_note({"kind": kind})}
+
+        def _merge_checks(*trees):
+            items = [tree for tree in trees if tree]
+            if not items:
+                return None
+            return {"mode": "all", "parts": items} if len(items) > 1 else items[0]
+        nums = [value for value in _const_args(targs) if isinstance(value, (int, float))]
+        if _name == "任务触发" and call == "进入场景" and nums:
+            info = spaces.get(str(_int(nums[0]))) or {}
+            place = " / ".join([part for part in (info.get("path") or []) if part]) \
+                or info.get("name") or "未识别地点"
+            return _ret("enter_scene", "进入「%s」时自动触发" % place, "triggerExpr", None)
+        if call == "任务提交" and nums:
+            labels = [quest_names.get(_int(value)) or "未识别任务" for value in nums]
+            return _ret("quest", "完成「%s」后出现" % "」或「".join(labels), "triggerExpr",
+                        {"mode": "any", "parts": [
+                            {"kind": "quest", "quest": _int(value), "mode": "任务提交"}
+                            for value in nums]})
+        if call in ("修炼阶段达到", "境界达到") and nums:
+            realm_id = str(_int(nums[0]))
+            return _ret("realm", "境界达到「%s」" % (realms.get(realm_id) or "未知境界"),
+                        "triggerExpr", {"kind": "realm", "need": _int(nums[0])})
+        if call == "修炼层数达到" and nums:
+            layer_id = str(_int(nums[0]))
+            level = _int(nums[0])
+            return _ret("layer", "修为达到「%s」（第 %s 层）" % (
+                layer_phases.get(layer_id) or ("第 %s 层" % (layer_numbers.get(layer_id) or level)),
+                layer_numbers.get(layer_id) or level), "triggerExpr",
+                {"kind": "layer", "need": level})
+        # 其余「任务触发.XXX」统一翻成人话；没见过的写法也要露出来，不能静默当成无门槛。
+        trigger_labels = {
+            "进入任一场景": "进入任意场景时自动触发",
+            "接取条件满足": "满足接取条件时自动触发",
+            "首次加入宗门": "首次加入宗门时触发",
+            "剧情组播放完毕": "剧情播放完后触发",
+            "修炼层数修为已满": "当前层修为满后触发",
+            "新手完成": "完成新手引导后触发",
+        }
+        if _name == "任务触发":
+            if call in trigger_labels:
+                return _ret("trigger", trigger_labels[call], "triggerExpr", None)
+            if call == "NPC好感度达到" and nums:
+                need = _int(nums[-1])
+                return _ret("favor", "NPC 好感达到 %s 后触发" % need, "triggerExpr", None)
+            if call and call not in ("任务提交", "修炼阶段达到", "修炼层数达到", "境界达到"):
+                return _ret("unknown", "触发条件：%s" % call, "triggerExpr",
+                            {"kind": "unknown", "text": "触发条件：%s" % call})
+        option = _text(quest.get("acqOptionText"))
+        npc_id = _int(quest.get("acqNpcID"))
+        if option and npc_id:
+            home = npc_homes.get(str(npc_id)) or ""
+            return _ret("dialogue",
+                        "%s与「%s」对话，选择「%s」接取" % (
+                            ("在%s" % home) if home else "",
+                            npc_names.get(str(npc_id)) or "未识别角色", option),
+                        "dialogue", None)
+        if interact_open.get(quest_id):
+            return _ret("interaction", interact_open[quest_id], "interaction",
+                        interact_checks.get(quest_id))
+        return _ret("none", "无额外开启条件，到地点即可触发", "auto", None)
+    return event_open
+
+
+def _event_dialogue_and_rewards(dialogues, drops, items, prefixes):
+    dialogue_texts = {}
+    for (dialogue_id, _sub), row in dialogues.items():
+        if dialogue_id // 100 not in prefixes:
+            continue
+        texts = [_plain(option.get("optionText")) for option in (row.get("options") or [])
+                 if isinstance(option, dict)]
+        texts = [text for text in texts if text]
+        if not texts:
+            continue
+        slot = dialogue_texts.setdefault(dialogue_id, [])
+        for text in texts:
+            if text not in slot:
+                slot.append(text)
+
+    def ending_rewards(drop_id):
+        """解析掉落表：ALL 全部获得，ONE 按权重随机其一（见 RewardDropType）。"""
+        drop = drops.get(str(drop_id))
+        if not drop:
+            return None, "all"
+        out, seen, mode = [], set(), "all"
+        for variant in drop.get("variants") or []:
+            if not isinstance(variant, dict):
+                continue
+            # RewardDropType: ALL=1 / ONE=2 / EACH_REWARD=4 / ONE_REWARD=5
+            drop_type = _int(variant.get("type"), 1)
+            mode = "one" if drop_type in (2, 5) else "all"
+            entries = [entry for entry in (variant.get("dropList") or []) if isinstance(entry, dict)]
+            weights = [max(0, _int(entry.get("dropWeight"), 1)) for entry in entries]
+            total = sum(weights) or len(entries)
+            for entry, weight in zip(entries, weights):
+                item_id = _int(entry.get("itemId"))
+                if not item_id or item_id in seen:
+                    continue
+                seen.add(item_id)
+                low = _int(entry.get("itemCountMin"), 1)
+                high = _int(entry.get("itemCountMax"), low)
+                # 全部获得时权重没有概率含义，统一按 100% 展示。
+                chance = 100.0 if mode == "all" else (
+                    (weight * 100.0 / total) if total else 100.0)
+                info = items.get(str(item_id)) or {}
+                out.append({
+                    "item": item_id, "name": info.get("name") or ("未识别物品"),
+                    "quality": info.get("quality") or 0, "type": info.get("type") or "",
+                    "price": info.get("price") or 0, "use": info.get("use") or [],
+                    "desc": info.get("desc") or "",
+                    "min": low, "max": high, "weight": weight,
+                    "chance": round(chance, 1),
+                    "expected": round(chance / 100.0 * (low + high) / 2.0, 2),
+                })
+        return out, mode
+    return dialogue_texts, ending_rewards
+
+
+def _event_build_rows(attrs, cond_exprs, currency, dialogue_texts, dialogues, direct_location, ending_rewards, event_open, events, flows, items, names, parents, quest_names, quests, tables):
+    result, stats = [], {"exact": 0, "inferred": 0, "unknown": 0}
+    # 忆海「奇遇留影」条目 id：存档 memoria.unlocked 里有它，说明玩家回忆里已收录，
+    # 可重复奇遇的结算记录被重置后仍然能据此判定达成。
+    memoria_ids = {}
+    for row in _rows(tables.get("tbmemoriaentry")):
+        if not isinstance(row, dict) or _int(row.get("category")) != 3:
+            continue
+        quest_id = _int(row.get("event_quest_id"))
+        if quest_id:
+            memoria_ids[quest_id] = _int(row.get("id"))
+    resolved = {}
+    hidden_settlements = 0
+    hidden_outcomes = {}
+    dialogue_ids = {key[0] for key in dialogues}
+    for quest_id in sorted(events):
+        rows = events[quest_id]
+        quest = quests.get(quest_id) or {}
+        stage_ids = sorted({_int(row.get("stage_quest_id")) for row in rows
+                            if _int(row.get("stage_quest_id"))})
+        desc = _plain(quest.get("description"))
+        objective_text = "\n".join(_plain(obj.get("description")) for obj in (quest.get("objectives") or [])
+                                   if isinstance(obj, dict))
+        location = direct_location(quest_id, stage_ids, desc + "\n" + objective_text)
+        tree = _build_tree(quest_id, dialogues, flows, attrs, quest_names, cond_exprs=cond_exprs)
+        ending_reqs = _ending_requirements(tree)
+        # 委托类（type=3）且完全没有对话的条目是付款/领取后的记账记录，不作为奇遇展示。
+        if not tree and quest_id not in dialogue_ids and _int(quest.get("type")) == 3:
+            hidden_settlements += 1
+            hidden_outcomes.setdefault(quest_id // 10000, []).append((quest_id, rows))
+            continue
+        # 有旁白、但所有节点都没有选项：纯旁白事件，进入后直接结算。
+        narration_only = bool(tree) and not any(
+            node.get("options") for node in (tree or {}).get("nodes", {}).values())
+        endings = []
+        for row in sorted(rows, key=lambda r: (_int(r.get("grade")), _int(r.get("id")))):
+            drop_id = _int(row.get("reward_drop_id"))
+            rewards, reward_mode = ending_rewards(drop_id) if drop_id else (None, "all")
+            grade = _int(row.get("grade"))
+            path = _ending_path(row.get("id"), row.get("title"), row.get("designer_note"))
+            path = _align_path(path, tree, attrs, items, currency)
+            endings.append({
+                "id": _int(row.get("id")), "title": _plain(row.get("title"))
+                or "未记录结局", "summary": _plain(row.get("summary")),
+                "detail": _lines(row.get("detail_lines")), "grade": grade,
+                "grade_name": EVENT_GRADE_NAMES.get(grade, "第%s档" % grade),
+                "path": path,
+                "reqs": ending_reqs.get(str(_int(row.get("id")))) or [],
+                "rewards": rewards or [], "reward_mode": reward_mode,
+                "reward_ok": True if not drop_id else rewards is not None,
+            })
+        resolved[quest_id] = location
+        result.append({
+            "id": quest_id, "name": names[quest_id], "desc": desc,
+            "open": event_open(quest_id, quest, location),
+            "one_off": bool(quest.get("oneOff")), "parent": parents[quest_id],
+            "endings": endings, "dialogue": {str(key): value for key, value in dialogue_texts.items()
+                                             if key // 100 == quest_id // 100},
+            "tree": tree,
+            "narration_only": narration_only,
+            "memoria": memoria_ids.get(quest_id, 0),
+            "has_conditions": bool(tree) and any(
+                option.get("conds") for node in (tree or {}).get("nodes", {}).values()
+                for option in node.get("options") or []),
+        })
+    return result, stats, resolved, hidden_settlements, hidden_outcomes
+
+
 def build_event(tables):
     """奇遇只读元数据：结局、奖励、地点、选项条件、探索属性与剧情路线树。"""
     ending_rows = [r for r in _rows(tables["tbrandomeventending"]) if isinstance(r, dict)]
@@ -1612,318 +2053,9 @@ def build_event(tables):
 
     # 前置任务“怎么拿到”：对话选项 / 场景交互 / 任务流程。
     # 全部从当前配置反查，不写死任务 id；游戏更新新增入口时会自动跟随。
-    dialogue_carriers = {}
-    for owner_id, owner in quests.items():
-        for objective in owner.get("objectives") or []:
-            if not isinstance(objective, dict):
-                continue
-            flow = flows.get(_int(objective.get("activeFlowId"))) or {}
-            call, index, args = _call_parts(flow.get("action") or {})
-            if index != "指定场景播放剧情" and call != "指定场景播放剧情":
-                continue
-            values = _const_args(args)
-            if len(values) >= 2 and isinstance(values[1], int):
-                dialogue_carriers.setdefault(_int(values[1]), []).append(owner_id)
+    accept_sources = _event_accept_sources(attrs, cond_aliases, dialogues, flows, layer_numbers, layer_phases, quest_names, quests, realms, spaces, tables, ui_by_action)
 
-    accept_sources = {}
-
-    def add_accept_source(quest_id, item):
-        slot = accept_sources.setdefault(_int(quest_id), [])
-        if item not in slot:
-            slot.append(item)
-
-    for (dialogue_id, sub_id), row in dialogues.items():
-        if not isinstance(row, dict):
-            continue
-        options = [option for option in (row.get("options") or []) if isinstance(option, dict)]
-        accepted = [(_text(option.get("optionText")), _accept_ids(option.get("optionExpr")))
-                    for option in options]
-        accepted = [(text, ids) for text, ids in accepted if ids]
-        if not accepted:
-            continue
-        for text, ids in accepted:
-            others = [{"option": other_text, "quests": sorted(other_ids)}
-                      for other_text, other_ids in accepted
-                      if other_text and other_text != text]
-            for quest_id in ids:
-                carriers = dialogue_carriers.get(dialogue_id) or []
-                carrier = next((qid for qid in carriers if quest_names.get(qid)), 0)
-                carrier_name = quest_names.get(carrier) or ""
-                if carrier_name and text:
-                    obtain = "在「%s」剧情中选「%s」" % (carrier_name, text)
-                elif text:
-                    obtain = "在剧情对话中选「%s」" % text
-                else:
-                    obtain = "在剧情对话中接取"
-                add_accept_source(quest_id, {
-                    "kind": "dialogue", "dialogue": dialogue_id, "sub": sub_id,
-                    "option": text, "carrier": carrier, "carrier_name": carrier_name,
-                    "text": obtain, "alternatives": others,
-                })
-
-    for row in _rows(tables.get("tbinteractaction")):
-        if not isinstance(row, dict):
-            continue
-        ids = _accept_ids(row.get("interactExpr"))
-        if not ids:
-            continue
-        action_id = _int(row.get("id"))
-        action_text = _text(row.get("textInteract")) or "场景交互"
-        ui_rows = ui_by_action.get(action_id, [])
-        for quest_id in ids:
-            if not ui_rows:
-                add_accept_source(quest_id, {
-                    "kind": "interact", "action": action_id, "scene": 0, "scene_name": "",
-                    "action_text": action_text, "unlock": "",
-                    "text": "在场景中触发「%s」" % action_text,
-                })
-                continue
-            for ui in ui_rows:
-                scene_id = _int(ui.get("spaceId"))
-                scene = spaces.get(str(scene_id)) or {}
-                scene_name = scene.get("name") or ""
-                unlock = ""
-                if ui.get("unlockConditionExpr"):
-                    unlock_expr = acquire.resolve_aliases(
-                        ui.get("unlockConditionExpr"), cond_aliases)
-                    unlock = _gate_text(unlock_expr, attrs, quest_names,
-                                        realms, layer_phases, layer_numbers, quest_id)
-                text = ("在%s触发「%s」" % (scene_name, action_text)) if scene_name \
-                    else ("触发「%s」" % action_text)
-                if unlock:
-                    text += "（%s后出现）" % unlock
-                add_accept_source(quest_id, {
-                    "kind": "interact", "action": action_id, "scene": scene_id,
-                    "scene_name": scene_name, "action_text": action_text,
-                    "unlock": unlock, "text": text,
-                })
-
-    flow_carriers = {}
-    for owner_id, owner in quests.items():
-        for objective in owner.get("objectives") or []:
-            if isinstance(objective, dict):
-                flow_carriers.setdefault(_int(objective.get("activeFlowId")), owner_id)
-    for flow_id, row in flows.items():
-        if not isinstance(row, dict):
-            continue
-        ids = _accept_ids(row.get("action"))
-        if not ids:
-            continue
-        owner = flow_carriers.get(flow_id) or 0
-        owner_name = quest_names.get(owner) or ""
-        text = ("在「%s」流程中接取" % owner_name) if owner_name else "随任务流程接取"
-        for quest_id in ids:
-            add_accept_source(quest_id, {"kind": "flow", "flow": flow_id,
-                                         "carrier": owner, "carrier_name": owner_name,
-                                         "text": text})
-
-    def prereq_items(nodes, self_id=0, self_name=""):
-        """把开启条件里正向引用的任务/剧情标记整理成前置说明；OR 分支项标 or_branch。"""
-        quest_modes, flags = {}, []
-        quest_trees, quest_required = {}, {}
-        head = self_name.split("·", 1)[0].strip() if "·" in self_name else ""
-        for node in nodes:
-            for quest_id, state, negated, under_or, cnode in _prereq_quest_refs(node):
-                # 被「非」包裹的是排除条件（例如未接取某兄弟分支），不是要玩家去完成的前置。
-                if negated:
-                    continue
-                if self_id and quest_id == _int(self_id):
-                    continue
-                row = quests.get(quest_id) or {}
-                # 同系列 hidden 阶段任务（温养/已领之类的内部记账）不是玩家前置；
-                # 但「母奇遇·分支」里的母奇遇（如 第一件法宝 → 第一件法宝·白火认主）要保留。
-                if row.get("hidden") and self_id and quest_id // 10000 == _int(self_id) // 10000:
-                    if not head or (quest_names.get(quest_id) or "") != head:
-                        continue
-                quest_modes.setdefault(quest_id, set()).add(state)
-                if not under_or:
-                    quest_required[quest_id] = True
-                tree = acquire.collect(cnode, {"quest_names": quest_names, "attrs": attrs}, self_id)
-                slot = quest_trees.setdefault(quest_id, [])
-                if tree and tree not in slot:
-                    slot.append(tree)
-            for flag in _flag_refs(node):
-                if flag not in flags:
-                    flags.append(flag)
-        out = []
-        for quest_id in sorted(quest_modes):
-            row = quests.get(quest_id) or {}
-            sources = accept_sources.get(quest_id) or []
-            alternatives = []
-            for source in sources:
-                for alt in source.get("alternatives") or []:
-                    if alt not in alternatives:
-                        alternatives.append(alt)
-            obtain = [source.get("text") for source in sources if source.get("text")]
-            hidden = bool(row.get("hidden"))
-            quest_type = _int(row.get("type"))
-            if not obtain:
-                obtain = ["获取方式待确认（当前配置没有识别到接取入口）"] \
-                    if hidden or quest_type == 3 or quest_id not in quests \
-                    else ["随主线 / 任务流程推进"]
-            trees = quest_trees.get(quest_id) or []
-            check_tree = trees[0] if len(trees) == 1 else (
-                {"mode": "any", "parts": trees} if trees else None)
-            out.append({
-                "type": "quest", "quest": quest_id,
-                "name": quest_names.get(quest_id) or "未识别任务",
-                "hidden": hidden,
-                "quest_type": quest_type,
-                "missing": quest_id not in quests,
-                "modes": sorted(quest_modes[quest_id]),
-                "or_branch": not quest_required.get(quest_id, False),
-                "check_tree": check_tree,
-                "obtain": obtain,
-                "alternatives": alternatives,
-            })
-        for flag in flags:
-            out.append({"type": "flag", "name": flag,
-                        "note": "剧情标记（非任务），需在对应场景完成前置剧情"})
-        return out
-
-
-    # 场景交互点的开启条件（例：先完成某主线才出现），奇遇也从这里取，和支线同源。
-    interact_open = {}
-    interact_checks = {}
-    interact_nodes = {}
-    for row in _rows(tables.get("tbinteractaction")):
-        if not isinstance(row, dict):
-            continue
-        matched = {value for value in _expr_ints(row.get("interactExpr")) if value in candidates}
-        if not matched:
-            continue
-        node = row.get("openConditionExpr") or {}
-        action_id = _int(row.get("id"))
-        for quest_id in matched:
-            unlock_parts = []
-            unlock_trees = []
-            for unlock in ui_unlock.get(action_id, []):
-                unlock = acquire.resolve_aliases(unlock, cond_aliases)
-                interact_nodes.setdefault(quest_id, []).append(unlock)
-                text = _gate_text(unlock, attrs, quest_names, realms, layer_phases,
-                                  layer_numbers, quest_id)
-                if text:
-                    unlock_parts.append(text)
-                tree = acquire.collect(unlock, {"quest_names": quest_names, "realms": realms,
-                                                "layer_phases": layer_phases, "attrs": attrs,
-                                                "layer_local": layer_numbers})
-                if tree:
-                    unlock_trees.append(tree)
-            node = acquire.resolve_aliases(node, cond_aliases)
-            interact_nodes.setdefault(quest_id, []).append(node)
-            action_text = _gate_text(node, attrs, quest_names, realms, layer_phases,
-                                     layer_numbers, quest_id, ignore_family=True)
-            text = acquire.combine(" 且 ".join(unlock_parts), action_text)
-            if text:
-                interact_open[quest_id] = acquire.combine(interact_open.get(quest_id), text)
-            action_tree = acquire.collect(node, {"quest_names": quest_names, "attrs": attrs,
-                                                 "realms": realms, "layer_phases": layer_phases,
-                                                 "layer_local": layer_numbers,
-                                                 "ignore_family": True}, quest_id)
-            trees = unlock_trees + ([action_tree] if action_tree else [])
-            if trees:
-                interact_checks[quest_id] = ({"mode": "all", "parts": trees}
-                                             if len(trees) > 1 else trees[0])
-
-    def event_open(quest_id, quest, location=None):
-        """奇遇开启条件与支线共用同一套字段优先级：接取条件 > 触发表达式 > 对话选项 > 交互点。"""
-        sect = (location or {}).get("sect")
-        sect_text = ""
-        sect_tree = None
-        if sect:
-            sect_name = (location or {}).get("sect_name") or "未识别宗门"
-            sect_text = "加入「%s」" % sect_name
-            sect_tree = {"kind": "sect", "need": _int(sect)}
-        cond_row = cond_rows.get(str(_int(quest.get("acqCondition")))) or {}
-        base_text, base_tree, cond_expr = "", None, None
-        if cond_row:
-            cond_expr = acquire.resolve_aliases(cond_row.get("condition"), cond_aliases)
-            base_text = _gate_text(cond_expr, attrs, quest_names,
-                                   realms, layer_phases, layer_numbers, quest_id)
-            base_tree = acquire.collect(cond_expr,
-                                        {"quest_names": quest_names, "attrs": attrs,
-                                         "realms": realms, "layer_phases": layer_phases,
-                                         "layer_local": layer_numbers},
-                                        quest_id)
-        trigger = acquire.resolve_aliases(quest.get("triggerExpr") or {}, cond_aliases)
-        _name, call, targs = _call_parts(trigger)
-        prereq_nodes = ([cond_expr] if cond_expr is not None else []) \
-            + (interact_nodes.get(quest_id) or []) + [trigger]
-        prereqs = prereq_items(prereq_nodes, quest_id, names.get(quest_id) or "")
-
-        def _ret(kind, text, source, checks):
-            """接取条件与地点/交互门槛同时成立才算开启，不能只取其中一个。"""
-            if base_text and text.startswith("无额外开启条件"):
-                text = ""
-            if kind != "interaction" and interact_open.get(quest_id):
-                text = acquire.combine(text, interact_open[quest_id])
-                checks = _merge_checks(checks, interact_checks.get(quest_id))
-            if sect_tree:
-                text = acquire.combine(text, sect_text)
-                checks = _merge_checks(checks, sect_tree)
-            return {"kind": kind, "text": acquire.combine(base_text, text), "source": source,
-                    "checks": _merge_checks(base_tree, checks), "prereqs": prereqs,
-                    "trigger_note": _trigger_note({"kind": kind})}
-
-        def _merge_checks(*trees):
-            items = [tree for tree in trees if tree]
-            if not items:
-                return None
-            return {"mode": "all", "parts": items} if len(items) > 1 else items[0]
-        nums = [value for value in _const_args(targs) if isinstance(value, (int, float))]
-        if _name == "任务触发" and call == "进入场景" and nums:
-            info = spaces.get(str(_int(nums[0]))) or {}
-            place = " / ".join([part for part in (info.get("path") or []) if part]) \
-                or info.get("name") or "未识别地点"
-            return _ret("enter_scene", "进入「%s」时自动触发" % place, "triggerExpr", None)
-        if call == "任务提交" and nums:
-            labels = [quest_names.get(_int(value)) or "未识别任务" for value in nums]
-            return _ret("quest", "完成「%s」后出现" % "」或「".join(labels), "triggerExpr",
-                        {"mode": "any", "parts": [
-                            {"kind": "quest", "quest": _int(value), "mode": "任务提交"}
-                            for value in nums]})
-        if call in ("修炼阶段达到", "境界达到") and nums:
-            realm_id = str(_int(nums[0]))
-            return _ret("realm", "境界达到「%s」" % (realms.get(realm_id) or "未知境界"),
-                        "triggerExpr", {"kind": "realm", "need": _int(nums[0])})
-        if call == "修炼层数达到" and nums:
-            layer_id = str(_int(nums[0]))
-            level = _int(nums[0])
-            return _ret("layer", "修为达到「%s」（第 %s 层）" % (
-                layer_phases.get(layer_id) or ("第 %s 层" % (layer_numbers.get(layer_id) or level)),
-                layer_numbers.get(layer_id) or level), "triggerExpr",
-                {"kind": "layer", "need": level})
-        # 其余「任务触发.XXX」统一翻成人话；没见过的写法也要露出来，不能静默当成无门槛。
-        trigger_labels = {
-            "进入任一场景": "进入任意场景时自动触发",
-            "接取条件满足": "满足接取条件时自动触发",
-            "首次加入宗门": "首次加入宗门时触发",
-            "剧情组播放完毕": "剧情播放完后触发",
-            "修炼层数修为已满": "当前层修为满后触发",
-            "新手完成": "完成新手引导后触发",
-        }
-        if _name == "任务触发":
-            if call in trigger_labels:
-                return _ret("trigger", trigger_labels[call], "triggerExpr", None)
-            if call == "NPC好感度达到" and nums:
-                need = _int(nums[-1])
-                return _ret("favor", "NPC 好感达到 %s 后触发" % need, "triggerExpr", None)
-            if call and call not in ("任务提交", "修炼阶段达到", "修炼层数达到", "境界达到"):
-                return _ret("unknown", "触发条件：%s" % call, "triggerExpr",
-                            {"kind": "unknown", "text": "触发条件：%s" % call})
-        option = _text(quest.get("acqOptionText"))
-        npc_id = _int(quest.get("acqNpcID"))
-        if option and npc_id:
-            home = npc_homes.get(str(npc_id)) or ""
-            return _ret("dialogue",
-                        "%s与「%s」对话，选择「%s」接取" % (
-                            ("在%s" % home) if home else "",
-                            npc_names.get(str(npc_id)) or "未识别角色", option),
-                        "dialogue", None)
-        if interact_open.get(quest_id):
-            return _ret("interaction", interact_open[quest_id], "interaction",
-                        interact_checks.get(quest_id))
-        return _ret("none", "无额外开启条件，到地点即可触发", "auto", None)
+    event_open = _event_open_checks(accept_sources, attrs, candidates, cond_aliases, cond_rows, layer_numbers, layer_phases, names, npc_homes, npc_names, quest_names, quests, realms, spaces, tables, ui_unlock)
     parents = {}
     for quest_id, name in names.items():
         parent = 0
@@ -1936,121 +2068,9 @@ def build_event(tables):
         parents[quest_id] = parent
 
     prefixes = {quest_id // 100 for quest_id in events}
-    dialogue_texts = {}
-    for (dialogue_id, _sub), row in dialogues.items():
-        if dialogue_id // 100 not in prefixes:
-            continue
-        texts = [_plain(option.get("optionText")) for option in (row.get("options") or [])
-                 if isinstance(option, dict)]
-        texts = [text for text in texts if text]
-        if not texts:
-            continue
-        slot = dialogue_texts.setdefault(dialogue_id, [])
-        for text in texts:
-            if text not in slot:
-                slot.append(text)
+    dialogue_texts, ending_rewards = _event_dialogue_and_rewards(dialogues, drops, items, prefixes)
 
-    def ending_rewards(drop_id):
-        """解析掉落表：ALL 全部获得，ONE 按权重随机其一（见 RewardDropType）。"""
-        drop = drops.get(str(drop_id))
-        if not drop:
-            return None, "all"
-        out, seen, mode = [], set(), "all"
-        for variant in drop.get("variants") or []:
-            if not isinstance(variant, dict):
-                continue
-            # RewardDropType: ALL=1 / ONE=2 / EACH_REWARD=4 / ONE_REWARD=5
-            drop_type = _int(variant.get("type"), 1)
-            mode = "one" if drop_type in (2, 5) else "all"
-            entries = [entry for entry in (variant.get("dropList") or []) if isinstance(entry, dict)]
-            weights = [max(0, _int(entry.get("dropWeight"), 1)) for entry in entries]
-            total = sum(weights) or len(entries)
-            for entry, weight in zip(entries, weights):
-                item_id = _int(entry.get("itemId"))
-                if not item_id or item_id in seen:
-                    continue
-                seen.add(item_id)
-                low = _int(entry.get("itemCountMin"), 1)
-                high = _int(entry.get("itemCountMax"), low)
-                # 全部获得时权重没有概率含义，统一按 100% 展示。
-                chance = 100.0 if mode == "all" else (
-                    (weight * 100.0 / total) if total else 100.0)
-                info = items.get(str(item_id)) or {}
-                out.append({
-                    "item": item_id, "name": info.get("name") or ("未识别物品"),
-                    "quality": info.get("quality") or 0, "type": info.get("type") or "",
-                    "price": info.get("price") or 0, "use": info.get("use") or [],
-                    "desc": info.get("desc") or "",
-                    "min": low, "max": high, "weight": weight,
-                    "chance": round(chance, 1),
-                    "expected": round(chance / 100.0 * (low + high) / 2.0, 2),
-                })
-        return out, mode
-
-    result, stats = [], {"exact": 0, "inferred": 0, "unknown": 0}
-    # 忆海「奇遇留影」条目 id：存档 memoria.unlocked 里有它，说明玩家回忆里已收录，
-    # 可重复奇遇的结算记录被重置后仍然能据此判定达成。
-    memoria_ids = {}
-    for row in _rows(tables.get("tbmemoriaentry")):
-        if not isinstance(row, dict) or _int(row.get("category")) != 3:
-            continue
-        quest_id = _int(row.get("event_quest_id"))
-        if quest_id:
-            memoria_ids[quest_id] = _int(row.get("id"))
-    resolved = {}
-    hidden_settlements = 0
-    hidden_outcomes = {}
-    dialogue_ids = {key[0] for key in dialogues}
-    for quest_id in sorted(events):
-        rows = events[quest_id]
-        quest = quests.get(quest_id) or {}
-        stage_ids = sorted({_int(row.get("stage_quest_id")) for row in rows
-                            if _int(row.get("stage_quest_id"))})
-        desc = _plain(quest.get("description"))
-        objective_text = "\n".join(_plain(obj.get("description")) for obj in (quest.get("objectives") or [])
-                                   if isinstance(obj, dict))
-        location = direct_location(quest_id, stage_ids, desc + "\n" + objective_text)
-        tree = _build_tree(quest_id, dialogues, flows, attrs, quest_names, cond_exprs=cond_exprs)
-        ending_reqs = _ending_requirements(tree)
-        # 委托类（type=3）且完全没有对话的条目是付款/领取后的记账记录，不作为奇遇展示。
-        if not tree and quest_id not in dialogue_ids and _int(quest.get("type")) == 3:
-            hidden_settlements += 1
-            hidden_outcomes.setdefault(quest_id // 10000, []).append((quest_id, rows))
-            continue
-        # 有旁白、但所有节点都没有选项：纯旁白事件，进入后直接结算。
-        narration_only = bool(tree) and not any(
-            node.get("options") for node in (tree or {}).get("nodes", {}).values())
-        endings = []
-        for row in sorted(rows, key=lambda r: (_int(r.get("grade")), _int(r.get("id")))):
-            drop_id = _int(row.get("reward_drop_id"))
-            rewards, reward_mode = ending_rewards(drop_id) if drop_id else (None, "all")
-            grade = _int(row.get("grade"))
-            path = _ending_path(row.get("id"), row.get("title"), row.get("designer_note"))
-            path = _align_path(path, tree, attrs, items, currency)
-            endings.append({
-                "id": _int(row.get("id")), "title": _plain(row.get("title"))
-                or "未记录结局", "summary": _plain(row.get("summary")),
-                "detail": _lines(row.get("detail_lines")), "grade": grade,
-                "grade_name": EVENT_GRADE_NAMES.get(grade, "第%s档" % grade),
-                "path": path,
-                "reqs": ending_reqs.get(str(_int(row.get("id")))) or [],
-                "rewards": rewards or [], "reward_mode": reward_mode,
-                "reward_ok": True if not drop_id else rewards is not None,
-            })
-        resolved[quest_id] = location
-        result.append({
-            "id": quest_id, "name": names[quest_id], "desc": desc,
-            "open": event_open(quest_id, quest, location),
-            "one_off": bool(quest.get("oneOff")), "parent": parents[quest_id],
-            "endings": endings, "dialogue": {str(key): value for key, value in dialogue_texts.items()
-                                             if key // 100 == quest_id // 100},
-            "tree": tree,
-            "narration_only": narration_only,
-            "memoria": memoria_ids.get(quest_id, 0),
-            "has_conditions": bool(tree) and any(
-                option.get("conds") for node in (tree or {}).get("nodes", {}).values()
-                for option in node.get("options") or []),
-        })
+    result, stats, resolved, hidden_settlements, hidden_outcomes = _event_build_rows(attrs, cond_exprs, currency, dialogue_texts, dialogues, direct_location, ending_rewards, event_open, events, flows, items, names, parents, quest_names, quests, tables)
 
     by_id = {event["id"]: event for event in result}
     for event in result:

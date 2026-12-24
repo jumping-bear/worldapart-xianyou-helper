@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """奇遇：结局、奖励与剧情树。"""
 from meta_update import SCHEMA as DATA_SCHEMA
 
@@ -9,6 +9,8 @@ KEY, LABEL = "event", "奇遇"
 KEY, LABEL_EN = "event", "Encounters"
 ORDER, SELECT, SCHEMA = 40, "latest", 60  # 模块自有缓存版本，数据结构或统计口径变化时递增
 SNAPSHOT = "event_meta.json"
+# rows.character 是全局角色摘要（页面顶栏/导航使用），由共享层按声明提取。
+PROFILE = "character"
 TABLES = frozenset({
     "tbrandomeventending", "tbrewarddrop", "tbquest", "tbitem", "tbitemtype",
     "tbspace", "tbcultivaterealm", "tbcultivatephase", "tbcultivatelayer",

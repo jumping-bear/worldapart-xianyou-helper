@@ -277,6 +277,352 @@ def _quest_encounters_by_npc(qrows, spaces_raw, init_npc_rows, track_list):
     return pairs
 
 
+
+def _build_dispatch_rows(tables, ranks_info, species_names, quality_names, elements_map, npc_names, item_ids):
+    # 灵宠派遣（kind == 4，PetDispatchBatch.Rows 实证）及词条
+    dispatch_rows = []
+    hd_rows = [r for r in _rows_of(tables, "tbhomedispatch") if _int(r.get("kind")) == _PET_DISPATCH_KIND]
+    for row in sorted(hd_rows, key=lambda r: (_int(r.get("petTier")), str(r.get("id") or ""))):
+        needs = []
+        rank_req = _int(row.get("needPetRank"))
+        if rank_req > 0:
+            rname = (ranks_info.get(str(rank_req)) or {}).get("name") or "未识别等阶"
+            needs.append({"type": "rank", "value": rank_req,
+                          "must": bool(row.get("needPetRankMust")),
+                          "label": "等阶 ≥ %s" % rname})
+        c_rank = _int(row.get("comboPetRank"))
+        c_species = _int(row.get("comboPetSpecies"))
+        c_element = _number_from_field(row.get("comboPetElement"))
+        # DispatchNeed.Of：comboPetRank > 0 且 (comboPetSpecies != 0 或 comboPetElement 非空)
+        if c_rank > 0 and (c_species != 0 or c_element > 0):
+            bits = []
+            rname = (ranks_info.get(str(c_rank)) or {}).get("name") or "未识别等阶"
+            bits.append("等阶 ≥ %s" % rname)
+            if c_species != 0:
+                bits.append(species_names.get(str(c_species)) or "未识别种类")
+            if c_element > 0:
+                bits.append(elements_map.get(str(c_element)) or "未识别属性")
+            needs.append({"type": "combo", "rank": c_rank, "species": c_species, "element": c_element,
+                          "must": bool(row.get("comboPetMust")),
+                          "label": "组合：" + "·".join(bits)})
+        species_req = _int(row.get("needPetSpecies"))
+        if species_req > 0:
+            needs.append({"type": "species", "value": species_req,
+                          "must": bool(row.get("needPetSpeciesMust")),
+                          "label": "种类：" + (species_names.get(str(species_req)) or "未识别种类")})
+        quality_req = _int(row.get("needPetQuality"))
+        if quality_req > 0:
+            needs.append({"type": "quality", "value": quality_req,
+                          "must": bool(row.get("needPetQualityMust")),
+                          "label": "品质 ≥ " + (quality_names.get(str(quality_req)) or "未识别品质")})
+        element_req = _number_from_field(row.get("needElement"))
+        if element_req > 0:
+            needs.append({"type": "element", "value": element_req,
+                          "must": bool(row.get("needElementMust")),
+                          "label": "五行：" + (elements_map.get(str(element_req)) or "未识别属性")})
+        # DispatchNeed.Of：needElement2 为第二条五行词条（must 保持默认 false，不加 must 字段赋值）
+        element_req2 = _number_from_field(row.get("needElement2"))
+        if element_req2 > 0:
+            needs.append({"type": "element", "value": element_req2,
+                          "must": False,
+                          "label": "五行：" + (elements_map.get(str(element_req2)) or "未识别属性")})
+        for who in (row.get("needWho") or []):
+            wid = _int(who)
+            if wid <= 0:
+                continue
+            pname = (npc_names.get(str(wid)) or "")
+            # DispatchNeed.Of：kind==4 时 WhoNeed.must 取 needWhoMust（非恒为 True）
+            needs.append({"type": "who", "npc": wid, "must": bool(row.get("needWhoMust")),
+                          "label": "指定灵宠：" + (pname or "未识别灵宠")})
+
+        show_ids = []
+        for iid in (row.get("showMany") or []):
+            v = _int(iid)
+            if v and v not in show_ids:
+                show_ids.append(v)
+                item_ids.add(v)
+        rare_ids = []
+        for iid in (row.get("showRare") or []):
+            v = _int(iid)
+            if v and v not in rare_ids:
+                rare_ids.append(v)
+                item_ids.add(v)
+
+        dispatch_rows.append({
+            "id": str(row.get("id") or ""),
+            "name": _plain(row.get("name")) or "未识别差事",
+            "desc": _plain(row.get("desc")),
+            "crew_min": _int(row.get("crewMin")),
+            "crew_max": _int(row.get("crewMax")),
+            "pet_tier": _int(row.get("petTier")),
+            "needs": needs,
+            "show": show_ids[:4],
+            "rare": rare_ids[:3],
+        })
+
+
+    return dispatch_rows
+
+
+def _build_items_info(item_ids, items_rows, item_types, source_routes):
+    items_info = {}
+    for iid in sorted(item_ids):
+        row = items_rows.get(iid) or {}
+        routes = []
+        for rt in (row.get("sourceRoutes") or []):
+            rid = _number_from_field(rt)
+            text = source_routes.get(rid, "")
+            if text and text not in routes:
+                routes.append(text)
+        it_row = item_types.get(_int(row.get("itemType"))) or {}
+        items_info[str(iid)] = {
+            "name": _plain(row.get("itemName")),
+            "type_name": _plain(it_row.get("typeName")),
+            "hide_in_bag": bool(it_row.get("hideInBag")),
+            "price": _int(row.get("price")),
+            "steal_id": _int(row.get("steal_id")),
+            "req_layer": _int(row.get("required_cultivation")),
+            "demand_deduct_base": _int(row.get("intimacy_deduction")),
+            "can_demand_item": bool(row.get("canDemand")),
+            "routes": routes,
+            "can_deal": bool(row.get("canDeal")),
+            "can_gift": bool(row.get("canGift")),
+        }
+
+
+    return items_info
+
+
+def _build_demand_info(tables, consts, qrows, pets_list, npc_cfg_map):
+    # ---- 索要/交易/境界层/任务奖励来源派生（规则出处：NpcItemDemandTool 与 NpcBagModel）----
+    # 1. 索要好感折算表：NpcItemDemandTool.TryGetEffectiveIntimacyDeduction 用 GetRule(type=1, realmId)
+    #    查 tbnpcinteractaffinitycostrule，Calculate 公式折算后扣好感。
+    demand_rules = {}
+    for rr in _rows_of(tables, "tbnpcinteractaffinitycostrule"):
+        if _int(rr.get("type")) == _DEMAND_COST_RULE_TYPE:
+            rid = _int(rr.get("realmId"))
+            demand_rules[str(rid)] = {
+                "mult": _int(rr.get("efficiencyMultiplier")),
+                "step": _int(rr.get("roundingStep")),
+            }
+
+    # 2. 索要交互动作 id 与次数限制：TbConstants.NPC_DIALOGUE_ITEM_DEMAND_INTERACT_ACTION_ID
+    ia_rows = _indexed_dict(_rows_of(tables, "tbinteractaction"))
+    demand_action_id = _int(consts.get("NPC_DIALOGUE_ITEM_DEMAND_INTERACT_ACTION_ID"))
+    da_row = ia_rows.get(demand_action_id) or {}
+    demand_action_cfg = {
+        "action_id": demand_action_id,
+        "use_limit": _int(da_row.get("useLimit")),
+        "cycle_type": _int(da_row.get("resetCycleType")),
+        "cycle_value": _int(da_row.get("resetCycleValue")),
+    }
+
+    # 3. 境界层表：tbcultivatelayer.phase → tbcultivatephase（phase_name 与 realm 大境界 id）
+    phase_rows = _indexed_dict(_rows_of(tables, "tbcultivatephase"))
+    layers_info = {}
+    for lid, lr in _indexed_dict(_rows_of(tables, "tbcultivatelayer")).items():
+        pr = phase_rows.get(_int(lr.get("phase"))) or {}
+        phase_name = _plain(pr.get("phase_name"))
+        layer_no = _int(lr.get("layer"))
+        label = ("%s·第%d层" % (phase_name, layer_no)) if phase_name and layer_no else (phase_name or "未识别境界")
+        layers_info[str(lid)] = {
+            "label": label,
+            "phase_name": phase_name or "未识别境界",
+            "realm_id": _int(pr.get("realm")),
+        }
+
+    # 4. 索要好感天赋折扣：NpcInteractOutGameEffectDomain 的 effectDomain=17，
+    #    sourceType=4（天赋节点），DSL 键「索要好感消耗降低」。
+    tn_rows_all = _indexed_dict(_rows_of(tables, "tbtalentpathnode"))
+    demand_discount_talents = {}
+    for er in _rows_of(tables, "tbexploreleveloutgameeffect"):
+        if _int(er.get("effectDomain")) != _NPC_INTERACT_EFFECT_DOMAIN:
+            continue
+        if _int(er.get("sourceType")) != _TALENT_NODE_SOURCE:
+            continue
+        nid = _int(er.get("sourceId"))
+        if nid not in tn_rows_all:
+            continue
+        pct = _extract_demand_discount_pct(er.get("effectExprs"))
+        if pct:
+            demand_discount_talents[str(nid)] = demand_discount_talents.get(str(nid), 0) + pct
+
+    # 5. 奖励任务来源：从 tbrewarddrop 反查「哪个任务的 rewardId / objective.rewardId 掉落该信物」
+    dr_rows_all = _rows_of(tables, "tbrewarddrop")
+    dr_by_id = {_int(r.get("id")): r for r in dr_rows_all if _int(r.get("id"))}
+    pool_items = {}
+    for dr_row in dr_rows_all:
+        pid = _int(dr_row.get("id"))
+        if not pid:
+            continue
+        s = pool_items.setdefault(pid, set())
+        for v in (dr_row.get("variants") or []):
+            if not isinstance(v, dict):
+                continue
+            for d in (v.get("dropList") or []):
+                if isinstance(d, dict):
+                    iid = _int(d.get("itemId"))
+                    if iid:
+                        s.add(iid)
+    contract_item_ids = set(_int(p.get("contract_item")) for p in pets_list if _int(p.get("contract_item")))
+    token_source_qids = {cid: {} for cid in contract_item_ids}
+    for qr in qrows:
+        qid = _int(qr.get("id"))
+        if not qid:
+            continue
+        qname = _plain(qr.get("name")) or "未识别任务"
+        # 总奖励与目标奖励分别归集
+        reward_checks = [(_number_from_field(qr.get("rewardId")), _plain(qr.get("description")))]
+        for ob in (qr.get("objectives") or []):
+            if isinstance(ob, dict):
+                reward_checks.append((_number_from_field(ob.get("rewardId")), _plain(ob.get("description"))))
+        for pid, obj_txt in reward_checks:
+            if not pid:
+                continue
+            for cid in (pool_items.get(pid) or set()) & contract_item_ids:
+                bucket = token_source_qids[cid]
+                if qid not in bucket:
+                    bucket[qid] = {"id": qid, "name": qname, "obj": obj_txt}
+
+    token_sources = {}
+    for cid, qdict in token_source_qids.items():
+        if qdict:
+            token_sources[str(cid)] = sorted(qdict.values(), key=lambda x: x["id"])[:5]
+
+    # 6. 灵石与好感上限常量
+    spirit_stone_item = _int(consts.get("SPIRIT_STONE_ITEM_ID"))
+    initial_max_intimacy = _int(consts.get("INITIAL_MAX_INTIMACY"))
+
+    # 7. 通用信物在比武大会奖励中的单次产出范围（tbtournamentreward.reward_drop_id → tbrewarddrop）
+    common_contract_id = _int(consts.get("PET_COMMON_CONTRACT_ITEM_ID"))
+    t_counts = []
+    for tr in _rows_of(tables, "tbtournamentreward"):
+        pid = _int(tr.get("reward_drop_id"))
+        dr_row = dr_by_id.get(pid)
+        if not dr_row:
+            continue
+        for v in (dr_row.get("variants") or []):
+            if not isinstance(v, dict):
+                continue
+            for d in (v.get("dropList") or []):
+                if isinstance(d, dict) and _int(d.get("itemId")) == common_contract_id:
+                    cmin = _int(d.get("itemCountMin"), 1)
+                    cmax = _int(d.get("itemCountMax"), cmin)
+                    if cmax > 0:
+                        t_counts.append((cmin, max(cmin, cmax)))
+    tournament_reward_range = [min(x[0] for x in t_counts), max(x[1] for x in t_counts)] if t_counts else None
+
+    npc_can_steal = {}
+    for nid, ncfg in npc_cfg_map.items():
+        if ncfg.get("can_steal"):
+            npc_can_steal[str(nid)] = True
+
+
+    return {
+        "demand_rules": demand_rules,
+        "demand_action_cfg": demand_action_cfg,
+        "layers_info": layers_info,
+        "demand_discount_talents": demand_discount_talents,
+        "token_sources": token_sources,
+        "spirit_stone_item": spirit_stone_item,
+        "initial_max_intimacy": initial_max_intimacy,
+        "tournament_reward_range": tournament_reward_range,
+        "npc_can_steal": npc_can_steal,
+    }
+
+
+def _build_talent_path(tables, warnings):
+    # 御兽道途：由 effectDomain == 28 的效果反查节点与道途，不写死路径名与节点 id
+    effect_rows = [r for r in _rows_of(tables, "tbexploreleveloutgameeffect")
+                   if _int(r.get("effectDomain")) == _BATTLE_PET_EFFECT_DOMAIN]
+    tn_rows = _indexed_dict(_rows_of(tables, "tbtalentpathnode"))
+    node_effects = {}
+    for er in effect_rows:
+        source_type = _int(er.get("sourceType"), _TALENT_NODE_SOURCE)
+        nid = _int(er.get("sourceId"))
+        if source_type != _TALENT_NODE_SOURCE or nid not in tn_rows:
+            continue
+        effects, unknown = _extract_pet_effects(er.get("effectExprs"))
+        node_effects.setdefault(nid, []).extend(effects)
+        for key in unknown:
+            warnings.append("御兽天赋「%s」含未识别的效果表达式：%s" % (
+                _plain((tn_rows.get(nid) or {}).get("name")) or "未识别天赋", key))
+
+    path_row = None
+    for pr in _rows_of(tables, "tbtalentpath"):
+        nids = set(_int(x) for x in (pr.get("node_ids") or []))
+        if nids & set(node_effects):
+            path_row = pr
+            break
+
+    talent_path = {"id": 0, "name": "", "desc": "", "nodes": []}
+    if path_row:
+        talent_path = {
+            "id": _int(path_row.get("id")),
+            "name": _plain(path_row.get("name")),
+            "desc": _plain(path_row.get("desc")),
+            "nodes": [],
+        }
+        for nid in [_int(x) for x in (path_row.get("node_ids") or [])]:
+            nr = tn_rows.get(nid)
+            if not nr:
+                continue
+            talent_path["nodes"].append({
+                "id": nid,
+                "name": _plain(nr.get("name")),
+                "desc": _plain(nr.get("desc")),
+                "cost": _int(nr.get("cost")),
+                "pre": [_int(x) for x in (nr.get("pre_nodes") or []) if _int(x)],
+                "x": _int(nr.get("pos_x")),
+                "y": _int(nr.get("pos_y")),
+                "unimplemented": bool(nr.get("is_unimplemented")),
+                "effects": node_effects.get(nid, []),
+            })
+    else:
+        warnings.append("未找到灵宠对应的御兽道途配置，仅展示基础灵宠信息")
+
+
+    return talent_path
+
+
+def _build_bond_and_unlock(tables, qmap, spaces_info):
+    # 灵宠往事类型（source == 30）
+    bond_types = {}
+    for br in _rows_of(tables, "tbmemoriabondtype"):
+        if _int(br.get("source")) != _MEMORIA_PET_SOURCE:
+            continue
+        bid = _int(br.get("id"))
+        if not bid:
+            continue
+        bond_types[str(bid)] = {
+            "name": _plain(br.get("name")),
+            "text": _plain(br.get("text")),
+        }
+
+    unlock_q = qmap.get(_UNLOCK_QUEST_ID) or {}
+    unlock_space = ""
+    for v in _expr_ints(unlock_q.get("triggerExpr")):
+        sp = spaces_info.get(str(v))
+        if sp and sp.get("label"):
+            unlock_space = sp["label"]
+            break
+    unlock_objective = ""
+    for ob in (unlock_q.get("objectives") or []):
+        if isinstance(ob, dict):
+            txt = _plain(ob.get("description"))
+            if txt:
+                unlock_objective = txt
+                break
+
+
+    return bond_types, {
+        "id": _UNLOCK_QUEST_ID,
+        "name": _plain(unlock_q.get("name")) if unlock_q else "",
+        "objective": unlock_objective,
+        "location": unlock_space,
+    }
+
+
 def build(tables):
     warnings = []
     consts = _const_map(tables)
@@ -472,283 +818,20 @@ def build(tables):
             "realm": xlink.startswith("Passives/PetRealm_"),
         }
 
-    # 灵宠派遣（kind == 4，PetDispatchBatch.Rows 实证）及词条
-    dispatch_rows = []
-    hd_rows = [r for r in _rows_of(tables, "tbhomedispatch") if _int(r.get("kind")) == _PET_DISPATCH_KIND]
-    for row in sorted(hd_rows, key=lambda r: (_int(r.get("petTier")), str(r.get("id") or ""))):
-        needs = []
-        rank_req = _int(row.get("needPetRank"))
-        if rank_req > 0:
-            rname = (ranks_info.get(str(rank_req)) or {}).get("name") or "未识别等阶"
-            needs.append({"type": "rank", "value": rank_req,
-                          "must": bool(row.get("needPetRankMust")),
-                          "label": "等阶 ≥ %s" % rname})
-        c_rank = _int(row.get("comboPetRank"))
-        c_species = _int(row.get("comboPetSpecies"))
-        c_element = _number_from_field(row.get("comboPetElement"))
-        # DispatchNeed.Of：comboPetRank > 0 且 (comboPetSpecies != 0 或 comboPetElement 非空)
-        if c_rank > 0 and (c_species != 0 or c_element > 0):
-            bits = []
-            rname = (ranks_info.get(str(c_rank)) or {}).get("name") or "未识别等阶"
-            bits.append("等阶 ≥ %s" % rname)
-            if c_species != 0:
-                bits.append(species_names.get(str(c_species)) or "未识别种类")
-            if c_element > 0:
-                bits.append(elements_map.get(str(c_element)) or "未识别属性")
-            needs.append({"type": "combo", "rank": c_rank, "species": c_species, "element": c_element,
-                          "must": bool(row.get("comboPetMust")),
-                          "label": "组合：" + "·".join(bits)})
-        species_req = _int(row.get("needPetSpecies"))
-        if species_req > 0:
-            needs.append({"type": "species", "value": species_req,
-                          "must": bool(row.get("needPetSpeciesMust")),
-                          "label": "种类：" + (species_names.get(str(species_req)) or "未识别种类")})
-        quality_req = _int(row.get("needPetQuality"))
-        if quality_req > 0:
-            needs.append({"type": "quality", "value": quality_req,
-                          "must": bool(row.get("needPetQualityMust")),
-                          "label": "品质 ≥ " + (quality_names.get(str(quality_req)) or "未识别品质")})
-        element_req = _number_from_field(row.get("needElement"))
-        if element_req > 0:
-            needs.append({"type": "element", "value": element_req,
-                          "must": bool(row.get("needElementMust")),
-                          "label": "五行：" + (elements_map.get(str(element_req)) or "未识别属性")})
-        # DispatchNeed.Of：needElement2 为第二条五行词条（must 保持默认 false，不加 must 字段赋值）
-        element_req2 = _number_from_field(row.get("needElement2"))
-        if element_req2 > 0:
-            needs.append({"type": "element", "value": element_req2,
-                          "must": False,
-                          "label": "五行：" + (elements_map.get(str(element_req2)) or "未识别属性")})
-        for who in (row.get("needWho") or []):
-            wid = _int(who)
-            if wid <= 0:
-                continue
-            pname = (npc_names.get(str(wid)) or "")
-            # DispatchNeed.Of：kind==4 时 WhoNeed.must 取 needWhoMust（非恒为 True）
-            needs.append({"type": "who", "npc": wid, "must": bool(row.get("needWhoMust")),
-                          "label": "指定灵宠：" + (pname or "未识别灵宠")})
-
-        show_ids = []
-        for iid in (row.get("showMany") or []):
-            v = _int(iid)
-            if v and v not in show_ids:
-                show_ids.append(v)
-                item_ids.add(v)
-        rare_ids = []
-        for iid in (row.get("showRare") or []):
-            v = _int(iid)
-            if v and v not in rare_ids:
-                rare_ids.append(v)
-                item_ids.add(v)
-
-        dispatch_rows.append({
-            "id": str(row.get("id") or ""),
-            "name": _plain(row.get("name")) or "未识别差事",
-            "desc": _plain(row.get("desc")),
-            "crew_min": _int(row.get("crewMin")),
-            "crew_max": _int(row.get("crewMax")),
-            "pet_tier": _int(row.get("petTier")),
-            "needs": needs,
-            "show": show_ids[:4],
-            "rare": rare_ids[:3],
-        })
-
-    items_info = {}
-    for iid in sorted(item_ids):
-        row = items_rows.get(iid) or {}
-        routes = []
-        for rt in (row.get("sourceRoutes") or []):
-            rid = _number_from_field(rt)
-            text = source_routes.get(rid, "")
-            if text and text not in routes:
-                routes.append(text)
-        it_row = item_types.get(_int(row.get("itemType"))) or {}
-        items_info[str(iid)] = {
-            "name": _plain(row.get("itemName")),
-            "type_name": _plain(it_row.get("typeName")),
-            "hide_in_bag": bool(it_row.get("hideInBag")),
-            "price": _int(row.get("price")),
-            "steal_id": _int(row.get("steal_id")),
-            "req_layer": _int(row.get("required_cultivation")),
-            "demand_deduct_base": _int(row.get("intimacy_deduction")),
-            "can_demand_item": bool(row.get("canDemand")),
-            "routes": routes,
-            "can_deal": bool(row.get("canDeal")),
-            "can_gift": bool(row.get("canGift")),
-        }
-
-    # ---- 索要/交易/境界层/任务奖励来源派生（规则出处：NpcItemDemandTool 与 NpcBagModel）----
-    # 1. 索要好感折算表：NpcItemDemandTool.TryGetEffectiveIntimacyDeduction 用 GetRule(type=1, realmId)
-    #    查 tbnpcinteractaffinitycostrule，Calculate 公式折算后扣好感。
-    demand_rules = {}
-    for rr in _rows_of(tables, "tbnpcinteractaffinitycostrule"):
-        if _int(rr.get("type")) == _DEMAND_COST_RULE_TYPE:
-            rid = _int(rr.get("realmId"))
-            demand_rules[str(rid)] = {
-                "mult": _int(rr.get("efficiencyMultiplier")),
-                "step": _int(rr.get("roundingStep")),
-            }
-
-    # 2. 索要交互动作 id 与次数限制：TbConstants.NPC_DIALOGUE_ITEM_DEMAND_INTERACT_ACTION_ID
-    ia_rows = _indexed_dict(_rows_of(tables, "tbinteractaction"))
-    demand_action_id = _int(consts.get("NPC_DIALOGUE_ITEM_DEMAND_INTERACT_ACTION_ID"))
-    da_row = ia_rows.get(demand_action_id) or {}
-    demand_action_cfg = {
-        "action_id": demand_action_id,
-        "use_limit": _int(da_row.get("useLimit")),
-        "cycle_type": _int(da_row.get("resetCycleType")),
-        "cycle_value": _int(da_row.get("resetCycleValue")),
-    }
-
-    # 3. 境界层表：tbcultivatelayer.phase → tbcultivatephase（phase_name 与 realm 大境界 id）
-    phase_rows = _indexed_dict(_rows_of(tables, "tbcultivatephase"))
-    layers_info = {}
-    for lid, lr in _indexed_dict(_rows_of(tables, "tbcultivatelayer")).items():
-        pr = phase_rows.get(_int(lr.get("phase"))) or {}
-        phase_name = _plain(pr.get("phase_name"))
-        layer_no = _int(lr.get("layer"))
-        label = ("%s·第%d层" % (phase_name, layer_no)) if phase_name and layer_no else (phase_name or "未识别境界")
-        layers_info[str(lid)] = {
-            "label": label,
-            "phase_name": phase_name or "未识别境界",
-            "realm_id": _int(pr.get("realm")),
-        }
-
-    # 4. 索要好感天赋折扣：NpcInteractOutGameEffectDomain 的 effectDomain=17，
-    #    sourceType=4（天赋节点），DSL 键「索要好感消耗降低」。
-    tn_rows_all = _indexed_dict(_rows_of(tables, "tbtalentpathnode"))
-    demand_discount_talents = {}
-    for er in _rows_of(tables, "tbexploreleveloutgameeffect"):
-        if _int(er.get("effectDomain")) != _NPC_INTERACT_EFFECT_DOMAIN:
-            continue
-        if _int(er.get("sourceType")) != _TALENT_NODE_SOURCE:
-            continue
-        nid = _int(er.get("sourceId"))
-        if nid not in tn_rows_all:
-            continue
-        pct = _extract_demand_discount_pct(er.get("effectExprs"))
-        if pct:
-            demand_discount_talents[str(nid)] = demand_discount_talents.get(str(nid), 0) + pct
-
-    # 5. 奖励任务来源：从 tbrewarddrop 反查「哪个任务的 rewardId / objective.rewardId 掉落该信物」
-    dr_rows_all = _rows_of(tables, "tbrewarddrop")
-    dr_by_id = {_int(r.get("id")): r for r in dr_rows_all if _int(r.get("id"))}
-    pool_items = {}
-    for dr_row in dr_rows_all:
-        pid = _int(dr_row.get("id"))
-        if not pid:
-            continue
-        s = pool_items.setdefault(pid, set())
-        for v in (dr_row.get("variants") or []):
-            if not isinstance(v, dict):
-                continue
-            for d in (v.get("dropList") or []):
-                if isinstance(d, dict):
-                    iid = _int(d.get("itemId"))
-                    if iid:
-                        s.add(iid)
-    contract_item_ids = set(_int(p.get("contract_item")) for p in pets_list if _int(p.get("contract_item")))
-    token_source_qids = {cid: {} for cid in contract_item_ids}
-    for qr in qrows:
-        qid = _int(qr.get("id"))
-        if not qid:
-            continue
-        qname = _plain(qr.get("name")) or "未识别任务"
-        # 总奖励与目标奖励分别归集
-        reward_checks = [(_number_from_field(qr.get("rewardId")), _plain(qr.get("description")))]
-        for ob in (qr.get("objectives") or []):
-            if isinstance(ob, dict):
-                reward_checks.append((_number_from_field(ob.get("rewardId")), _plain(ob.get("description"))))
-        for pid, obj_txt in reward_checks:
-            if not pid:
-                continue
-            for cid in (pool_items.get(pid) or set()) & contract_item_ids:
-                bucket = token_source_qids[cid]
-                if qid not in bucket:
-                    bucket[qid] = {"id": qid, "name": qname, "obj": obj_txt}
-
-    token_sources = {}
-    for cid, qdict in token_source_qids.items():
-        if qdict:
-            token_sources[str(cid)] = sorted(qdict.values(), key=lambda x: x["id"])[:5]
-
-    # 6. 灵石与好感上限常量
-    spirit_stone_item = _int(consts.get("SPIRIT_STONE_ITEM_ID"))
-    initial_max_intimacy = _int(consts.get("INITIAL_MAX_INTIMACY"))
-
-    # 7. 通用信物在比武大会奖励中的单次产出范围（tbtournamentreward.reward_drop_id → tbrewarddrop）
-    common_contract_id = _int(consts.get("PET_COMMON_CONTRACT_ITEM_ID"))
-    t_counts = []
-    for tr in _rows_of(tables, "tbtournamentreward"):
-        pid = _int(tr.get("reward_drop_id"))
-        dr_row = dr_by_id.get(pid)
-        if not dr_row:
-            continue
-        for v in (dr_row.get("variants") or []):
-            if not isinstance(v, dict):
-                continue
-            for d in (v.get("dropList") or []):
-                if isinstance(d, dict) and _int(d.get("itemId")) == common_contract_id:
-                    cmin = _int(d.get("itemCountMin"), 1)
-                    cmax = _int(d.get("itemCountMax"), cmin)
-                    if cmax > 0:
-                        t_counts.append((cmin, max(cmin, cmax)))
-    tournament_reward_range = [min(x[0] for x in t_counts), max(x[1] for x in t_counts)] if t_counts else None
-
-    npc_can_steal = {}
-    for nid, ncfg in npc_cfg_map.items():
-        if ncfg.get("can_steal"):
-            npc_can_steal[str(nid)] = True
-
-    # 御兽道途：由 effectDomain == 28 的效果反查节点与道途，不写死路径名与节点 id
-    effect_rows = [r for r in _rows_of(tables, "tbexploreleveloutgameeffect")
-                   if _int(r.get("effectDomain")) == _BATTLE_PET_EFFECT_DOMAIN]
-    tn_rows = _indexed_dict(_rows_of(tables, "tbtalentpathnode"))
-    node_effects = {}
-    for er in effect_rows:
-        source_type = _int(er.get("sourceType"), _TALENT_NODE_SOURCE)
-        nid = _int(er.get("sourceId"))
-        if source_type != _TALENT_NODE_SOURCE or nid not in tn_rows:
-            continue
-        effects, unknown = _extract_pet_effects(er.get("effectExprs"))
-        node_effects.setdefault(nid, []).extend(effects)
-        for key in unknown:
-            warnings.append("御兽天赋「%s」含未识别的效果表达式：%s" % (
-                _plain((tn_rows.get(nid) or {}).get("name")) or "未识别天赋", key))
-
-    path_row = None
-    for pr in _rows_of(tables, "tbtalentpath"):
-        nids = set(_int(x) for x in (pr.get("node_ids") or []))
-        if nids & set(node_effects):
-            path_row = pr
-            break
-
-    talent_path = {"id": 0, "name": "", "desc": "", "nodes": []}
-    if path_row:
-        talent_path = {
-            "id": _int(path_row.get("id")),
-            "name": _plain(path_row.get("name")),
-            "desc": _plain(path_row.get("desc")),
-            "nodes": [],
-        }
-        for nid in [_int(x) for x in (path_row.get("node_ids") or [])]:
-            nr = tn_rows.get(nid)
-            if not nr:
-                continue
-            talent_path["nodes"].append({
-                "id": nid,
-                "name": _plain(nr.get("name")),
-                "desc": _plain(nr.get("desc")),
-                "cost": _int(nr.get("cost")),
-                "pre": [_int(x) for x in (nr.get("pre_nodes") or []) if _int(x)],
-                "x": _int(nr.get("pos_x")),
-                "y": _int(nr.get("pos_y")),
-                "unimplemented": bool(nr.get("is_unimplemented")),
-                "effects": node_effects.get(nid, []),
-            })
-    else:
-        warnings.append("未找到灵宠对应的御兽道途配置，仅展示基础灵宠信息")
-
+    dispatch_rows = _build_dispatch_rows(
+        tables, ranks_info, species_names, quality_names, elements_map, npc_names, item_ids)
+    items_info = _build_items_info(item_ids, items_rows, item_types, source_routes)
+    _dem = _build_demand_info(tables, consts, qrows, pets_list, npc_cfg_map)
+    demand_rules = _dem["demand_rules"]
+    demand_action_cfg = _dem["demand_action_cfg"]
+    layers_info = _dem["layers_info"]
+    demand_discount_talents = _dem["demand_discount_talents"]
+    token_sources = _dem["token_sources"]
+    spirit_stone_item = _dem["spirit_stone_item"]
+    initial_max_intimacy = _dem["initial_max_intimacy"]
+    tournament_reward_range = _dem["tournament_reward_range"]
+    npc_can_steal = _dem["npc_can_steal"]
+    talent_path = _build_talent_path(tables, warnings)
     msg_tips = {}
     for mr in _rows_of(tables, "tbmessagetip"):
         mid = _int(mr.get("id"))
@@ -756,34 +839,8 @@ def build(tables):
         if mid and txt:
             msg_tips[str(mid)] = txt
 
-    # 灵宠往事类型（source == 30）
-    bond_types = {}
-    for br in _rows_of(tables, "tbmemoriabondtype"):
-        if _int(br.get("source")) != _MEMORIA_PET_SOURCE:
-            continue
-        bid = _int(br.get("id"))
-        if not bid:
-            continue
-        bond_types[str(bid)] = {
-            "name": _plain(br.get("name")),
-            "text": _plain(br.get("text")),
-        }
-
-    unlock_q = qmap.get(_UNLOCK_QUEST_ID) or {}
-    unlock_space = ""
-    for v in _expr_ints(unlock_q.get("triggerExpr")):
-        sp = spaces_info.get(str(v))
-        if sp and sp.get("label"):
-            unlock_space = sp["label"]
-            break
-    unlock_objective = ""
-    for ob in (unlock_q.get("objectives") or []):
-        if isinstance(ob, dict):
-            txt = _plain(ob.get("description"))
-            if txt:
-                unlock_objective = txt
-                break
-
+    bond_types, _unlock = _build_bond_and_unlock(tables, qmap, spaces_info)
+    unlock_info = _unlock
     def _cint(key, default=0):
         return _int(consts.get(key), default) if key in consts else default
 
@@ -852,12 +909,7 @@ def build(tables):
         "token_sources": token_sources,
         "msg_tips": msg_tips,
         "texts": texts,
-        "unlock_quest": {
-            "id": _UNLOCK_QUEST_ID,
-            "name": _plain(unlock_q.get("name")) if unlock_q else "",
-            "objective": unlock_objective,
-            "location": unlock_space,
-        },
+        "unlock_quest": unlock_info,
         "talent_path": talent_path,
         "dispatch": {
             "kind": _PET_DISPATCH_KIND,

@@ -8,6 +8,7 @@ import re
 
 from meta_update import _call_parts, _const_args, _expr_ints, _int, _plain, _text
 from .tablekit import attr_check_rate, interact_attr_level
+from .game_data.records import GAME_IN_PROGRESS_STATES
 
 _OP_NAMES = {">=", ">", "<=", "<", "==", "!=",
              "大于等于", "大于", "小于等于", "小于", "等于"}
@@ -586,7 +587,7 @@ def evaluate(tree, ctx):
             quest_id = _int(inner.get("quest"))
             quests = ctx.get("quests") or {}
             state = _int(quests.get(quest_id, quests.get(str(quest_id), -1)), -1)
-            ok = state != 1
+            ok = state not in GAME_IN_PROGRESS_STATES
             return ("pass" if ok else "fail"), [{
                 "text": "「%s」不在进行中" % _quest_name(ctx, quest_id),
                 "cur": quest_state_label(state), "need": "非进行中", "ok": ok}]
@@ -699,7 +700,7 @@ def evaluate(tree, ctx):
         elif mode == "任务持有":
             ok, label, need = state in (1, 2, 6), "已接取「%s」" % name, "已接取"
         elif mode == "任务进行中":
-            ok, label, need = state == 1, "「%s」正在进行" % name, "进行中"
+            ok, label, need = state in GAME_IN_PROGRESS_STATES, "「%s」正在进行" % name, "进行中"
         elif mode == "任务接取":
             ok, label, need = state >= 0, "曾接取「%s」" % name, "接取过"
         else:
