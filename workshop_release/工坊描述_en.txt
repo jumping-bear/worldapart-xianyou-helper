@@ -1,4 +1,4 @@
-[b]INSTALL · Xianyou Helper v3.0.0[/b]
+[b]INSTALL · Xianyou Helper v3.0.1[/b]
 1. Subscribe, wait for the download, then [b]close the game completely[/b].
 2. Open the folder below, run [b]一键安装.bat[/b] and confirm the game folder. Wait for the checks to finish.
 Steam library\steamapps\workshop\content\4209920\3839624741

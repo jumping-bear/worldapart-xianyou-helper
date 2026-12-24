@@ -1,8 +1,6 @@
-仙友助手 v3.0.0 · 从任务查到采集点 / Xianyou Helper v3.0.0
-• 本期安排新增推进时间检查和进行中支线入口。
-• 委托攻略按地点和任务组整理，支线可展开上游委托链。
-• 主线交付、支线目标、背包缺口、物品来源与采集点可互相跳转。
-• 支线新增本命法宝对比及祭炼条件；更新人物图鉴与留影石。
-• 调整浮窗配色、分组目录和全局搜索。
+仙友助手 v3.0.1 · 修复更新后配置回退 / Xianyou Helper v3.0.1
+• 修复游戏更新后「境界修为」「NPC物品」读取当前配置失败、回退内置快照的问题。
+• 补回概率换算，偷窃来源的基础成功率正常显示。
+• 补充对应单测，避免后续重构再次遗漏。
 
-Check upcoming deadlines, browse grouped commissions and follow a quest to its required items and harvest locations. Compare signature artifacts and refinement requirements. Updated character and memory views, navigation and search.
+Fix the realm and NPC items pages falling back to the built-in snapshot after a game update. Restore the steal-rate percentage and add regression tests.
