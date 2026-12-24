@@ -37,6 +37,7 @@ SaveDecryptProbe/*
 # 排除本机配置和生成的进度页面
 仙友助手/config.json
 仙友助手/仙友助手.html
+仙友助手/data_*.js
 仙友助手/仙友助手版本.js
 仙友助手/仙友助手增量.js
 仙友助手/仙友助手-示例.html
