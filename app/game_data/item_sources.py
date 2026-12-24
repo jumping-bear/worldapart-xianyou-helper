@@ -13,6 +13,14 @@ SOURCE_RANK = {"official": 0, "quest": 1, "monster": 2, "auction": 3, "tournamen
 CONF_RANK = {"none": 0, "mechanic": 1, "derived": 2, "official": 3}
 
 
+def _pct(value):
+    """把配置里的 0~1 概率转成百分数；字段缺失或换成字符串时也不会中断构建。"""
+    try:
+        return int(round(float(value) * 100))
+    except (TypeError, ValueError):
+        return 0
+
+
 def drop_index(tables):
     drops = {str(_int(row.get("id"))): row
              for row in _rows(tables.get("tbrewarddrop")) if isinstance(row, dict)}
