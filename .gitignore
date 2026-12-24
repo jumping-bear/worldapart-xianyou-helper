@@ -4,6 +4,7 @@
 !.gitattributes
 !.github/
 !AGENTS.md
+!README.md
 !xianyou_assistant.py
 !meta_update.py
 !app/

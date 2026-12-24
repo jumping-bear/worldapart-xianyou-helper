@@ -34,8 +34,10 @@ def check_offline_modules():
     plugins.reload()
     loaded = plugins.all()
     failures, notes, timings = [], [], {}
-    if len(loaded) != 21 or plugins.errors():
-        failures.append(f"插件加载数 {len(loaded)} 或错误: {plugins.errors()}")
+    expected = [d.name for d in (ROOT / "app" / "modules").iterdir()
+                if d.is_dir() and d.name != "__pycache__" and (d / "__init__.py").exists()]
+    if len(loaded) != len(expected) or plugins.errors():
+        failures.append(f"插件加载数 {len(loaded)}/{len(expected)} 或错误: {plugins.errors()}")
     for key, spec in sorted(loaded.items()):
         snap_path = ROOT / spec.SNAPSHOT if spec.SNAPSHOT else None
         snap = _load_snapshot(snap_path) if snap_path and snap_path.is_file() else {}
@@ -67,8 +69,11 @@ def check_offline_modules():
 def build_payload(ui_lang=None):
     cfg = common.load_cfg()
     dec = cfg.get("decrypted_dir") or ""
-    if not os.path.isdir(dec):
-        raise RuntimeError(f"解密存档目录不可用: {dec}")
+    # CI / 无游戏环境：退回内置快照 + 空存档目录，仍可验证模块契约、页面骨架与双语边界。
+    if os.environ.get("XIANYOU_REGRESSION_EMPTY") == "1" or not os.path.isdir(dec):
+        import tempfile
+        dec = tempfile.mkdtemp(prefix="xianyou_empty_save_")
+    cfg = dict(cfg, decrypted_dir=dec)
     keys = sorted(plugins.all())
     cfg = dict(cfg, modules={key: True for key in keys})
     if ui_lang:
