@@ -1,6 +1,6 @@
 /* 炼器：洗练保底优先（首屏回答「还剩多少次保底」）+ 法宝洗练与器胚灵蕴库存。 */
 (function(){
-const FORGE_ELEM_COLORS=['#8b93a1','#e6dcae','#8ccf92','#7fc0ee','#ee9a86','#d8b273'];
+const FORGE_ELEM_COLORS=['var(--ink)','var(--gold-soft)','var(--ok)','var(--ink)','var(--danger-strong)','var(--gold)'];
 const FORGE_FILTER_KEY='worldapart.forge.filters.v1';
 const L=(zh,en)=>window.XY_LANG==='en'?en:zh;
 const rawTag=s=>s?'<span data-loc="raw">'+esc(s)+'</span>':'';
@@ -25,7 +25,7 @@ function initForge(){
   for(let y=0;y<n;y++)for(let x=0;x<n;x++){
    const key=x+','+y;let cls='fcell',style='';
    if(blocked.has(key))cls+=' block';
-   else if(bonus[key])style='background:'+(FORGE_ELEM_COLORS[bonus[key]]||'#3a4652')+';opacity:.55';
+   else if(bonus[key])style='background:'+(FORGE_ELEM_COLORS[bonus[key]]||'var(--info-border)')+';opacity:.55';
    cells+='<i class="'+cls+'" style="'+style+'"></i>';
   }
   return '<div class="fgrid" style="grid-template-columns:repeat('+n+',20px)">'+cells+'</div>';

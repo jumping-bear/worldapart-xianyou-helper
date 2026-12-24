@@ -7,45 +7,45 @@
 .rolebook-hero-figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(78px,1fr));gap:8px}
 .rolebook-hero-figures>div{text-align:center;padding:8px 4px;background:rgba(255,255,255,.025);border:1px solid var(--border-raised);border-radius:8px}
 .rolebook-hero-figures b{display:block;font-size:20px;color:var(--accent-fg);font-variant-numeric:tabular-nums;line-height:1.25}
-.rolebook-hero-figures span{color:var(--text-faint);font-size:11px}
+.rolebook-hero-figures span{color:var(--text-faint);font-size:12px}
 
 /* 玩家关系概览 */
 .rolebook-player{background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;padding:12px 16px;margin:0 0 12px}
 .rolebook-player-stats{display:flex;flex-wrap:wrap;gap:10px}
 .rolebook-pstat{display:flex;align-items:baseline;gap:7px;background:var(--btn-bg);border:1px solid var(--border-subtle);border-radius:8px;padding:6px 13px}
 .rolebook-pstat b{color:var(--text);font-size:15px;font-variant-numeric:tabular-nums}
-.rolebook-pstat span{color:var(--text-muted);font-size:11px}
-.rolebook-player-note{color:var(--text-muted);font-size:11px;margin-top:10px;line-height:1.7}
+.rolebook-pstat span{color:var(--text-muted);font-size:12px}
+.rolebook-player-note{color:var(--text-muted);font-size:12px;margin-top:10px;line-height:1.7}
 .rolebook-player-note b{color:var(--text)}
-.rolebook-demon{color:#ff9aa8}
+.rolebook-demon{color:var(--danger-strong)}
 
 /* 闭关寿元面板 */
 .rolebook-breakthrough{background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;margin:0 0 12px;overflow:hidden}
 .rolebook-breakthrough-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:linear-gradient(120deg,var(--surface-track),var(--surface-soft));border:0;border-bottom:1px solid var(--border-subtle);color:var(--text);font-size:13px;font-weight:600;font-family:inherit;padding:12px 16px;cursor:pointer;text-align:left}
 .rolebook-breakthrough-toggle:hover{background:linear-gradient(120deg,var(--btn-hover),var(--btn-bg))}
-.rolebook-bt-caret{color:#7fb6d8;font-size:12px;transition:transform .18s}
+.rolebook-bt-caret{color:var(--ink);font-size:12px;transition:transform .18s}
 .rolebook-breakthrough-toggle.on .rolebook-bt-caret{transform:rotate(180deg)}
 .rolebook-breakthrough-body{padding:12px 16px}
 .rolebook-bt-entry{display:flex;flex-direction:column;gap:3px;padding:9px 0;border-bottom:1px dashed var(--border-raised)}
 .rolebook-bt-entry:last-child{border-bottom:0}
 .rolebook-bt-head{color:var(--text-soft);font-size:13px;font-weight:600}
 .rolebook-bt-deaths{color:var(--text-faint);font-size:12px;line-height:1.7}
-.rolebook-bt-deaths b{color:#e0b98a}
-.rolebook-bt-deaths-has{color:#d8b98a}
+.rolebook-bt-deaths b{color:var(--gold)}
+.rolebook-bt-deaths-has{color:var(--gold)}
 
 .rolebook-filters{background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;padding:14px 16px;margin:0 0 12px}
 .rolebook-filters-row{display:grid;grid-template-columns:2fr repeat(5,1fr);gap:11px;align-items:end}
 .rolebook-filters-row2{grid-template-columns:1fr;margin-top:11px;padding-top:11px;border-top:1px solid var(--border-raised)}
-.rolebook-search>span,.rolebook-field>span{display:block;color:var(--text-body);font-size:11px;margin:0 0 6px}
+.rolebook-search>span,.rolebook-field>span{display:block;color:var(--text-body);font-size:12px;margin:0 0 6px}
 .rolebook-search input,.rolebook-field select{width:100%;background:var(--bg);border:1px solid var(--border-subtle);border-radius:8px;color:var(--text);padding:9px 10px;font-size:12px;outline:none;font-family:inherit;transition:border-color .15s}
-.rolebook-search input:focus,.rolebook-field select:focus{border-color:#5b8d78;box-shadow:0 0 0 2px var(--accent-bg)}
+.rolebook-search input:focus,.rolebook-field select:focus{border-color:var(--ok-fill);box-shadow:0 0 0 2px var(--accent-bg)}
 .rolebook-chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--border-raised)}
-.rolebook-chips-label{color:var(--text-faint);font-size:11px;margin-right:2px}
+.rolebook-chips-label{color:var(--text-faint);font-size:12px;margin-right:2px}
 .rolebook-chip{border:1px solid var(--btn-border);background:var(--surface-soft);color:var(--text-body);border-radius:20px;padding:6px 14px;cursor:pointer;font-size:12px;font-family:inherit;transition:.15s}
-.rolebook-chip:hover{border-color:#4d6d5e;color:var(--accent-fg)}
+.rolebook-chip:hover{border-color:var(--ok-border);color:var(--accent-fg)}
 .rolebook-chip.on{background:var(--accent-bg);border-color:var(--accent);color:var(--accent-fg)}
-.rolebook-chip-reset{margin-left:auto;color:#c9a976;border-color:var(--gold-border)}
-.rolebook-chip-reset:hover{color:#f0d59a;border-color:#8a7442}
+.rolebook-chip-reset{margin-left:auto;color:var(--gold);border-color:var(--gold-border)}
+.rolebook-chip-reset:hover{color:var(--gold-soft);border-color:var(--gold-border)}
 .rolebook-count{color:var(--text-muted);font-size:12px;margin:2px 2px 12px}
 .rolebook-count b{color:var(--text)}
 .rolebook-empty{background:var(--surface);border:1px dashed var(--border-subtle);border-radius:12px;padding:40px;text-align:center;color:var(--text-muted);font-size:13px}
@@ -53,72 +53,72 @@
 /* 卡片墙 */
 .rolebook-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(238px,1fr));gap:12px}
 .rolebook-card{position:relative;background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;padding:14px;cursor:pointer;transition:transform .16s,border-color .16s,box-shadow .16s;outline:none;overflow:hidden;content-visibility:auto;contain-intrinsic-size:auto 200px}
-.rolebook-card:before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:#4a5464}
-.rolebook-card-bad:before{background:#c0505f}
-.rolebook-card-good:before{background:#3d9e6b}
+.rolebook-card:before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--info-border)}
+.rolebook-card-bad:before{background:var(--danger-strong)}
+.rolebook-card-good:before{background:var(--ok-solid)}
 .rolebook-card-mid:before{background:var(--text-faint)}
-.rolebook-card:hover,.rolebook-card:focus{border-color:#4d6d5e;transform:translateY(-3px);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.rolebook-card:hover,.rolebook-card:focus{border-color:var(--ok-border);transform:translateY(-3px);box-shadow:0 8px 24px rgba(0,0,0,.35)}
 .rolebook-card-top{display:flex;align-items:center;gap:11px}
 
 /* 真实头像：优先显示 <img>，首字母圆牌作为加载/失败回退 */
-.rolebook-avatar{position:relative;width:50px;height:50px;flex:none;border-radius:50%;background:linear-gradient(135deg,#2f6d8f,#2b4a6b);border:1px solid #3f6b86;display:flex;align-items:center;justify-content:center;color:var(--text);font-size:20px;font-weight:600;overflow:hidden}
+.rolebook-avatar{position:relative;width:50px;height:50px;flex:none;border-radius:50%;background:linear-gradient(135deg,var(--info-line),var(--info-line));border:1px solid var(--info-line);display:flex;align-items:center;justify-content:center;color:var(--text);font-size:20px;font-weight:600;overflow:hidden}
 .rolebook-avatar.has-img{background:var(--bg);border-color:var(--accent)}
 .rolebook-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top center;z-index:1}
 .rolebook-avatar-initial{opacity:1}
 .rolebook-avatar-lg{width:66px;height:66px;font-size:23px}
-.rolebook-card-bad .rolebook-avatar:not(.has-img){background:linear-gradient(135deg,#7a3542,#4a2430);border-color:#9c4856;color:#ffdadd}
-.rolebook-card-good .rolebook-avatar:not(.has-img){background:linear-gradient(135deg,var(--ok-fill),#1f5238);border-color:#3d9e6b;color:#d6f5e2}
+.rolebook-card-bad .rolebook-avatar:not(.has-img){background:linear-gradient(135deg,var(--danger-line),var(--danger-bg));border-color:var(--danger-line);color:var(--danger-text)}
+.rolebook-card-good .rolebook-avatar:not(.has-img){background:linear-gradient(135deg,var(--ok-fill),var(--ok-border));border-color:var(--ok-solid);color:var(--accent-fg)}
 .rolebook-card-id{min-width:0;flex:1}
 .rolebook-card-name{color:var(--text);font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rolebook-card-title{color:var(--text-body);font-size:12px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rolebook-card-realm{color:var(--text-muted);font-size:11px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rolebook-card-realm{color:var(--text-muted);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* 当前位置：本模块最重要的一行。主=空间名，副=完整路径/配置地区 */
-.rolebook-card-place{display:flex;align-items:flex-start;gap:6px;margin:11px 0 0;background:var(--btn-bg);border:1px solid var(--btn-border);border-radius:8px;padding:6px 9px;color:#c7dcf0;overflow:hidden}
-.rolebook-card-place .rolebook-pin{color:#7fb6d8;flex:none;line-height:1.5}
+.rolebook-card-place{display:flex;align-items:flex-start;gap:6px;margin:11px 0 0;background:var(--btn-bg);border:1px solid var(--btn-border);border-radius:8px;padding:6px 9px;color:var(--ink-strong);overflow:hidden}
+.rolebook-card-place .rolebook-pin{color:var(--ink);flex:none;line-height:1.5}
 .rolebook-card-place-off{background:var(--surface-soft);border-color:var(--border-strong);color:var(--text-faint)}
-.rolebook-card-place-off .rolebook-pin{color:#5f6774}
+.rolebook-card-place-off .rolebook-pin{color:var(--btn-border-hover)}
 .rolebook-place-box{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px}
 .rolebook-place-main{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rolebook-place-sub{font-size:10px;color:var(--text-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rolebook-place-sub{font-size:11px;color:var(--text-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rolebook-card-place-off .rolebook-place-main{font-weight:500}
 .rolebook-card-badges{display:flex;gap:4px;flex-wrap:wrap;margin:10px 0 8px;min-height:18px}
-.rolebook-role{font-size:10px;border-radius:6px;padding:1px 7px;line-height:1.7;border:1px solid}
-.rolebook-role-师尊{background:var(--surface-raised);color:var(--purple);border-color:#4a3b6b}
-.rolebook-role-弟子{background:var(--surface-raised);color:var(--info-strong);border-color:#35566b}
-.rolebook-role-道侣{background:var(--danger-bg);color:#f5b8d8;border-color:#6b3552}
+.rolebook-role{font-size:11px;border-radius:6px;padding:1px 7px;line-height:1.7;border:1px solid}
+.rolebook-role-师尊{background:var(--surface-raised);color:var(--purple);border-color:var(--purple-border)}
+.rolebook-role-弟子{background:var(--surface-raised);color:var(--info-strong);border-color:var(--info-line)}
+.rolebook-role-道侣{background:var(--danger-bg);color:var(--danger-text);border-color:var(--danger-line)}
 .rolebook-role-朋友{background:var(--ok-bg);color:var(--ok-pale);border-color:var(--ok-border)}
-.rolebook-role-仇敌{background:var(--danger-bg);color:#ff9aa8;border-color:#7a3040}
-.rolebook-role-已故{background:var(--btn-bg);color:var(--text-dim);border-color:#454545}
-.rolebook-role-none{color:#5f6774;font-size:11px}
+.rolebook-role-仇敌{background:var(--danger-bg);color:var(--danger-strong);border-color:var(--danger-line)}
+.rolebook-role-已故{background:var(--btn-bg);color:var(--text-dim);border-color:var(--border-subtle)}
+.rolebook-role-none{color:var(--btn-border-hover);font-size:12px}
 /* 凡人寿命徽标 */
-.rolebook-lifespan{font-size:10px;line-height:1.7;border-radius:6px;padding:1px 7px;background:var(--surface-raised);border:1px solid #3a5470;color:#bcd8f5;font-weight:600}
-.rolebook-lifespan-prot{background:var(--danger-bg);border-color:#6b5830;color:#f0d59a}
-.rolebook-lifespan-over{background:var(--gold-bg);border-color:var(--danger-line);color:#ff9aa8}
-.rolebook-band{position:relative;height:8px;border-radius:6px;margin:2px 0 9px;background:linear-gradient(90deg,#8e3746 0%,#5a4a4e 35%,#4a5464 50%,#4a7a5c 65%,var(--ok-solid) 100%)}
+.rolebook-lifespan{font-size:11px;line-height:1.7;border-radius:6px;padding:1px 7px;background:var(--surface-raised);border:1px solid var(--info-line);color:var(--info-strong);font-weight:600}
+.rolebook-lifespan-prot{background:var(--danger-bg);border-color:var(--gold-line);color:var(--gold-soft)}
+.rolebook-lifespan-over{background:var(--gold-bg);border-color:var(--danger-line);color:var(--danger-strong)}
+.rolebook-band{position:relative;height:8px;border-radius:6px;margin:2px 0 9px;background:linear-gradient(90deg,var(--danger-line) 0%,var(--danger-border) 35%,var(--info-border) 50%,var(--ok-fill) 65%,var(--ok-solid) 100%)}
 .rolebook-band-axis{position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:rgba(255,255,255,.25)}
-.rolebook-band-dot{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid var(--surface);box-shadow:0 0 0 1px rgba(255,255,255,.6);transform:translate(-50%,-50%);transition:left .2s}
+.rolebook-band-dot{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;background:var(--text);border:2px solid var(--surface);box-shadow:0 0 0 1px rgba(255,255,255,.6);transform:translate(-50%,-50%);transition:left .2s}
 .rolebook-card-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .rolebook-evil-label{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
-.rolebook-evil-bad{color:#ff8a98}
-.rolebook-evil-good{color:#6edda2}
+.rolebook-evil-bad{color:var(--danger-strong)}
+.rolebook-evil-good{color:var(--ok)}
 .rolebook-evil-mid{color:var(--text-body)}
-.rolebook-tier,.rolebook-favor{color:var(--text-dim);font-size:11px}
-.rolebook-favor{color:#c9e2a0}
+.rolebook-tier,.rolebook-favor{color:var(--text-dim);font-size:12px}
+.rolebook-favor{color:var(--ok-strong)}
 .rolebook-card-icos{display:flex;gap:5px;flex-wrap:wrap;margin-top:10px}
-.rolebook-ico{min-width:22px;width:auto;padding:0 5px;height:22px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;white-space:nowrap;background:var(--surface-track);color:var(--text-muted);border:1px solid var(--border-subtle)}
-.rolebook-ico-met{color:#bcd8f5;border-color:#3a5470}
-.rolebook-ico-house{color:#a7d8d0;border-color:#33655b}
-.rolebook-ico-dao{color:#f5b8d8;border-color:#6b3552}
-.rolebook-ico-spar{color:#c9e2a0;border-color:#4a5d33}
-.rolebook-ico-steal{color:#e0c69a;border-color:#6b5a33}
-.rolebook-ico-mer{color:#a7d8d0;border-color:#33655b}
-.rolebook-ico-mem{color:#d3b4f0;border-color:#5a4072}
-.rolebook-ico-bond{color:#f0c98a;border-color:#7a5c2e}
+.rolebook-ico{min-width:22px;width:auto;padding:0 5px;height:22px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;white-space:nowrap;background:var(--surface-track);color:var(--text-muted);border:1px solid var(--border-subtle)}
+.rolebook-ico-met{color:var(--info-strong);border-color:var(--info-line)}
+.rolebook-ico-house{color:var(--ok-pale);border-color:var(--ok-border)}
+.rolebook-ico-dao{color:var(--danger-text);border-color:var(--danger-line)}
+.rolebook-ico-spar{color:var(--ok-strong);border-color:var(--gold-line)}
+.rolebook-ico-steal{color:var(--gold);border-color:var(--gold-line)}
+.rolebook-ico-mer{color:var(--ok-pale);border-color:var(--ok-border)}
+.rolebook-ico-mem{color:var(--purple);border-color:var(--purple-border)}
+.rolebook-ico-bond{color:var(--gold);border-color:var(--gold-border)}
 
 .rolebook-more-wrap{display:flex;justify-content:center;margin:18px 0 6px}
 .rolebook-more{border:1px solid var(--accent);background:var(--ok-bg);color:var(--ok-pale);border-radius:12px;padding:10px 28px;cursor:pointer;font-size:13px;font-family:inherit;transition:.15s}
-.rolebook-more:hover{background:var(--accent-bg);color:#e0f7ea}
+.rolebook-more:hover{background:var(--accent-bg);color:var(--text)}
 
 /* 详情抽屉 */
 .rolebook-mask{position:fixed;inset:0;background:rgba(6,8,12,.55);opacity:0;pointer-events:none;transition:opacity .22s;z-index:900;backdrop-filter:blur(1px)}
@@ -132,16 +132,16 @@
 .rolebook-drawer-id h3{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:20px;color:var(--text)}
 .rolebook-drawer-id>div{color:var(--text-dim);font-size:12px;margin-top:4px}
 .rolebook-drawer-sub{display:flex;align-items:center;gap:10px;color:var(--text-soft)}
-.rolebook-id{color:#5f6774;font-size:11px;letter-spacing:.3px}
+.rolebook-id{color:var(--btn-border-hover);font-size:12px;letter-spacing:.3px}
 .rolebook-drawer-roles{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
 .rolebook-close{border:none;background:var(--surface-raised);color:var(--text-dim);width:32px;height:32px;border-radius:8px;font-size:20px;line-height:1;cursor:pointer;font-family:inherit;transition:.15s}
-.rolebook-close:hover{background:var(--btn-border);color:#fff}
+.rolebook-close:hover{background:var(--btn-border);color:var(--text)}
 .rolebook-drawer-body{padding:8px 22px 40px}
 .rolebook-sec{padding:16px 0;border-bottom:1px solid var(--border-raised)}
 .rolebook-sec:last-child{border-bottom:0}
 .rolebook-sec h4{margin:0 0 12px;font-size:13px;color:var(--text);font-weight:600;display:flex;align-items:baseline;gap:8px}
 .rolebook-sec h4:before{content:"";width:3px;height:13px;background:var(--accent);border-radius:6px}
-.rolebook-sec h4 small{color:var(--text-faint);font-weight:400;font-size:11px}
+.rolebook-sec h4 small{color:var(--text-faint);font-weight:400;font-size:12px}
 .rolebook-grid2{display:grid;grid-template-columns:1fr 1fr;gap:9px 18px}
 .rolebook-kv{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--border-raised);padding:5px 0}
 .rolebook-kv>span{color:var(--text-muted);font-size:12px}
@@ -150,117 +150,117 @@
 /* 当前所在（详情）：主=空间名，副=完整路径/地区 */
 .rolebook-place-card{background:var(--surface-soft);border:1px solid var(--border-subtle);border-radius:12px;padding:13px 14px}
 .rolebook-place-head{display:flex;align-items:flex-start;gap:12px}
-.rolebook-place-ico{font-size:20px;color:#7fb6d8;line-height:1.2}
+.rolebook-place-ico{font-size:20px;color:var(--ink);line-height:1.2}
 .rolebook-place-body{min-width:0;flex:1}
-.rolebook-place-body b{display:block;color:var(--text-muted);font-size:11px;font-weight:500;letter-spacing:.5px}
+.rolebook-place-body b{display:block;color:var(--text-muted);font-size:12px;font-weight:500;letter-spacing:.5px}
 .rolebook-place-name{display:block;color:var(--text);font-size:18px;font-weight:600;line-height:1.5;margin-top:3px;overflow-wrap:anywhere}
 .rolebook-place-body .rolebook-place-path{display:block;color:var(--ink);font-size:12px;line-height:1.6;margin-top:2px;overflow-wrap:anywhere}
 .rolebook-place-unknown{color:var(--text-dim) !important;font-size:14px !important;font-weight:500}
 .rolebook-place-body .rolebook-place-path.rolebook-place-unknown{font-size:12px !important;color:var(--text-faint) !important}
-.rolebook-place-body small{display:block;color:var(--text-faint);font-size:11px;margin-top:6px;line-height:1.6}
+.rolebook-place-body small{display:block;color:var(--text-faint);font-size:12px;margin-top:6px;line-height:1.6}
 
 /* 关系网 */
 .rolebook-relnet{display:flex;align-items:flex-start;gap:14px;margin-bottom:12px}
-.rolebook-relme{flex:none;width:46px;height:46px;border-radius:50%;background:linear-gradient(135deg,#2f6d8f,#2b4a6b);border:1px solid #3f6b86;color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;box-shadow:0 0 0 4px var(--btn-bg)}
+.rolebook-relme{flex:none;width:46px;height:46px;border-radius:50%;background:linear-gradient(135deg,var(--info-line),var(--info-line));border:1px solid var(--info-line);color:var(--text);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;box-shadow:0 0 0 4px var(--btn-bg)}
 .rolebook-relnodes{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1}
 .rolebook-relnode{background:var(--surface-soft);border:1px solid var(--border-subtle);border-radius:8px;padding:8px 10px}
-.rolebook-rellabel{display:inline-block;font-size:11px;font-weight:600;color:var(--purple);margin-bottom:5px}
+.rolebook-rellabel{display:inline-block;font-size:12px;font-weight:600;color:var(--purple);margin-bottom:5px}
 .rolebook-relnode-朋友 .rolebook-rellabel{color:var(--ok-pale)}
-.rolebook-relnode-道侣 .rolebook-rellabel{color:#f5b8d8}
-.rolebook-relnode-仇敌 .rolebook-rellabel{color:#ff9aa8}
+.rolebook-relnode-道侣 .rolebook-rellabel{color:var(--danger-text)}
+.rolebook-relnode-仇敌 .rolebook-rellabel{color:var(--danger-strong)}
 .rolebook-relnode-弟子 .rolebook-rellabel{color:var(--info-strong)}
 .rolebook-relnode-已故 .rolebook-rellabel{color:var(--text-dim)}
 .rolebook-relpeople{display:flex;flex-wrap:wrap;gap:4px}
-.rolebook-relperson{font-size:11px;background:var(--surface-raised);border:1px solid var(--btn-border);color:var(--text-soft);border-radius:6px;padding:2px 7px}
+.rolebook-relperson{font-size:12px;background:var(--surface-raised);border:1px solid var(--btn-border);color:var(--text-soft);border-radius:6px;padding:2px 7px}
 
-.rolebook-inline{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:10px;color:var(--text-muted);font-size:11px}
-.rolebook-tag{display:inline-block;background:var(--surface-raised);border:1px solid var(--btn-border);color:var(--text-soft);border-radius:6px;padding:3px 9px;font-size:11px}
-.rolebook-tag-blue{background:var(--btn-hover);border-color:var(--info-line);color:#bcd8f5}
-.rolebook-tag-gold{background:var(--danger-bg);border-color:#6b5830;color:#f0d59a}
+.rolebook-inline{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:10px;color:var(--text-muted);font-size:12px}
+.rolebook-tag{display:inline-block;background:var(--surface-raised);border:1px solid var(--btn-border);color:var(--text-soft);border-radius:6px;padding:3px 9px;font-size:12px}
+.rolebook-tag-blue{background:var(--btn-hover);border-color:var(--info-line);color:var(--info-strong)}
+.rolebook-tag-gold{background:var(--danger-bg);border-color:var(--gold-line);color:var(--gold-soft)}
 .rolebook-note{color:var(--text-dim);font-size:12px;line-height:1.8;margin:8px 0 0}
 .rolebook-lede{color:var(--text-soft);font-size:12px;margin:0 0 12px}
-.rolebook-lede b{color:#fff}
-.rolebook-dao-tag{color:#f5b8d8}
+.rolebook-lede b{color:var(--text)}
+.rolebook-dao-tag{color:var(--danger-text)}
 .rolebook-duo{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .rolebook-duo-item{background:var(--surface-soft);border:1px solid var(--border-subtle);border-radius:12px;padding:12px 14px}
-.rolebook-duo-item>span{display:block;color:var(--text-muted);font-size:11px}
+.rolebook-duo-item>span{display:block;color:var(--text-muted);font-size:12px}
 .rolebook-duo-item>b{display:block;font-size:20px;font-weight:600;color:var(--text);margin-top:3px;font-variant-numeric:tabular-nums}
-.rolebook-duo-item>small{display:block;color:var(--text-dim);font-size:11px;margin:2px 0 8px}
+.rolebook-duo-item>small{display:block;color:var(--text-dim);font-size:12px;margin:2px 0 8px}
 .rolebook-duo-item .rolebook-band{margin-bottom:0}
-.rolebook-duo-bad>b{color:#ff8a98}
-.rolebook-duo-good>b{color:#6edda2}
+.rolebook-duo-bad>b{color:var(--danger-strong)}
+.rolebook-duo-good>b{color:var(--ok)}
 .rolebook-stages{position:relative;display:flex;flex-wrap:wrap;gap:6px}
-.rolebook-stage{display:flex;align-items:center;gap:5px;background:var(--surface-soft);border:1px solid var(--border-subtle);border-radius:6px;padding:5px 9px;font-size:11px;color:var(--text-faint)}
+.rolebook-stage{display:flex;align-items:center;gap:5px;background:var(--surface-soft);border:1px solid var(--border-subtle);border-radius:6px;padding:5px 9px;font-size:12px;color:var(--text-faint)}
 .rolebook-stage-dot{width:7px;height:7px;border-radius:50%;background:var(--btn-border)}
 .rolebook-stage-name{color:var(--text-body)}
 .rolebook-stage-need{color:var(--text-faint)}
 .rolebook-stage.on{background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok-pale)}
-.rolebook-stage.on .rolebook-stage-dot{background:#3d9e6b}
-.rolebook-stage.on .rolebook-stage-name{color:#d6f5e2}
-.rolebook-stage.cur{box-shadow:0 0 0 1px #3d9e6b}
+.rolebook-stage.on .rolebook-stage-dot{background:var(--ok-solid)}
+.rolebook-stage.on .rolebook-stage-name{color:var(--accent-fg)}
+.rolebook-stage.cur{box-shadow:0 0 0 1px var(--ok-solid)}
 .rolebook-tags{display:flex;gap:6px;flex-wrap:wrap}
 .rolebook-acts{display:flex;gap:7px;flex-wrap:wrap}
 .rolebook-act{border:1px solid var(--border-subtle);background:var(--surface-soft);color:var(--text-muted);border-radius:6px;padding:5px 11px;font-size:12px}
 .rolebook-act.on{background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok-pale)}
-.rolebook-act.off{color:#5f6774}
+.rolebook-act.off{color:var(--btn-border-hover)}
 /* 安全击杀小标记：杀他不掉善恶、不扣声望 */
-.rolebook-safe{font-size:10px;line-height:1.7;border-radius:6px;padding:1px 7px;background:var(--ok-bg);border:1px solid var(--ok-border);color:var(--ok-strong);font-weight:600}
+.rolebook-safe{font-size:11px;line-height:1.7;border-radius:6px;padding:1px 7px;background:var(--ok-bg);border:1px solid var(--ok-border);color:var(--ok-strong);font-weight:600}
 
 /* 击杀后果：数字在前，规则原文退居小字 */
 .rolebook-kill{background:var(--surface-soft);border:1px solid var(--border-subtle);border-radius:12px;padding:12px 14px}
 .rolebook-kill-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px}
 .rolebook-kill-delta{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;padding:2px 8px;border-radius:6px;border:1px solid var(--border-subtle);background:var(--btn-bg);color:var(--text-soft)}
 .rolebook-kill-up{background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok-strong)}
-.rolebook-kill-down{background:var(--gold-bg);border-color:var(--danger-line);color:#ff9aa8}
+.rolebook-kill-down{background:var(--gold-bg);border-color:var(--danger-line);color:var(--danger-strong)}
 .rolebook-kill-flat{color:var(--text-faint)}
-.rolebook-kill-sep{color:#4a5464;font-size:11px}
-.rolebook-kill-raw{color:var(--text-faint);font-size:11px}
-.rolebook-kill-tip{color:#a9c7b8;font-size:12px;line-height:1.8;margin:9px 0 0}
+.rolebook-kill-sep{color:var(--info-border);font-size:12px}
+.rolebook-kill-raw{color:var(--text-faint);font-size:12px}
+.rolebook-kill-tip{color:var(--text-dim);font-size:12px;line-height:1.8;margin:9px 0 0}
 .rolebook-kill-tip b{color:var(--text)}
-.rolebook-kill-warn{color:#e0b98a}
+.rolebook-kill-warn{color:var(--gold)}
 .rolebook-chase{margin-top:12px}
 .rolebook-chase>span{color:var(--text-soft);font-size:12px}
 .rolebook-chase ul{margin:7px 0 0;padding-left:18px}
-.rolebook-chase li{color:var(--text-dim);font-size:11px;line-height:1.9}
-.rolebook-chase li b{color:#ffb3bd}
+.rolebook-chase li{color:var(--text-dim);font-size:12px;line-height:1.9}
+.rolebook-chase li b{color:var(--danger-text)}
 .rolebook-rel-label{color:var(--text-soft);font-size:12px;margin:10px 0 6px;font-weight:600}
 .rolebook-rel-label:first-child{margin-top:0}
 @media(max-width:860px){.rolebook-filters-row{grid-template-columns:repeat(3,1fr)}.rolebook-search{grid-column:span 3}.rolebook-relnodes{grid-template-columns:1fr}.rolebook-hero-figures{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:560px){.rolebook-filters-row{grid-template-columns:1fr 1fr}.rolebook-search{grid-column:span 2}.rolebook-hero-figures{gap:12px}.rolebook-grid{grid-template-columns:1fr}.rolebook-grid2,.rolebook-duo,.rolebook-relnodes{grid-template-columns:1fr}.rolebook-hero{padding:14px 16px}.rolebook-drawer-body{padding:8px 16px 32px}.rolebook-drawer-head{padding:16px}}
 
 /* 状态说明：一行小字，解释在世 / 寿终 / 退隐 / 未登场的关系 */
-.rolebook-state-hint{color:var(--text-faint);font-size:11px;line-height:1.7;margin:7px 2px 0}
+.rolebook-state-hint{color:var(--text-faint);font-size:12px;line-height:1.7;margin:7px 2px 0}
 .rolebook-state-hint b{color:var(--text-soft)}
 
 /* 天赋：卡片列出全部名称 + 品质色，详情展示完整描述 */
-.rolebook-card-talents{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:2px 0 6px;color:#c7b08a;font-size:12px}
-.rolebook-talent-ico{color:#c9a86a}
-.rolebook-talent-chip{background:var(--gold-bg);border:1px solid var(--gold-border);color:#e0c48f;border-radius:6px;padding:2px 7px;white-space:nowrap}
-.rolebook-talent-more{color:#8a7a63}
+.rolebook-card-talents{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:2px 0 6px;color:var(--gold);font-size:12px}
+.rolebook-talent-ico{color:var(--gold)}
+.rolebook-talent-chip{background:var(--gold-bg);border:1px solid var(--gold-border);color:var(--gold);border-radius:6px;padding:2px 7px;white-space:nowrap}
+.rolebook-talent-more{color:var(--gold-border)}
 .rolebook-talents{display:grid;gap:8px}
 .rolebook-talent{border:1px solid var(--border-subtle);background:var(--surface-soft);border-radius:8px;padding:10px 12px}
 .rolebook-talent.is-locked{opacity:.55}
-.rolebook-talent-head{display:flex;align-items:center;gap:8px;color:#e2d3b6;font-size:13px}
+.rolebook-talent-head{display:flex;align-items:center;gap:8px;color:var(--text-soft);font-size:13px}
 .rolebook-talent-head b{font-weight:600}
-.rolebook-talent-lock{font-size:11px;color:var(--text-muted);border:1px solid var(--info-border);border-radius:6px;padding:1px 5px}
+.rolebook-talent-lock{font-size:12px;color:var(--text-muted);border:1px solid var(--info-border);border-radius:6px;padding:1px 5px}
 .rolebook-talent p{margin:6px 0 0;color:var(--ink);font-size:12px;line-height:1.6}
 /* 覆盖模式顶栏高 46px，详情抽屉要避开，否则人物名字被压住 */
 body.xy-overlay .rolebook-drawer{top:46px}
 
 /* 天赋品质色：--qcolor 由前端按品质数值动态给出，新增品质无需改 CSS */
-.rolebook-talent-chip{background:var(--surface-soft);border:1px solid var(--qcolor,var(--gold-border));color:var(--qcolor,#e0c48f)}
+.rolebook-talent-chip{background:var(--surface-soft);border:1px solid var(--qcolor,var(--gold-border));color:var(--qcolor,var(--gold))}
 .rolebook-talent-chip.is-locked{opacity:.6}
 .rolebook-talent{border-left:3px solid var(--qcolor,var(--border-subtle))}
-.rolebook-talent-head b{color:var(--qcolor,#e2d3b6)}
+.rolebook-talent-head b{color:var(--qcolor,var(--text-soft))}
 
 /* 闭关寿元：默认一行摘要，展开才占篇幅 */
 .rolebook-bt-sum{color:var(--text-muted);font-size:12px;margin-left:6px}
 
 /* 值得洗髓：凡人 + 在世 + 高品质天赋，一眼可辨 */
-.rolebook-wash{display:inline-block;font-size:11px;color:#e0a34a;border:1px solid #6b5124;background:var(--gold-bg);border-radius:6px;padding:1px 6px;margin-right:4px}
+.rolebook-wash{display:inline-block;font-size:12px;color:var(--gold-strong);border:1px solid var(--gold-line);background:var(--gold-bg);border-radius:6px;padding:1px 6px;margin-right:4px}
 
 /* 本月特殊互动入口：卡片徽标与详情标签 */
-.rolebook-special{display:inline-block;font-size:11px;line-height:1.6;padding:1px 7px;border-radius:6px;
+.rolebook-special{display:inline-block;font-size:12px;line-height:1.6;padding:1px 7px;border-radius:6px;
   color:var(--ok-text);background:rgba(95,189,139,.1);border:1px solid rgba(95,189,139,.36);white-space:nowrap}
 .rolebook-tag-green{color:var(--ok-text);background:rgba(95,189,139,.1);border-color:rgba(95,189,139,.36)}
 
@@ -278,14 +278,14 @@ body.xy-overlay .rolebook-drawer{top:46px}
 .rolebook-hero-figures{display:flex;flex-wrap:wrap;gap:5px 6px}
 .rolebook-hero-figures>div{display:flex;align-items:baseline;gap:4px;padding:3px 8px}
 .rolebook-hero-figures b{display:inline;font-size:14px}
-.rolebook-hero-figures span{font-size:11px}
+.rolebook-hero-figures span{font-size:12px}
 .rolebook-filters{padding:10px 12px;margin:0 0 8px}
 .rolebook-filters-main{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:8px}
 .rolebook-filters .rolebook-search,.rolebook-filters .rolebook-field{min-width:0}
 .rolebook-filters .rolebook-search input,.rolebook-filters .rolebook-field select{box-sizing:border-box;min-width:0;padding:7px 8px}
 .rolebook-search>span,.rolebook-field>span{margin:0 0 4px}
 .rolebook-chips{gap:5px;margin-top:8px;padding-top:8px}
-.rolebook-chip{padding:3px 9px;font-size:11px}
+.rolebook-chip{padding:3px 9px;font-size:12px}
 .rolebook-filters .advanced-filters{margin:8px 0 0}
 .rolebook-filters .advanced-filters summary{padding:6px 0}
 .rolebook-count{margin:0 2px 8px}

@@ -32,7 +32,7 @@ function ring(pct,color){
   const c=2*Math.PI*16, p=Math.max(0,Math.min(100,Number(pct)||0));
   return '<svg class="hongchen-ring-svg" viewBox="0 0 40 40" aria-hidden="true">'
     +'<circle class="hongchen-ring-bg" cx="20" cy="20" r="16"></circle>'
-    +'<circle class="hongchen-ring-fg" cx="20" cy="20" r="16" style="stroke:'+esc(color||'#c9866b')
+    +'<circle class="hongchen-ring-fg" cx="20" cy="20" r="16" style="stroke:'+esc(color||'var(--danger-strong)')
     +';stroke-dasharray:'+c.toFixed(1)+';stroke-dashoffset:'+(c*(1-p/100)).toFixed(1)+'"></circle></svg>'
     +'<span class="hongchen-ring-pct">'+p+'%</span>';
 }
@@ -475,7 +475,7 @@ function panelHtml(line){
   const p=line.progress||{};
   const started=(p.done||0)+(p.doing||0)>0;
   const headline=p.headline||((p.done||0)+'/'+(p.base||0)+' 已完成');
-  return '<div class="hongchen-panel" style="--hongchen-accent:'+esc(line.color||'#c9866b')+'">'
+  return '<div class="hongchen-panel" style="--hongchen-accent:'+esc(line.color||'var(--danger-strong)')+'">'
     +'<div class="hongchen-panel-head"><div><b data-loc="raw">'+esc(line.name)+'</b><span> · 情缘任务线</span>'
     +'<span class="hongchen-panel-place'+((line.location&&line.location.gone)?' is-gone':'')
     +((line.location&&line.location.present)?'':' is-away')+'" title="存档里的实时位置">'
@@ -502,7 +502,7 @@ function render(host,stats){
     const portrait=line.avatar?'<img src="'+esc(line.avatar)+'" alt="" loading="lazy">'
       :'<span>'+esc((line.name||'?').slice(0,1))+'</span>';
     return '<button type="button" class="hongchen-card'+(active?' active':'')+'" data-group="'+esc(line.group)
-      +'" style="--hongchen-accent:'+esc(line.color||'#c9866b')+'">'
+      +'" style="--hongchen-accent:'+esc(line.color||'var(--danger-strong)')+'">'
       +'<span class="hongchen-portrait">'+portrait+'</span>'
       +'<span class="hongchen-cinfo"><span class="hongchen-name" data-loc="raw">'+esc(line.name)+'</span>'
       +'<span class="hongchen-place'+((line.location&&line.location.gone)?' is-gone':'')

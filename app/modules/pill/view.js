@@ -1,8 +1,8 @@
 /* 炼丹：页面渲染（IIFE，自包含事件，导出 window.PROGRESS_VIEWS['pill']）。 */
 (function(){
-const PILL_COLOR={1:'#e8c76d',2:'#ff7b72',3:'#6edda2',4:'#6aa9ff',5:'#d18bff',6:'#9a7bff'};
+const PILL_COLOR={1:'var(--gold-strong)',2:'var(--danger-strong)',3:'var(--ok)',4:'var(--purple)',5:'var(--purple)',6:'var(--purple)'};
 const PILL_ELEMENT=['无','金','木','水','火','土'];
-const PILL_ELEMENT_COLOR=['#8b93a1','#e6dcae','#8ccf92','#7fc0ee','#ee9a86','#d8b273'];
+const PILL_ELEMENT_COLOR=['var(--ink)','var(--gold-soft)','var(--ok)','var(--ink)','var(--danger-strong)','var(--gold)'];
 const PILL_TYPES={recipe:[2],effect:[1],cleanse:[3],reward:[4],portal:[5,6]};
 const PILL_ORDER=['recipe','effect','cleanse','reward','portal','other'];
 // 候选功效词只作入口：全部从当前盘面实时统计，0 命中自动隐藏，不编造游戏未有的功效分类名。
@@ -32,7 +32,7 @@ function typeLabel(k){
 }
 function elemLabel(v){return PILL_ELEMENT[+v]||'';}
 function elemHtml(v){return elemLabel(v)?rawSpan(elemLabel(v)):esc(L('未识别属性','Unknown attribute'));}
-function poiFill(p){return p[1]===2?(PILL_ELEMENT_COLOR[p[2]]||PILL_COLOR[2]):(PILL_COLOR[p[1]]||'#9aa3b0');}
+function poiFill(p){return p[1]===2?(PILL_ELEMENT_COLOR[p[2]]||PILL_COLOR[2]):(PILL_COLOR[p[1]]||'var(--ink)');}
 function pillNameRaw(p,mp){const t=p[1];
  if(t===2){const id=(mp.pool||[])[p[5]]||'';const r=(mp.recipes||{})[id];return (r&&r.n)||''}
  if(t===1){const e=(mp.effects||{})[String(p[4])];return e?e[0]||'':''}
@@ -102,9 +102,9 @@ function computeRoutes(mp){
  return routes;
 }
 const PILL_HINT=`<div class="pill-hint">`+
- `<span class="hstep" style="--c:#e8c76d"><i>1</i><b>${L('选丹方','Pick recipe')}</b></span><em>→</em>`+
- `<span class="hstep" style="--c:#ff7b72"><i>2</i><b>${L('点地图','Click map')}</b></span><em>→</em>`+
- `<span class="hstep" style="--c:#6edda2"><i>3</i><b>${L('看路线与妖丹','View route')}</b></span></div>`;
+ `<span class="hstep" style="--c:var(--gold-strong)"><i>1</i><b>${L('选丹方','Pick recipe')}</b></span><em>→</em>`+
+ `<span class="hstep" style="--c:var(--danger-strong)"><i>2</i><b>${L('点地图','Click map')}</b></span><em>→</em>`+
+ `<span class="hstep" style="--c:var(--ok)"><i>3</i><b>${L('看路线与妖丹','View route')}</b></span></div>`;
 function legendHtml(){
  return `<div class="legend pill-legend">`+
   `<div class="lg"><span class="lg-t">${L('拾取对象','Objects')}</span>`+
@@ -114,8 +114,8 @@ function legendHtml(){
    [1,2,3,4,5].map(t=>`<span><i style="background:${PILL_ELEMENT_COLOR[t]}"></i>${rawSpan(PILL_ELEMENT[t])}</span>`).join('')+
   `</div>`+
   `<div class="lg"><span class="lg-t">${L('地形 / 遁点','Terrain / Escape')}</span>`+
-   `<span><i style="background:#5a4a36"></i>${L('山','Mountain')}</span><span><i style="background:#26414a"></i>${L('沼泽','Swamp')}</span>`+
-   `<span><i style="background:#f0d77b"></i>${L('灵遁落点','Escape landing')}</span></div>`+
+   `<span><i style="background:var(--gold-border)"></i>${L('山','Mountain')}</span><span><i style="background:var(--surface-track-strong)"></i>${L('沼泽','Swamp')}</span>`+
+   `<span><i style="background:var(--gold-strong)"></i>${L('灵遁落点','Escape landing')}</span></div>`+
   `</div>`;
 }
 function initPill(){
@@ -200,18 +200,18 @@ function initPill(){
   const cover=document.createElementNS(NS,'rect');
   cover.setAttribute('x','0');cover.setAttribute('y','0');
   cover.setAttribute('width',cols);cover.setAttribute('height',rowsN);
-  cover.setAttribute('fill','#000');mask.appendChild(cover);
+  cover.setAttribute('fill','var(--bg)');mask.appendChild(cover);
   strokes.forEach(([seg,sx,sy,ex,ey,r])=>{
    if(seg){
     const line=document.createElementNS(NS,'line');
     line.setAttribute('x1',sx/ts);line.setAttribute('y1',sy/ts);
     line.setAttribute('x2',ex/ts);line.setAttribute('y2',ey/ts);
-    line.setAttribute('stroke','#fff');line.setAttribute('stroke-width',Math.max(r*2/ts,.8));
+    line.setAttribute('stroke','var(--text)');line.setAttribute('stroke-width',Math.max(r*2/ts,.8));
     line.setAttribute('stroke-linecap','round');mask.appendChild(line);
    }else{
     const c=document.createElementNS(NS,'circle');
     c.setAttribute('cx',sx/ts);c.setAttribute('cy',sy/ts);
-    c.setAttribute('r',Math.max(r/ts,.8));c.setAttribute('fill','#fff');mask.appendChild(c);
+    c.setAttribute('r',Math.max(r/ts,.8));c.setAttribute('fill','var(--text)');mask.appendChild(c);
    }
   });
   defs.appendChild(mask);svg.appendChild(defs);
@@ -219,7 +219,7 @@ function initPill(){
   fogLayer.setAttribute('x','0');fogLayer.setAttribute('y','0');
   fogLayer.setAttribute('width',cols);fogLayer.setAttribute('height',rowsN);
   fogLayer.setAttribute('id','pillfog');
-  fogLayer.setAttribute('fill','#06080a');fogLayer.setAttribute('fill-opacity','.82');
+  fogLayer.setAttribute('fill','var(--bg)');fogLayer.setAttribute('fill-opacity','.82');
   fogLayer.setAttribute('mask','url(#pillfogmask)');
   svg.appendChild(fogLayer);
  }
@@ -250,10 +250,10 @@ function initPill(){
   const herbRaw=herbs[String(hid)]||'',nameHtml=herbRaw?rawSpan(herbRaw):esc(L('未识别物品','Unknown item'));
   const group=document.createElementNS(NS,'g');group.setAttribute('class','herb-track');
   const line=document.createElementNS(NS,'polyline');line.setAttribute('points',pts);
-  line.setAttribute('fill','none');line.setAttribute('stroke','#8f7bd8');line.setAttribute('stroke-opacity','.28');
+  line.setAttribute('fill','none');line.setAttribute('stroke','var(--purple)');line.setAttribute('stroke-opacity','.28');
   line.setAttribute('stroke-width','.8');group.appendChild(line);
   const hit=document.createElementNS(NS,'polyline');hit.setAttribute('points',pts);
-  hit.setAttribute('fill','none');hit.setAttribute('stroke','#fff');hit.setAttribute('stroke-opacity','0');
+  hit.setAttribute('fill','none');hit.setAttribute('stroke','var(--text)');hit.setAttribute('stroke-opacity','0');
   hit.setAttribute('stroke-width','4');hit.setAttribute('pointer-events','stroke');group.appendChild(hit);
   hit.addEventListener('mouseenter',()=>{herbTip.innerHTML=nameHtml;herbTip.classList.add('on')});
   hit.addEventListener('mousemove',e=>{
@@ -271,7 +271,7 @@ function initPill(){
   c.setAttribute('r',isPortal?3.4:(p[1]===2?2.4:1.7));
   c.setAttribute('fill',poiFill(p));
   c.setAttribute('fill-opacity',p[1]===4?'.75':'.95');
-  c.setAttribute('stroke','#0b0d10');c.setAttribute('stroke-width','.4');
+  c.setAttribute('stroke','var(--bg)');c.setAttribute('stroke-width','.4');
   c.classList.add('poi-dot');
   if(isPortal)c.classList.add('poi-portal');
   const tip=document.createElementNS(NS,'title');
@@ -301,7 +301,7 @@ function initPill(){
  routeLayer.setAttribute('id','pillroute');svg.appendChild(routeLayer);
  const ring=document.createElementNS(NS,'circle');
  ring.setAttribute('id','pillring');
- ring.setAttribute('fill','none');ring.setAttribute('stroke','#fff');
+ ring.setAttribute('fill','none');ring.setAttribute('stroke','var(--text)');
  ring.setAttribute('stroke-width','.9');ring.setAttribute('r','6');
  ring.style.display='none';svg.appendChild(ring);
  portalHits.forEach(h=>svg.appendChild(h));
@@ -315,7 +315,7 @@ function initPill(){
   d.setAttribute('x',sx-2.6);d.setAttribute('y',sy-2.6);
   d.setAttribute('width',5.2);d.setAttribute('height',5.2);
   d.setAttribute('transform',`rotate(45 ${sx} ${sy})`);
-  d.setAttribute('fill','#f0d77b');d.setAttribute('stroke','#12100e');d.setAttribute('stroke-width','.6');
+  d.setAttribute('fill','var(--gold-strong)');d.setAttribute('stroke','var(--bg)');d.setAttribute('stroke-width','.6');
   d.setAttribute('class','sp-mark');d.style.cursor='pointer';
   const t=document.createElementNS(NS,'title');
    if(sp.name){t.setAttribute('data-loc','raw');t.textContent=sp.name}else t.textContent=L('灵遁落点','Escape landing');
@@ -334,18 +334,18 @@ function initPill(){
    const line=document.createElementNS(NS,'line');
    line.setAttribute('x1',x1/ts);line.setAttribute('y1',y1/ts);
    line.setAttribute('x2',x2/ts);line.setAttribute('y2',y2/ts);
-   line.setAttribute('stroke','#4fe0c0');line.setAttribute('stroke-width','1.4');
+   line.setAttribute('stroke','var(--ok)');line.setAttribute('stroke-width','1.4');
    line.setAttribute('stroke-dasharray','5 4');line.setAttribute('stroke-opacity','.9');
    routeLayer.appendChild(line);
    [[x1,y1,L('入','In')],[x2,y2,L('出','Out')]].forEach(([x,y,label])=>{
     const dot=document.createElementNS(NS,'circle');
     dot.setAttribute('cx',x/ts);dot.setAttribute('cy',y/ts);dot.setAttribute('r','5');
-    dot.setAttribute('fill','#0b1412');dot.setAttribute('fill-opacity','.65');
-    dot.setAttribute('stroke','#4fe0c0');dot.setAttribute('stroke-width','1.6');
+    dot.setAttribute('fill','var(--bg)');dot.setAttribute('fill-opacity','.65');
+    dot.setAttribute('stroke','var(--ok)');dot.setAttribute('stroke-width','1.6');
     routeLayer.appendChild(dot);
     const text=document.createElementNS(NS,'text');
     text.setAttribute('x',x/ts);text.setAttribute('y',y/ts-7.5);
-    text.setAttribute('fill','#4fe0c0');text.setAttribute('font-size','9');
+    text.setAttribute('fill','var(--ok)');text.setAttribute('font-size','9');
     text.setAttribute('text-anchor','middle');text.textContent=label;
     routeLayer.appendChild(text);
    });
@@ -441,7 +441,7 @@ function initPill(){
   const hasPos=spiritPos(sp);
   spiritOn=true;mapbox.classList.add('showspirit');renderView();
   const realmTag=realmNames[String(sp.realm)]?`<span class="muted">${rawSpan(realmNames[String(sp.realm)])}</span>`:'';
-  let html=`<div class="detail-head"><i class="dh-dot" style="background:#f0d77b"></i>`+
+  let html=`<div class="detail-head"><i class="dh-dot" style="background:var(--gold-strong)"></i>`+
    `<div class="dh-title"><b>${rawOr(sp.name,L('未识别地点','Unknown location'))}</b><span class="muted">${L('丹境灵遁遁点','Spirit escape point')}</span>${realmTag}</div></div>`;
   if(hasPos){
    html+=`<div class="dh-meta">${L('落点坐标','Landing')} ${Math.round(sp.x)}, ${Math.round(sp.y)} `+

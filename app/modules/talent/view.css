@@ -8,7 +8,7 @@
 #talent .talent-hero input:focus{border-color:var(--ok);box-shadow:0 0 0 2px var(--ok-bg)}
 #talent .talent-eff{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:6px}
 #talent .talent-eff-chips{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
-#talent .talent-eff-chips .chip{padding:2px 9px;font-size:11px}
+#talent .talent-eff-chips .chip{padding:2px 9px;font-size:12px}
 #talent .talent-eff-chips .chip i{font-style:normal;color:var(--text-faint);margin-left:4px}
 #talent .talent-filter-bar{grid-template-columns:auto auto;justify-content:flex-start;align-items:center;gap:10px}
 #talent .talent-check{display:flex;align-items:center;gap:7px;min-height:36px;color:var(--text-body);font-size:13px;cursor:pointer;white-space:nowrap;user-select:none}
@@ -19,16 +19,16 @@
 #talent .talent-card>summary:before{content:"›";color:var(--text-faint);font-size:20px;transition:.15s}
 #talent .talent-card[open]>summary:before{transform:rotate(90deg)}
 #talent .talent-card>summary .talent-name{font-size:15px}
-#talent .talent-holder-count{margin-left:auto;color:var(--text-faint);font-size:11px}
+#talent .talent-holder-count{margin-left:auto;color:var(--text-faint);font-size:12px}
 #talent .talent-dim{opacity:.5;filter:grayscale(.35)}
 #talent .talent-detail{padding:10px 14px 12px;border-top:1px solid var(--border-raised)}
 #talent .talent-holder-note{color:var(--text-muted);font-size:12px;margin:0 0 8px}
 #talent .npc-holders{padding:0}
-#talent .talent-status{display:inline-block;margin-left:5px;padding:1px 7px;border-radius:6px;font-size:10px;font-weight:600;vertical-align:middle}
+#talent .talent-status{display:inline-block;margin-left:5px;padding:1px 7px;border-radius:6px;font-size:11px;font-weight:600;vertical-align:middle}
 #talent .talent-status.talent-live{background:var(--ok-bg);color:var(--ok-text)}
 #talent .talent-status.talent-gone{background:var(--danger-bg);color:var(--warn-text)}
 #talent .talent-status.talent-absent{background:var(--surface-raised);color:var(--text-muted)}
-#talent .talent-count{margin-left:5px;font-size:11px;color:var(--text-faint)}
+#talent .talent-count{margin-left:5px;font-size:12px;color:var(--text-faint)}
 #talent .talent-gone-card{opacity:.62;filter:grayscale(.55)}
 #talent .talent-gone-card summary .who{color:var(--text-dim)}
 #talent .talent-absent-card{opacity:.55;filter:grayscale(.5)}

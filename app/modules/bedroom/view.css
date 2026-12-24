@@ -10,18 +10,18 @@
 #bedroom .bed-goal.on{border-color:var(--ok-border)}
 #bedroom .bed-goal-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px}
 #bedroom .bed-goal-name{font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#bedroom .bed-goal-val{color:var(--text-muted);font-size:11px;white-space:nowrap}
+#bedroom .bed-goal-val{color:var(--text-muted);font-size:12px;white-space:nowrap}
 #bedroom .bed-goal.on .bed-goal-val{color:var(--ok)}
 #bedroom .bed-goal-bar{height:3px;border-radius:3px;background:var(--border);overflow:hidden;margin-top:5px}
 #bedroom .bed-goal-bar i{display:block;height:100%;background:var(--ok-solid)}
-#bedroom .bed-goal-desc{font-size:11px;color:var(--text-faint);margin-top:6px;line-height:1.5}
+#bedroom .bed-goal-desc{font-size:12px;color:var(--text-faint);margin-top:6px;line-height:1.5}
 
 #bedroom .bed-controls{display:flex;align-items:center;gap:7px 10px;margin:0 0 8px}
 #bedroom .bed-q{width:180px;max-width:32%;background:var(--surface-alt);border:1px solid var(--border-strong);border-radius:18px;color:var(--text);padding:5px 11px;font-size:12px;outline:none;font-family:inherit}
 #bedroom .bed-q:focus{border-color:var(--ok-border)}
-#bedroom .bed-legend{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--text-faint);margin-left:2px;white-space:nowrap}
+#bedroom .bed-legend{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-faint);margin-left:2px;white-space:nowrap}
 #bedroom .bed-legend .bseg{width:11px;height:11px;border-radius:3px;margin-left:4px}
-#bedroom .bed-count{margin-left:auto;font-size:11px;color:var(--text-faint);font-variant-numeric:tabular-nums;white-space:nowrap}
+#bedroom .bed-count{margin-left:auto;font-size:12px;color:var(--text-faint);font-variant-numeric:tabular-nums;white-space:nowrap}
 
 #bedroom .bed-table th{position:static}
 #bedroom .bed-who-th{width:190px}
@@ -41,7 +41,7 @@
 #bedroom .bed-table .parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 16px}
 #bedroom .bed-table .part{min-width:0}
 #bedroom .bed-table .part .pl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:4px}
-#bedroom .bed-table .part .pl em{font-style:normal;color:var(--text-faint);font-size:11px;margin-left:4px}
+#bedroom .bed-table .part .pl em{font-style:normal;color:var(--text-faint);font-size:12px;margin-left:4px}
 #bedroom .bed-table .dots{display:flex;gap:4px}
 #bedroom .bseg{width:15px;height:15px;border-radius:5px;display:inline-block;background:transparent;border:1px solid var(--info-border);flex:none}
 #bedroom .bseg.on{background:var(--ok-solid);border-color:var(--ok)}

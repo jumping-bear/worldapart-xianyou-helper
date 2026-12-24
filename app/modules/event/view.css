@@ -2,11 +2,11 @@
 .evnotes{background:var(--info-bg);border:1px solid var(--info-border);border-radius:8px;padding:7px 12px;margin:0 0 10px}
 .evnotes>summary{cursor:pointer;list-style:none;color:var(--info-text);font-size:12px;font-weight:600}
 .evnotes>summary::-webkit-details-marker{display:none}
-.evnotes>summary::before{content:'▸';margin-right:6px;color:var(--text-faint);font-size:10px}
+.evnotes>summary::before{content:'▸';margin-right:6px;color:var(--text-faint);font-size:11px}
 .evnotes[open]>summary::before{content:'▾'}
 .evnotes .notice{margin:8px 0 0}
 .evbranches{margin-top:12px;padding-top:9px;border-top:1px dashed var(--border-subtle)}
-.evbranch-head{color:var(--text-muted);font-size:11px;line-height:1.7;margin:0 2px 8px}
+.evbranch-head{color:var(--text-muted);font-size:12px;line-height:1.7;margin:0 2px 8px}
 .evbranch{margin:0 0 7px 12px;border-left:2px solid var(--border-subtle)}
 .evbranch>summary{padding:9px 12px}
 .evbranch .evname{font-size:13px}
@@ -17,10 +17,10 @@
 
 /* 高品质待拿奖励：和支线一致，直接在奇遇标题旁亮出紫/橙/红品 */
 .ev-hi{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
-.ev-hi-chip{font-size:10px;line-height:1.6;padding:1px 6px;border-radius:6px;white-space:nowrap;
+.ev-hi-chip{font-size:11px;line-height:1.6;padding:1px 6px;border-radius:6px;white-space:nowrap;
   background:var(--tier-bg,var(--surface-raised));border:1px solid var(--tier-bd,var(--border-subtle));color:var(--tier-fg,var(--text-soft))}
-.ev-hi-more{font-size:10px;color:var(--text-faint)}
-#evopen .chip i{font-style:normal;color:var(--text-muted);margin-left:5px;font-size:10px}
+.ev-hi-more{font-size:11px;color:var(--text-faint)}
+#evopen .chip i{font-style:normal;color:var(--text-muted);margin-left:5px;font-size:11px}
 #evopen .chip.on i{color:var(--accent-fg)}
 .effchip.note{border-color:var(--info-border);background:var(--info-bg);color:var(--info-text);cursor:help}
 
@@ -32,13 +32,13 @@
 .evprereq-item.bad{border-color:var(--danger-border);background:var(--danger-bg-soft)}
 .evprereq-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .evprereq-obtain{color:var(--text-soft);font-size:12px;line-height:1.7;margin-top:3px}
-.evprereq-warn{color:var(--warn-text);font-size:11px;line-height:1.7;margin-top:2px}
+.evprereq-warn{color:var(--warn-text);font-size:12px;line-height:1.7;margin-top:2px}
 
 /* 未开启时逐项对照存档，直接回答“为什么没触发” */
 .evwhy{margin:4px 0 8px}
-.evwhy>summary{cursor:pointer;color:var(--text-muted);font-size:11px;line-height:1.8}
+.evwhy>summary{cursor:pointer;color:var(--text-muted);font-size:12px;line-height:1.8}
 .evchecks{display:flex;flex-direction:column;gap:3px;margin-top:5px}
-.evcheck{font-size:11px;line-height:1.7;padding:3px 8px;border-radius:6px;background:var(--surface-sunken);border:1px solid var(--border)}
+.evcheck{font-size:12px;line-height:1.7;padding:3px 8px;border-radius:6px;background:var(--surface-sunken);border:1px solid var(--border)}
 .evcheck.ok{border-color:var(--ok-border);color:var(--ok-text)}
 .evcheck.bad{border-color:var(--danger-border);color:var(--danger-text)}
 .evcheck.info{border-color:var(--info-border);color:var(--info-text)}

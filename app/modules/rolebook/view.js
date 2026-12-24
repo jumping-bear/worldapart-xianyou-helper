@@ -329,7 +329,7 @@
   }
 
   // 天赋品质色与页面共享 .q0-.q5（QUALITY_COLORS）同源：0白、1绿、2蓝、3紫、4黄、5红
-  var QUALITY_COLORS = ['#cfd6df', '#9fd6a9', '#82baf5', '#c7a1ef', '#e8c76d', '#e88b82'];
+  var QUALITY_COLORS = ['var(--ink-strong)', 'var(--ok-strong)', 'var(--purple)', 'var(--purple)', 'var(--gold-strong)', 'var(--danger-strong)'];
   function qualityColor(q) {
     var n = Number(q) || 0;
     return QUALITY_COLORS[Math.max(0, Math.min(n, QUALITY_COLORS.length - 1))];
