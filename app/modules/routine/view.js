@@ -1,4 +1,4 @@
-/* 本期安排浮窗。 */
+/* 此刻指引浮窗。 */
 (function () {
   const FIRST_SCREEN = 3;
   const L = (zh, en) => window.XY_LANG === 'en' ? en : zh;
@@ -151,11 +151,207 @@
     });
     return `<details class="rt-details rt-goal"><summary>${esc(L('准备突破', 'Breakthrough'))} · ${rawSpan(target.label)}
       <span>${esc(progress.join(' · '))}</span></summary>
-      <ul class="rt-list">${rows.join('')}</ul>
-      ${progressUI.link('realm', L('查看修为与突破条件', 'View requirements'))}</details>`;
+      ${rows.length ? `<ul class="rt-list">${rows.join('')}</ul>` : ''}
+      <button type="button" class="xy-link rt-goal-link"><span>${esc(L('查看修为与突破条件', 'View requirements'))}</span></button></details>`;
   }
 
   const deadline = item => Math.min(item.days || Infinity, item.refresh_in || Infinity);
+
+  const HERE_QUEST = {
+    submitted: ['待提交', 'Turn in', 'submitted'],
+    doing: ['进行中', 'Active', 'doing'],
+    ready: ['可接取', 'Acceptable', 'ready'],
+    opened: ['已开启', 'Open', 'opened'],
+  };
+  const HERE_SORT = {submitted: 0, doing: 1, ready: 2, opened: 3};
+
+  function hereSource(data, key, routine) {
+    const mod = data.modules?.[key];
+    return data.enabled.includes(key) && routine.src && mod?.src === routine.src
+      && mod.stamp === routine.stamp ? mod : null;
+  }
+
+  function hereModule(data, key, routine) {
+    return hereSource(data, key, routine)?.rows || null;
+  }
+
+  function inRegionText(text, region) {
+    const value = String(text || '').trim();
+    if (!value || !region) return false;
+    if (value === region) return true;
+    return value.split(/[·.\/]/)[0].trim() === region;
+  }
+
+  function atPlace(place, loc) {
+    if (!loc || !place?.known) return false;
+    const region = place.region || '';
+    if (region && loc.region === region) return true;
+    const sid = Number(loc.space) || 0;
+    return !!sid && (sid === (Number(place.space) || 0) || sid === (Number(place.group) || 0));
+  }
+
+  function hereRow(kind, items) {
+    return items.length ? `<div class="rt-here-row"><span class="rt-here-kind">${esc(kind)}</span>
+      <ul class="rt-here-list">${items.join('')}</ul></div>` : '';
+  }
+
+  function hereSection(data) {
+    const routine = data.modules?.routine || {};
+    const place = routine.rows?.place || {};
+    if (!place.known) return '';
+    const space = Number(place.space) || 0;
+    const group = Number(place.group) || 0;
+    const region = place.region || '';
+    const questItems = [];
+    const questRows = hereModule(data, 'quest', routine);
+    if (questRows) {
+      const active = (questRows.rows || [])
+        .filter(r => r.name && !r.hidden && !r.system_internal
+          && HERE_QUEST[r.status_key] && atPlace(place, r.location))
+        .sort((a, b) => HERE_SORT[a.status_key] - HERE_SORT[b.status_key]);
+      for (const r of active) {
+        const state = HERE_QUEST[r.status_key];
+        const where = (r.location || {}).name || '';
+        const hint = where && where !== place.name ? where : '';
+        questItems.push(`<li><span class="rt-badge rt-badge-${state[2]}">${esc(L(state[0], state[1]))}</span>${
+          progressUI.link('quest', r.name, r.name, hint)}</li>`);
+      }
+    }
+    const eventItems = [];
+    const eventRows = hereModule(data, 'event', routine);
+    if (eventRows) {
+      const open = (eventRows.rows || []).filter(r => r.name && !r.achieved && atPlace(place, r.location));
+      for (const r of open) {
+        const status = r.open_status === 'pass' ? 'pass' : r.open_status === 'fail' ? 'fail' : '';
+        const label = status === 'pass' ? L('可触发', 'Ready')
+          : status === 'fail' ? L('条件未满足', 'Unmet')
+          : L('条件待确认', 'Unclear');
+        const tip = (r.open_blockers || []).map(b => b.text).filter(Boolean).join(L('；', '; '));
+        const where = (r.location || {}).name || '';
+        const hint = where && where !== place.name ? where : '';
+        eventItems.push(`<li><span class="rt-badge${status ? ` rt-badge-${status}` : ''}"${
+          tip ? ` title="${esc(tip)}"` : ''}>${esc(label)}</span>${
+          progressUI.link('event', r.name, r.name, hint)}</li>`);
+      }
+    }
+    const sceneItems = [];
+    const sceneRows = hereModule(data, 'scene_collect', routine);
+    if (sceneRows) {
+      const inPlace = r => (region && r.region === region)
+        || (group && String(r.group_key) === String(group))
+        || (space && String(r.key) === String(space));
+      const explore = (sceneRows.explore_rooms || [])
+        .filter(r => inPlace(r) && Number(r.remaining) > 0).length;
+      const slots = (sceneRows.harvest_rooms || [])
+        .filter(r => inPlace(r) && Number(r.avail) > 0)
+        .reduce((sum, r) => sum + Number(r.avail || 0), 0);
+      if (explore) {
+        sceneItems.push(`<li><button type="button" class="xy-link" data-rt-scene="exp"><span>${
+          esc(L('探索摆件', 'Explore'))}</span><small>${esc(L(`剩 ${explore} 间`, `${explore} left`))}</small></button></li>`);
+      }
+      if (slots) {
+        sceneItems.push(`<li><button type="button" class="xy-link" data-rt-scene="har"><span>${
+          esc(L('灵材采集', 'Harvest'))}</span><small>${esc(L(`可采 ${slots} 槽`, `${slots} ready`))}</small></button></li>`);
+      }
+    }
+    const exploreItems = [];
+    const exRows = hereModule(data, 'explore', routine);
+    if (exRows) {
+      for (const e of (exRows.entries || [])) {
+        if (!e?.name || !inRegionText(e.path_text || e.region, region)) continue;
+        const ok = e.status === '可做';
+        const label = ok ? L('可做', 'Ready') : e.status === '精力不足' ? L('精力不足', 'Low stamina')
+          : e.status === '亲密度不足' ? L('亲密度不足', 'Low affinity') : String(e.status || '');
+        const exp = e.exp_max ? `${e.exp_min}–${e.exp_max} ${L('经验', 'EXP')}` : '';
+        exploreItems.push(`<li><span class="rt-badge${ok ? ' rt-badge-pass' : ''}">${esc(label)}</span>${
+          progressUI.link('explore', `${e.name} · ${e.button}`, '', exp)}</li>`);
+      }
+      for (const c of (exRows.commissions || [])) {
+        if (!c?.name || (!inRegionText(c.board_place, region) && !inRegionText(c.target_place, region))) continue;
+        exploreItems.push(`<li><span class="rt-badge${c.accepted ? '' : ' rt-badge-ready'}">${
+          esc(c.accepted ? L('进行中', 'Active') : L('可接取', 'Acceptable'))}</span>${
+          progressUI.link('explore', c.name, '', c.target_place || c.board_place)}</li>`);
+      }
+    }
+    const beastItems = [];
+    const realmRows = hereModule(data, 'realm', routine);
+    if (realmRows) {
+      const monsters = realmRows.monsters || {};
+      const seenBeasts = new Set();
+      for (const s of [...(monsters.spawns || []), ...(monsters.rare_spawns || [])]) {
+        if (!s?.name || !inRegionText(s.space_name, region)) continue;
+        const key = `${s.name}|${s.space}`;
+        if (seenBeasts.has(key)) continue;
+        seenBeasts.add(key);
+        const mats = (s.mats_names || []).filter(Boolean);
+        beastItems.push(`<li><span class="rt-badge${s.rare ? ' rt-badge-rare' : ''}">${
+          esc(s.rare ? L('稀有', 'Rare') : L('常规', 'Normal'))}</span>${
+          progressUI.link('realm', s.name, mats[0] || '', mats.join(' / '))}</li>`);
+      }
+    }
+    const peopleItems = [];
+    const rbMod = hereSource(data, 'rolebook', routine);
+    if (rbMod?.npcs) {
+      const pathText = (Array.isArray(place.path) && place.path.length
+        ? place.path : [place.region, place.name].filter(Boolean)).join(' / ');
+      const here = rbMod.npcs.filter(n => n && n.id > 0 && n.name && !String(n.name).startsWith('匿名')
+        && !n.gone && !n.not_activated
+        && (n.loc === pathText || (place.name && n.loc_name === place.name && n.region === region)));
+      for (const n of here.slice(0, 5)) {
+        peopleItems.push(`<li>${progressUI.link('rolebook', n.name, n.name)}</li>`);
+      }
+      const more = here.length - Math.min(here.length, 5);
+      if (more > 0) {
+        peopleItems.push(`<li>${progressUI.link('rolebook', L(`其余 ${more} 位`, `${more} more`),
+          place.name || region)}</li>`);
+      }
+    }
+    const hongItems = [];
+    const hcRows = hereModule(data, 'hongchen', routine);
+    if (hcRows) {
+      for (const r of (hcRows.rows || [])) {
+        const loc = r?.location || {};
+        if (!r?.name || loc.gone || loc.present === false) continue;
+        if (!inRegionText(loc.path || loc.region, region)) continue;
+        const bits = String(loc.path || '').split(' / ').slice(1, -1).filter(Boolean);
+        hongItems.push(`<li>${progressUI.link('hongchen', r.name, '', bits.join(' / '))}</li>`);
+      }
+    }
+    const rows = [
+      hereRow(L('支线', 'Quests'), questItems),
+      hereRow(L('奇遇', 'Events'), eventItems),
+      hereRow(L('场景', 'Scenes'), sceneItems),
+      hereRow(L('探索', 'Explore'), exploreItems),
+      hereRow(L('妖兽', 'Beasts'), beastItems),
+      hereRow(L('人物', 'People'), peopleItems),
+      hereRow(L('红尘', 'Romance'), hongItems),
+    ].join('');
+    const stamp = Number(routine.stamp) || 0;
+    const stale = stamp && Date.now() / 1000 - stamp >= 1800;
+    const note = stale ? `<span class="rt-here-note">${
+      esc(L(`存档为 ${routine.stamp_text || ''} 的副本，位置可能已变化`,
+        `Snapshot from ${routine.stamp_text || ''}; location may have changed`))}</span>` : '';
+    const path = Array.isArray(place.path) && place.path.length
+      ? place.path : [place.region, place.name].filter(Boolean);
+    return `<section class="rt-panel rt-here" aria-label="${esc(L('当前所在', 'Current location'))}">
+      <div class="rt-panel-head">
+        <h2 class="rt-title">${esc(L('当前所在', 'Current location'))} · <span data-loc="raw">${esc(path.join(' / '))}</span></h2>
+        ${note}
+      </div>
+      ${rows || `<p class="rt-sub">${esc(L('此地暂无已标记的支线、奇遇或采集点。',
+        'No tracked quests, events or gathering points here.'))}</p>`}
+    </section>`;
+  }
+
+  function bindHere(host, data) {
+    if (!host) return;
+    for (const btn of host.querySelectorAll('[data-rt-scene]')) {
+      btn.onclick = () => {
+        const place = (data.modules?.routine?.rows || {}).place || {};
+        window.PROGRESS_GOTO('scene_collect', {q: place.region || place.name || '', tab: btn.dataset.rtScene});
+      };
+    }
+  }
 
   function nextCheck(actions, upcoming) {
     const events = [
@@ -177,8 +373,10 @@
     if (!data.enabled.includes('quest') || !routine.src || routine.src !== quest?.src
         || routine.stamp !== quest.stamp) return '';
     const st = quest.rows || {};
+    const place = routine.rows?.place || {};
     const active = (st.rows || []).filter(x => !x.system_internal && x.name
-      && ['doing', 'submitted'].includes(x.status_key));
+      && ['doing', 'submitted'].includes(x.status_key)
+      && !(place.known && !x.hidden && atPlace(place, x.location)));
     if (!active.length) return '';
     const cards = active.sort((a,b) => Number(b.status_key === 'submitted') - Number(a.status_key === 'submitted'))
       .map(row => {
@@ -189,13 +387,15 @@
         const note = needs.length && !ready
           ? L('缺 ', 'Need ') + needs.map(n => n.name+' ×'+(n.count-n.have)).join(' / ')
           : row.location?.name || '';
-        return `<li><span class="rt-state${ready?' rt-urgent':''}">${esc(status)}</span>
-          ${progressUI.link('quest',row.name,row.name)}${rawSpan(note)}</li>`;
+        return `<li><span class="rt-badge rt-badge-${ready ? 'submitted' : 'doing'}">${esc(status)}</span>${
+          progressUI.link('quest',row.name,row.name)}${note ? `<span class="rt-quiet">${rawSpan(note)}</span>` : ''}</li>`;
       });
     const rest = cards.slice(FIRST_SCREEN);
-    return `<section class="rt-current"><h2>${esc(L('继续支线','Continue quests'))} · ${cards.length}</h2>
-      <ul>${cards.slice(0,FIRST_SCREEN).join('')}</ul>
-      ${rest.length?`<details><summary>${esc(L('其余支线','More quests'))} · ${rest.length}</summary><ul>${rest.join('')}</ul></details>`:''}</section>`;
+    return `<section class="rt-panel rt-current">
+      <div class="rt-panel-head"><h2 class="rt-title">${esc(L('继续支线','Continue quests'))}</h2>
+        <span class="rt-panel-meta">${cards.length}</span></div>
+      <ul class="rt-list">${cards.slice(0,FIRST_SCREEN).join('')}</ul>
+      ${rest.length?`<details class="rt-details"><summary>${esc(L('其余支线','More quests'))} · ${rest.length}</summary><ul class="rt-list">${rest.join('')}</ul></details>`:''}</section>`;
   }
   function bindPlan(panel, actions, upcoming) {
     const input = panel.querySelector('#rt-days');
@@ -303,32 +503,41 @@
     if (next) {
       status.push(`${nameHtml(next.name)}<span>${esc(L(` · ${next.days} 天后开启`, ` · in ${next.days} days`))}</span>`);
     }
+    const checkBtn = nextCheck(actions, upcoming);
+    const folds = [
+      disclosure(L('持续增益与待结算', 'Buffs and pending rewards'), reminders.map(item =>
+        row({...item, raw: item.topic || item.raw}, infoHtml(item.info)))),
+      disclosure(L('更多本期事项', 'More this cycle'), actions.slice(visibleCount).map(item => {
+        const left = item.days ? `<span>${esc(L(`剩 ${item.days} 天`, `${item.days} days left`))}</span>` : '';
+        return row(item, [left, infoHtml(item.info)].filter(Boolean).join(' · '));
+      })),
+      disclosure(L('近期预告', 'Upcoming'), upcoming.map(item => row(item,
+        [item.days ? `<span>${esc(L(`${item.days} 天后`, `In ${item.days} days`))}</span>` : '',
+          infoHtml(item.info)].filter(Boolean).join(' · ')))),
+      disclosure(L('委托记录', 'Commission records'), (rows.other_commission || []).map(item => row(item))),
+      disclosure(L('本届记录', 'Current edition records'), (rows.completed || []).map(item => row(item))),
+      disclosure(L('按需配额', 'Optional quotas'), (rows.quotas || []).map(item => row(item))),
+      disclosure(L('待识别数据', 'Unrecognized data'), warnings.map(note => `<li>${warnHtml(note)}</li>`)),
+    ].filter(Boolean).join('');
     panel.innerHTML = `<div class="rt">
-      <p class="rt-status">${status.join('<span> · </span>')}</p>
-      ${actions.length || next ? `<div class="rt-plan">
-        <h2>${esc(L('推进时间前检查', 'Before advancing time'))}</h2>
-        ${nextCheck(actions, upcoming)}
-        <label>${esc(L('计划推进', 'Advance'))} <input id="rt-days" type="number" min="1" step="1" placeholder="—"> ${esc(L('天', 'days'))}</label>
-      </div><p id="rt-check" role="status" hidden></p>` : ''}
-      ${actions.length ? `<div class="rt-grid">${actions.slice(0, visibleCount).map(action).join('')}</div>` : ''}
+      <p class="rt-status">${status.join('<span class="rt-sep">·</span>')}</p>
+      <div id="rt-here">${hereSection(data)}</div>
+      <section class="rt-panel rt-cycle">
+        <div class="rt-panel-head">
+          <h2 class="rt-title">${esc(L('本期安排', 'This cycle'))}</h2>
+          ${actions.length || next ? `<label class="rt-plan-label">${esc(L('计划推进', 'Advance'))} <input id="rt-days" type="number" min="1" step="1" placeholder="—"> ${esc(L('天', 'days'))}</label>` : ''}
+        </div>
+        ${actions.length ? `<div class="rt-grid">${actions.slice(0, visibleCount).map(action).join('')}</div>` : ''}
+        ${checkBtn ? `<div class="rt-plan"><span class="rt-sub">${esc(L('推进时间前检查', 'Before advancing time'))}</span>${checkBtn}</div>` : ''}
+        ${actions.length || next ? `<p id="rt-check" role="status" hidden></p>` : `<p class="rt-sub">${esc(L('本期暂无到期或即将开启的事项。', 'Nothing due or opening in this cycle.'))}</p>`}
+      </section>
       <div id="rt-current">${currentQuests(data)}</div>
       <div id="rt-breakthrough">${breakthrough(data)}</div>
       <div id="xy-follow"></div>
-      ${disclosure(L('持续增益与待结算', 'Buffs and pending rewards'), reminders.map(item =>
-        row({...item, raw: item.topic || item.raw}, infoHtml(item.info))))}
-      ${disclosure(L('更多本期事项', 'More this cycle'), actions.slice(visibleCount).map(item => {
-        const left = item.days ? `<span>${esc(L(`剩 ${item.days} 天`, `${item.days} days left`))}</span>` : '';
-        return row(item, [left, infoHtml(item.info)].filter(Boolean).join(' · '));
-      }))}
-      ${disclosure(L('近期预告', 'Upcoming'), upcoming.map(item => row(item,
-        [item.days ? `<span>${esc(L(`${item.days} 天后`, `In ${item.days} days`))}</span>` : '',
-          infoHtml(item.info)].filter(Boolean).join(' · '))))}
-      ${disclosure(L('委托记录', 'Commission records'), (rows.other_commission || []).map(item => row(item)))}
-      ${disclosure(L('本届记录', 'Current edition records'), (rows.completed || []).map(item => row(item)))}
-      ${disclosure(L('按需配额', 'Optional quotas'), (rows.quotas || []).map(item => row(item)))}
-      ${disclosure(L('待识别数据', 'Unrecognized data'), warnings.map(note => `<li>${warnHtml(note)}</li>`))}
+      ${folds ? `<section class="rt-panel rt-folds">${folds}</section>` : ''}
     </div>`;
     bindPlan(panel, actions, upcoming);
+    bindHere(panel.querySelector('#rt-here'), data);
     entities.home();
     // 分片可能在首页之后到达。只更新对应区域，保留天数输入和已打开的折叠块。
     if (typeof withModuleData === 'function' && data.chunkV) {
@@ -343,6 +552,16 @@
           entities.home();
         });
       }
+      for (const key of ['quest', 'event', 'scene_collect', 'explore', 'realm', 'rolebook', 'hongchen']) {
+        if (!data.enabled.includes(key) || window.__XY_DATA_READY__?.(key)) continue;
+        withModuleData(key, ok => {
+          if (!ok || !panel.isConnected || module !== data.modules.routine) return;
+          const host = panel.querySelector('#rt-here');
+          if (!host) return;
+          host.innerHTML = hereSection(data);
+          bindHere(host, data);
+        });
+      }
     }
     bindGoal(panel);
   }
@@ -352,6 +571,14 @@
     if (goal) {
       goal.open = store.get('worldapart.goal.breakthrough', false) === true;
       goal.addEventListener('toggle', () => goal.isConnected && store.set('worldapart.goal.breakthrough', goal.open));
+      const jump = goal.querySelector('.rt-goal-link');
+      if (jump) jump.onclick = () => {
+        if (typeof window.PROGRESS_GOTO !== 'function' || !window.PROGRESS_GOTO('realm')) return;
+        const box = document.querySelector('.wrapper');
+        const scroller = box && box.scrollHeight > box.clientHeight + 10
+          ? box : (document.scrollingElement || document.documentElement);
+        scroller.scrollTop = 0;
+      };
     }
   }
 
