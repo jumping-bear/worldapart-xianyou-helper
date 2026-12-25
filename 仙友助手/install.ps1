@@ -56,8 +56,13 @@ Write-Host '══════════════════════�
 Say '安装内容：BepInEx 运行环境、存档导出插件、仙友助手.exe' 'Installs: BepInEx runtime, save-export plugin, Xianyou Helper.exe' 'Gray'
 Say '不会改动：游戏本体、你的存档、创意工坊订阅' 'Untouched: the game itself, your saves, Workshop subscriptions' 'Gray'
 
+function Test-GameDir([string]$dir) {
+    if (-not $dir) { return $false }
+    try { return (Test-Path (Join-Path $dir 'WorldApart.exe')) } catch { return $false }
+}
+
 function Find-GameDir([string]$hint) {
-    if ($hint -and (Test-Path (Join-Path $hint 'WorldApart.exe'))) { return $hint }
+    if (Test-GameDir $hint) { return $hint }
     $steam = $null
     foreach ($k in @('HKLM:\SOFTWARE\WOW6432Node\Valve\Steam', 'HKCU:\SOFTWARE\Valve\Steam')) {
         try {
@@ -70,8 +75,9 @@ function Find-GameDir([string]$hint) {
     $libs = @()
     if ($steam) {
         $libs += $steam
-        $vdf = Join-Path $steam 'steamapps\libraryfolders.vdf'
-        if (Test-Path $vdf) {
+        $vdf = $null
+        try { $vdf = Join-Path $steam 'steamapps\libraryfolders.vdf' } catch { }
+        if ($vdf -and (Test-Path $vdf)) {
             foreach ($line in Get-Content $vdf) {
                 if ($line -match '"path"\s+"([^"]+)"') { $libs += ($matches[1] -replace '\\\\', '\') }
             }
@@ -82,8 +88,8 @@ function Find-GameDir([string]$hint) {
         $libs += "$d\Program Files (x86)\Steam"
     }
     foreach ($l in ($libs | Where-Object { $_ } | Select-Object -Unique)) {
-        $g = Join-Path $l 'steamapps\common\A1'
-        if (Test-Path (Join-Path $g 'WorldApart.exe')) { return $g }
+        try { $g = Join-Path $l 'steamapps\common\A1' } catch { continue }
+        if (Test-GameDir $g) { return $g }
     }
     return $null
 }
@@ -105,8 +111,8 @@ while (-not $game) {
     Say '  请把游戏文件夹（A1，里面有 WorldApart.exe）拖到这个窗口，然后回车：' '  Drag the A1 folder (containing WorldApart.exe) into this window and press Enter:' 'Yellow'
     $in = Read-Host '  路径 / Path'
     $in = $in.Trim().Trim('"').Trim("'")
-    if ($in -and (Test-Path (Join-Path $in 'WorldApart.exe'))) { $game = $in }
-    elseif ($in -and (Test-Path $in) -and (Test-Path (Join-Path (Split-Path $in -Parent) 'WorldApart.exe'))) {
+    if (Test-GameDir $in) { $game = $in }
+    elseif ($in -and (Test-Path $in) -and (Test-GameDir (Split-Path $in -Parent))) {
         $game = Split-Path $in -Parent
     }
     else { Say '  这个路径里没有 WorldApart.exe，请再试一次。' '  No WorldApart.exe in that folder. Try again.' 'Red' }
