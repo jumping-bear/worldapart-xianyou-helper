@@ -7,6 +7,7 @@ try {
 } catch { }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src = Join-Path $here '安装文件'
+$gameAppId = '4209920'
 
 # ── 界面语言 ──────────────────────────────────────────────────────────────
 # 中文始终是主语言：不少中文玩家为了兼容性把 Windows 显示语言设成英文，
@@ -61,10 +62,42 @@ function Test-GameDir([string]$dir) {
     try { return (Test-Path (Join-Path $dir 'WorldApart.exe')) } catch { return $false }
 }
 
+function Resolve-GameDir([string]$dir) {
+    if (Test-GameDir $dir) { return $dir }
+    if ($dir -and (Test-Path $dir)) {
+        $parent = Split-Path $dir -Parent
+        if (Test-GameDir $parent) { return $parent }
+    }
+    return $null
+}
+
+function Test-SteamAppsDir([string]$appsDir) {
+    $acf = $null
+    try { $acf = Join-Path $appsDir ('appmanifest_' + $gameAppId + '.acf') } catch { }
+    if ($acf -and (Test-Path $acf)) {
+        try {
+            $text = Get-Content $acf -Raw -Encoding UTF8
+            if ($text -match '"installdir"\s+"([^"]+)"') {
+                $installdir = $matches[1]
+                $g = $null
+                try { $g = Join-Path (Join-Path $appsDir 'common') $installdir } catch { }
+                if (Test-GameDir $g) { return $g }
+            }
+        } catch { }
+    }
+    $g = $null
+    try { $g = Join-Path (Join-Path $appsDir 'common') 'A1' } catch { }
+    if (Test-GameDir $g) { return $g }
+    return $null
+}
+
 function Find-GameDir([string]$hint) {
     if (Test-GameDir $hint) { return $hint }
+    $appsDirs = @()
+    # 安装包被创意工坊下载时位于 <库>\steamapps\workshop\content\4209920\<物品ID>，可直接反推所在库
+    if ($here -match '^(.*[\\/]steamapps)[\\/]workshop[\\/]content[\\/]') { $appsDirs += $matches[1] }
     $steam = $null
-    foreach ($k in @('HKLM:\SOFTWARE\WOW6432Node\Valve\Steam', 'HKCU:\SOFTWARE\Valve\Steam')) {
+    foreach ($k in @('HKLM:\SOFTWARE\WOW6432Node\Valve\Steam', 'HKLM:\SOFTWARE\Valve\Steam', 'HKCU:\SOFTWARE\Valve\Steam')) {
         try {
             $p = Get-ItemProperty $k -ErrorAction Stop
             if ($p.InstallPath) { $steam = $p.InstallPath }
@@ -80,6 +113,7 @@ function Find-GameDir([string]$hint) {
         if ($vdf -and (Test-Path $vdf)) {
             foreach ($line in Get-Content $vdf) {
                 if ($line -match '"path"\s+"([^"]+)"') { $libs += ($matches[1] -replace '\\\\', '\') }
+                elseif ($line -match '^\s*"\d+"\s+"([A-Za-z]:[^"]+)"') { $libs += ($matches[1] -replace '\\\\', '\') }
             }
         }
     }
@@ -88,9 +122,23 @@ function Find-GameDir([string]$hint) {
         $libs += "$d\Program Files (x86)\Steam"
     }
     foreach ($l in ($libs | Where-Object { $_ } | Select-Object -Unique)) {
-        try { $g = Join-Path $l 'steamapps\common\A1' } catch { continue }
-        if (Test-GameDir $g) { return $g }
+        try { $appsDirs += (Join-Path $l 'steamapps') } catch { }
     }
+    foreach ($apps in ($appsDirs | Where-Object { $_ } | Select-Object -Unique)) {
+        $g = Test-SteamAppsDir $apps
+        if ($g) { return $g }
+    }
+    return $null
+}
+
+function Pick-GameDir {
+    try {
+        Add-Type -AssemblyName System.Windows.Forms | Out-Null
+        $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dlg.Description = '选择游戏文件夹 A1（里面有 WorldApart.exe） / Select the A1 folder (contains WorldApart.exe)'
+        $dlg.ShowNewFolderButton = $false
+        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { return $dlg.SelectedPath }
+    } catch { }
     return $null
 }
 
@@ -106,16 +154,21 @@ if (Get-Process -Name WorldApart -ErrorAction SilentlyContinue) {
 Say '  游戏未运行，可以安装' '  Game is not running — ready to install' 'Green'
 
 $game = Find-GameDir($passArgs[0])
-while (-not $game) {
+if (-not $game) {
     Say '  没有自动找到游戏目录' '  Could not locate the game folder automatically' 'Yellow'
-    Say '  请把游戏文件夹（A1，里面有 WorldApart.exe）拖到这个窗口，或直接粘贴/输入路径，然后回车：' '  Drag the A1 folder (containing WorldApart.exe) into this window, or type/paste its path, then press Enter:' 'Yellow'
+    Say '  请在弹窗里选择游戏文件夹（A1，里面有 WorldApart.exe）；取消则手动输入路径' '  Pick the A1 folder (contains WorldApart.exe) in the dialog; cancel to type a path instead' 'Yellow'
+    $picked = Pick-GameDir
+    if ($picked) { $game = Resolve-GameDir $picked }
+    if (-not $game -and $picked) {
+        Say '  所选文件夹里没有 WorldApart.exe，请改选 A1 或手动输入路径。' '  No WorldApart.exe in the selected folder. Pick the A1 folder or enter the path manually.' 'Red'
+    }
+}
+while (-not $game) {
+    Say '  请把 A1 文件夹（里面有 WorldApart.exe）拖到这个窗口，或直接粘贴/输入路径，然后回车：' '  Drag the A1 folder (containing WorldApart.exe) into this window, or type/paste its path, then press Enter:' 'Yellow'
     $in = Read-Host '  路径 / Path'
     $in = $in.Trim().Trim('"').Trim("'")
-    if (Test-GameDir $in) { $game = $in }
-    elseif ($in -and (Test-Path $in) -and (Test-GameDir (Split-Path $in -Parent))) {
-        $game = Split-Path $in -Parent
-    }
-    else { Say '  这个路径里没有 WorldApart.exe，请再试一次。' '  No WorldApart.exe in that folder. Try again.' 'Red' }
+    $game = Resolve-GameDir $in
+    if (-not $game) { Say '  这个路径里没有 WorldApart.exe，请再试一次。' '  No WorldApart.exe in that folder. Try again.' 'Red' }
 }
 Say ('  游戏目录：' + $game) ('  Game folder: ' + $game) 'Green'
 
