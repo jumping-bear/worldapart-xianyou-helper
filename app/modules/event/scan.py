@@ -129,6 +129,27 @@ def _apply_branches(rows):
     return children
 
 
+def _space_checks(raw, location):
+    """开启判定仅使用已确定地点的全局记录，不复用剧情选项的判定。"""
+    if not isinstance(raw, dict) or location.get("conf") != "exact":
+        return {}
+    space = _event_int(location.get("space"))
+    records = raw.get("records", raw.get("Records", raw))
+    if not space or not isinstance(records, dict):
+        return {}
+    result = {}
+    for key, rec in records.items():
+        if not isinstance(rec, dict):
+            continue
+        attr = _event_int(rec.get("attr", rec.get("attrId", rec.get("attr_id"))))
+        level = _event_int(rec.get("require", rec.get("requireLevel", rec.get("require_level"))), -1)
+        ok = rec.get("ok", rec.get("Ok", rec.get("success")))
+        if (attr and level >= 0 and key == f"G:{space}:{attr}:{level}"
+                and isinstance(ok, (bool, int)) and ok in (0, 1)):
+            result[key] = {"attrId": attr, "requireLevel": level, "ok": bool(ok)}
+    return result
+
+
 def scan_event(obj, meta):
     """整理奇遇进度，并标注选项条件是否满足当前角色。"""
     player = obj.get("playerModel") or {}
@@ -209,7 +230,8 @@ def scan_event(obj, meta):
         "sect_id": _event_int(player.get("current_sect_id")),
         "sects": meta.get("sect_names") or {},
         "attrs": attrs, "attr_check": meta.get("attr_check") or {},
-        "attr_checks": player.get("attr_checks") if isinstance(player.get("attr_checks"), dict) else {},
+        # 前置任务的检定地点未必是当前奇遇地点，缺少定位时仅显示概率。
+        "attr_checks": {},
         # 开启前门槛尚未进入奇遇对话，IsRandomEventDialogue=False 用普通等级。
         "eval_attr_max": False,
         "signature_artifact": {
@@ -356,7 +378,8 @@ def scan_event(obj, meta):
                 entry["other_branch"] = other
             prereqs.append(entry)
         open_status, open_checks = acquire.evaluate(
-            (event.get("open") or {}).get("checks"), open_ctx)
+            (event.get("open") or {}).get("checks"),
+            dict(open_ctx, attr_checks=_space_checks(player.get("attr_checks"), location)))
         blockers = []
         for check in open_checks:
             if check.get("ok") is not False:
@@ -388,7 +411,7 @@ def scan_event(obj, meta):
             "history_endings": history_endings,
             "grants": grants,
             "choices": [{"text": text, "count": count} for text, count in picked.items()],
-            "tree_endings": len((event.get("tree") or {}).get("endings") or []),
+            "tree_endings": sum(e.get("route_source") in ("tree", "automatic") for e in endings),
         })
         rows.append(row)
 
@@ -416,7 +439,8 @@ def scan_event(obj, meta):
     for row in rows:
         for node in ((row.get("tree") or {}).get("nodes") or {}).values():
             for option in node.get("options") or []:
-                for cond in option.get("conds") or []:
+                branches = [option, *(option.get("alts") or [])]
+                for cond in (c for branch in branches for c in branch.get("conds") or []):
                     for check in cond.get("checks") or []:
                         if check.get("t") == "quest" and check.get("q") is not None:
                             cond_qids.add(_event_int(check.get("q")))

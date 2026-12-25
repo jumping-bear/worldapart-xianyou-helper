@@ -330,3 +330,144 @@ console.log(JSON.stringify({en:run('en'),zh:run('zh')}));
     assert '(best: ' in en and 'Achieved' in en
     zh = data["zh"]["host"] + data["zh"]["list"]
     assert '已达成' in zh and '（最值 ' in zh and '徒手去抓' in zh
+
+
+def test_shared_narration_keeps_flow_specific_outcomes():
+    expr = ["conditional", {"condition": _cmp(">=", _index("玩家", "灵石"), 200),
+                            "trueExpression": _call("执行流程", 10),
+                            "falseExpression": _call("执行流程", 20)}]
+    dialogues = {(1, 0): {"options": [{"optionText": "试试", "optionExpr": expr}]},
+                 (2, 0): {"text": "相同旁白"}, (3, 0): {"text": "下一段"}}
+    flows = {10: {"action": _jump(2), "nextIds": [11]},
+             11: {"action": _jump(3), "nextIds": [12]},
+             12: {"action": _ending(101)},
+             20: {"action": _jump(2), "nextIds": [21]},
+             21: {"action": _ending(102)}}
+    tree = B._build_tree(1, dialogues, flows, {})
+    routes = B._ending_routes(tree)
+    assert set(routes) == {"101", "102"}
+    for eid, op in (("101", ">="), ("102", "<")):
+        (route,) = routes[eid]
+        (step,) = route
+        assert step["text"] == "试试"
+        assert [k["op"] for c in step["conds"] for k in c["checks"]] == [op]
+
+
+def test_long_flow_uses_separate_expression_depth_and_stops_cycle():
+    flows = {i: {"action": _call("执行流程", i+1)} for i in range(1, 19)}
+    flows[19] = {"action": _ending(100), "nextIds": [1]}
+    assert [a["id"] for a in B._option_actions(_call("执行流程", 1), flows, {})] == [100]
+
+
+def test_step_conditions_stay_with_matching_choice():
+    tree = {"root": "d:1", "nodes": {
+        "d:1": {"options": [{"t": "打开", "to": "d:2"}]},
+        "d:2": {"options": [{"t": "取走", "to": "e:7", "conds": [{"text": "条件甲"}],
+                              "alts": [{"to": "e:8", "conds": [{"text": "条件乙"}]}]}]}}}
+    routes = B._ending_routes(tree)
+    for eid, text in (("7", "条件甲"), ("8", "条件乙")):
+        first, second = routes[eid][0]
+        assert not first["conds"]
+        assert second["text"] == "取走" and second["conds"] == [{"text": text}]
+
+
+def test_flow_results_preserve_slot_order_before_merging():
+    def groups(ids):
+        flow = {"action": {"func": _index("流程", "进入战斗")}, "nextIds": ids}
+        return [(fid, conds[0]["battle"] if conds else []) for fid, conds in B._flow_successors(flow)]
+    assert groups([7, 8]) == [(7, ["胜利"]), (8, ["失败", "放弃"])]
+    assert groups([7, 7, 8]) == [(7, ["胜利", "失败"]), (8, ["放弃"])]
+    assert groups([7, 8, 7]) == [(7, ["胜利", "放弃"]), (8, ["失败"])]
+    assert groups([7]) == [(7, [])]
+
+
+def test_paid_condition_keeps_cost_and_following_ending():
+    pay = {"func": _index("随机事件", "付费结局"), "args": [_const(90), _const(100), _const(8)]}
+    expr = ["conditional", {"condition": pay, "trueExpression": _ending(91),
+                            "falseExpression": _jump(4)}]
+    paid, success, failure = B._option_actions(expr, {}, {})
+    assert [paid["id"], success["id"], failure["id"]] == [90, 91, 4]
+    assert success["conds"][0]["cost"] and not failure["conds"]
+    assert success["conds"][0]["checks"] == [{"t": "money", "op": ">=", "v": 8}]
+    gate = dict(success["conds"][0], from_gate=True, cost=False)
+    merged, = B._dedupe_conds([gate, *success["conds"]])
+    assert merged["from_gate"] and merged["cost"]
+
+
+def test_numbered_flow_choice_follows_selected_slot():
+    dialogues = {(100, 0): {"options": [
+        {"optionText": "乙", "optionExpr": _call("流程选项", 2)},
+        {"optionText": "甲", "optionExpr": _call("流程选项", 1)}]}}
+    flows = {10: {"action": {"func": _index("流程", "播放剧情"), "args": [_const(100)]},
+                  "nextIds": [11, 12]},
+             11: {"action": _ending(20)}, 12: {"action": _ending(21)}}
+    quests = {100: {"objectives": [{"activeFlowId": 10}]}}
+    tree = B._build_tree(100, dialogues, flows, {}, quests=quests, ending_ids={20, 21})
+    assert B._tree_ending_paths(tree) == {"20": ["甲"], "21": ["乙"]}
+
+
+def test_submission_links_only_own_endings():
+    def accept(q):
+        return {"func": _index("玩家", "接取任务"), "args": [_const(q)]}
+    dialogues = {(1, 1): {"options": [
+        {"optionText": "试探", "optionExpr": accept(2)},
+        {"optionText": "旁支", "optionExpr": accept(3)}]}}
+    flows = {11: {"action": _ending(101)}, 12: {"action": _ending(102)}}
+    quests = {2: {"questSubmitFlowId": 11}, 3: {"questSubmitFlowId": 12}}
+    tree = B._build_tree(1, dialogues, flows, {}, quests=quests, ending_ids={101})
+    assert B._tree_ending_paths(tree) == {"101": ["试探"]}
+
+
+def test_scene_objective_waits_for_final_dialogue():
+    dialogues = {(1, 1): {"options": [{"optionText": "跟去", "optionExpr": _jump(2)},
+                                     {"optionText": "放弃", "optionExpr": _jump(4)}]},
+                 (2, 1): {"text": "开头"}, (2, 2): {"nextPlotId": 3},
+                 (3, 1): {"text": "到达"}, (4, 1): {"text": "离开"}}
+    flows = {10: {"action": {"func": _index("任务目标", "指定场景播放剧情"),
+                              "args": [_const(5), _const(1), [[_const(3)]]]}, "nextIds": [11]},
+             11: {"action": _ending(100)}}
+    quests = {1: {"objectives": [{"activeFlowId": 10}]}}
+    tree = B._build_tree(1, dialogues, flows, {}, quests=quests, ending_ids={100})
+    assert B._tree_ending_paths(tree) == {"100": ["跟去"]}
+
+
+def test_cosmetic_flags_merge_within_battle_result_only():
+    flag = B._condition({"func": _index("随机事件", "有标记"), "args": [_const(1)]}, {})
+    opposite = B._negate_condition(flag)
+    def branch(result, marker, target):
+        return {"to": target, "conds": [{"text": result}, marker]}
+    option = dict(branch("战斗胜利", flag, "e:11"), t="迎战", alts=[
+        branch("战斗胜利", opposite, "e:11"),
+        branch("战斗失败", flag, "e:12"),
+        branch("战斗失败", opposite, "e:13")])
+    routes = B._ending_routes({"root": "d:1", "nodes": {"d:1": {"options": [option]}}})
+    assert len(routes["11"]) == 1
+    assert routes["11"][0][0]["conds"] == [{"text": "战斗胜利"}]
+    assert flag in routes["12"][0][0]["conds"]
+    assert opposite in routes["13"][0][0]["conds"]
+
+
+def test_dialogue_site_uses_original_option_position_and_both_branches():
+    check = {"func": _index("玩家", "检定探索属性等级"), "args": [_const(10), _const(4)]}
+    expr = ["conditional", {"condition": check, "trueExpression": _ending(21),
+                            "falseExpression": _ending(22)}]
+    dialogues = {(7, 3): {"options": [{"optionText": "退出"},
+                                       {"optionText": "尝试", "optionExpr": expr}]}}
+    routes = B._ending_routes(B._build_tree(7, dialogues, {}, {}))
+    for eid, neg in (("21", False), ("22", True)):
+        k = routes[eid][0][0]["conds"][0]["checks"][0]
+        assert k["site"] == "D:7.3.2"
+        assert bool(k.get("neg")) == neg
+    deferred = B._option_actions(_call("执行流程", 1), {1: {"action": expr}}, {},
+                                 dialogue_site="D:7.3.2")
+    assert "site" not in deferred[0]["conds"][0]["checks"][0]
+
+
+def test_space_checks_exclude_dialogue_other_space_and_mismatched_record():
+    record = {"attr": 12, "require": 3, "ok": False}
+    raw = {"records": {"D:7.3.2": record, "G:4:12:3": record, "G:8:12:3": record,
+                       "G:4:12:5": record, "G:4:12:6": dict(record, require=6, ok="false")}}
+    assert S._space_checks(raw, {"space": 4, "conf": "exact"}) == {
+        "G:4:12:3": {"attrId": 12, "requireLevel": 3, "ok": False}}
+    assert not S._space_checks(raw, {"space": 4, "conf": "inferred"})
+    assert not S._space_checks(raw, {})
