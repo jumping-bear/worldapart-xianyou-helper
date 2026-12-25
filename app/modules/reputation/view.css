@@ -43,6 +43,7 @@
 .rep-chip.off{opacity:.55}
 .rep-chip em{font-style:normal;background:var(--gold-bg);border:1px solid var(--gold-line);border-radius:12px;color:var(--gold-strong);font-size:11px;padding:1px 5px}
 .rep-chip em.lock{background:var(--input-bg);border-color:var(--border);color:var(--text-muted)}
+.rep-chip .badge{font-size:11px;padding:1px 5px;white-space:nowrap}
 .rep-table{overflow-x:auto;border:1px solid var(--border);border-radius:12px;background:var(--surface-alt);margin:0 0 12px}
 .rep-tr{display:grid;grid-template-columns:minmax(105px,1.1fr) 72px 104px minmax(145px,1.5fr) 76px minmax(90px,1.1fr) 92px;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--text-body);min-width:0}
 .rep-tr:last-child{border-bottom:0}

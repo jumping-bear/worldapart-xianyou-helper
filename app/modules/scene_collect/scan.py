@@ -1,9 +1,19 @@
 # -*- coding: utf-8 -*-
 """场景收集扫描：按存档 interactState 与当前游戏时间算未收摆件、可采槽位与恢复时间。"""
+from app.game_data.cultivation import current_realm_id
 from meta_update import _int
 
 UNITS_PER_DAY = 12  # GameTime.ToTotalUnits 机器码：ToTotalDays()*12 + (unit-1)
 MAX_DROP_DEPTH = 8  # PlayerModel.ParseRewardDrop 递归上限 depth <= 8
+
+
+def _realm_fields(sm, cur_realm_id, realm_names):
+    req = _int(sm.get("realm_req")) or None
+    return {
+        "realm_req": req,
+        "realm_req_name": (realm_names.get(str(req)) or ("未识别境界" if req else "")),
+        "realm_locked": bool(req and cur_realm_id and req > cur_realm_id),
+    }
 
 
 def _month_days(meta_obj):
@@ -316,6 +326,9 @@ def scan(obj, meta_obj, state=None):
     if not has_save:
         warnings.insert(0, "暂未读取到有效存档，以下仅按配置列出点位，不代表当前已收/冷却状态")
 
+    realm_names = meta_obj.get("realm_names") or {}
+    cur_realm_id = current_realm_id(obj, meta_obj.get("layer_realms"))
+    cur_realm_name = realm_names.get(str(cur_realm_id)) or ""
     space_states = _merge_space_states(obj) if has_save else {}
     bag_cache = {}
     group_ids = {str(sm.get("group_id")) for sm in spaces_meta.values() if sm.get("group_id")}
@@ -323,7 +336,10 @@ def scan(obj, meta_obj, state=None):
     if cur_space:
         if str(cur_space) in spaces_meta:
             cur_group_key = str(spaces_meta[str(cur_space)].get("group_id") or "")
-        elif str(cur_space) in group_ids:
+        if not cur_group_key:
+            # 站在类型 3 等内部场景时沿 fatherSpace 归到最近子房间的父地图分组。
+            cur_group_key = str((meta_obj.get("space_groups") or {}).get(str(cur_space)) or "")
+        if not cur_group_key and str(cur_space) in group_ids:
             # 玩家站在大地图（非子房间，如下级房间的父级地图）时，当前地区就是该地图。
             cur_group_key = str(cur_space)
 
@@ -343,6 +359,7 @@ def scan(obj, meta_obj, state=None):
             "path_text": sm.get("path_text") or sm.get("name") or "",
             "total": 0, "remaining": 0, "done": 0, "current": sid == cur_space and has_save,
             "points": [],
+            **_realm_fields(sm, cur_realm_id, realm_names),
         })
         eid = _int(str(key).split(":")[-1])
         done = bool((space_states.get(sid) or {}).get("explorations", {}).get(eid))
@@ -478,6 +495,7 @@ def scan(obj, meta_obj, state=None):
             "search_all": " ".join([sm.get("name") or "", sm.get("region") or "", sm.get("path_text") or "",
                                      gain_text] + gain_names + [
                                          m["name"] for slot in slots_out for m in slot["materials"]]),
+            **_realm_fields(sm, cur_realm_id, realm_names),
         })
     harvest_rooms.sort(key=lambda r: (not r["current"], r["avail"] == 0, -r["avail"], r["path_text"]))
 
@@ -501,6 +519,8 @@ def scan(obj, meta_obj, state=None):
         "current_raw": cur_name_raw, "date_parts": date_parts,
         "free_harvest_talent": free_talent_active, "free_harvest_talent_npcs": free_talent_npcs,
         "cur_group_key": cur_group_key,
+        "cur_realm_id": cur_realm_id, "cur_realm_name": cur_realm_name,
+        "realm_locked_rooms": sum(1 for r in explore_rooms + harvest_rooms if r["realm_locked"]),
         "stamina_cur": stamina_cur, "explore_rooms": explore_rooms,
         "harvest_rooms": harvest_rooms, "totals": totals,
         "cooldown_days": cd_text, "stamina_cost": cost_text,

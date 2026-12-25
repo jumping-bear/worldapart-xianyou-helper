@@ -19,6 +19,7 @@
 import json
 import re
 
+from app.game_data.cultivation import realm_maps
 from meta_update import _int, _plain, _rows, _text
 
 
@@ -27,6 +28,30 @@ def _rows_of(tables, key):
     if isinstance(value, dict):
         value = value.get("rows") or []
     return [row for row in _rows(value) if isinstance(row, dict)]
+
+
+def _space_towns(tables):
+    """tbspace 任意空间 → 沿 fatherSpace 命中 tbtown 的城镇 id（用于定位当前所在城镇）。"""
+    town_ids = {_int(row.get("id")) for row in _rows_of(tables, "tbtown") if _int(row.get("id"))}
+    father_of = {}
+    for row in _rows_of(tables, "tbspace"):
+        sid = _int(row.get("id"))
+        if not sid:
+            continue
+        father = row.get("fatherSpace")
+        if isinstance(father, dict):
+            father = father.get("id")
+        father_of[sid] = _int(father)
+    out = {}
+    for sid in father_of:
+        cur, seen = sid, set()
+        while cur and cur not in seen:
+            seen.add(cur)
+            if cur in town_ids:
+                out[str(sid)] = cur
+                break
+            cur = father_of.get(cur, 0)
+    return out
 
 
 def _quest_index(tables, npcs):
@@ -214,6 +239,11 @@ def build(tables):
                  if _int(row.get("id"))}
     constants_rows = _rows_of(tables, "tbconstants")
     constants = constants_rows[0] if constants_rows else {}
+    realm_names, layer_realms = realm_maps(
+        _rows_of(tables, "tbcultivaterealm"), _rows_of(tables, "tbcultivatephase"),
+        _rows_of(tables, "tbcultivatelayer"), _plain)
+    space_realms = {_int(row.get("id")): _int(row.get("realm_id"))
+                    for row in _rows_of(tables, "tbspace") if _int(row.get("id"))}
 
     stone_item_id = _int(constants.get("SPIRIT_STONE_ITEM_ID"))
     stone_name = items.get(stone_item_id, {}).get("name", "灵石")
@@ -413,6 +443,8 @@ def build(tables):
             "entry_scene": scene_id,
             "scene_name": scene_name,
             "entry_label": entry_label,
+            "realm_req": space_realms.get(scene_id) or None,
+            "realm_req_name": realm_names.get(str(space_realms.get(scene_id) or "")) or "",
             "shelf": {
                 "npc": npc_id,
                 "npc_name": npcs.get(npc_id, ""),
@@ -443,6 +475,9 @@ def build(tables):
             "refresh_days": refresh_days,
         },
         "towns": result,
+        "realm_names": realm_names,
+        "layer_realms": layer_realms,
+        "space_towns": _space_towns(tables),
         "active_count": len(active),
         "shelf_count": len([town for town in result if town["shelf"]["tiers"]]),
         "warnings": warnings,

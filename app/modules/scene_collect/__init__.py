@@ -7,12 +7,13 @@ from .scan import scan, summary
 
 KEY, LABEL = "scene_collect", "场景收集"
 KEY, LABEL_EN = "scene_collect", "Scene Collect"
-ORDER, SELECT, SCHEMA = 36, "latest", 3  # 模块自有缓存版本，改数据结构时只递增这里
+ORDER, SELECT, SCHEMA = 36, "latest", 5  # 模块自有缓存版本，改数据结构时只递增这里
 SNAPSHOT = "scene_collect_meta.json"
 TABLES = frozenset({
     "tbspace", "tbspaceinteractarea", "tbsceneexploration", "tbsceneharvest",
     "tbrewarddrop", "tbitem", "tbgametimemonth", "tbgametimeunit",
     "tbnpctalent", "tbexploreleveloutgameeffect",
+    "tbcultivaterealm", "tbcultivatephase", "tbcultivatelayer",
 })
 
 
@@ -27,4 +28,5 @@ def empty():
         "schema": DATA_SCHEMA, "explorations": {}, "harvest_rooms": {},
         "spaces": {}, "space_names": {}, "drops": {}, "item_names": {},
         "month_days": [30] * 12, "unit_names": [], "free_harvest_talents": [],
+        "realm_names": {}, "layer_realms": {}, "space_groups": {},
     }

@@ -1,7 +1,7 @@
 /* 场景收集：按父级地区分组的紧凑列表（房间探索摆件 + 灵材采集点）。 */
 (function(){
 const UI_KEY='worldapart.scene_collect.ui.v2';
-const DEFAULTS={tab:'exp',exp_only:1,har_only:1,q:''};
+const DEFAULTS={tab:'exp',exp_only:1,har_only:1,q:'',reachable:0};
 const L=(zh,en)=>window.XY_LANG==='en'?en:zh;
 let ui=Object.assign({},DEFAULTS,store.get(UI_KEY,{}));
 if(ui.tab!=='exp'&&ui.tab!=='har')ui.tab='exp';
@@ -15,6 +15,10 @@ function n(v){const x=Number(v);return Number.isFinite(x)?x:0}
 function fmt(v){return n(v).toLocaleString('zh-CN')}
 function escT(s){return esc(String(s==null?'':s))}
 function rawSpan(s){return `<span data-loc="raw">${escT(s)}</span>`}
+function realmBadge(room){
+ if(!room.realm_req_name)return '';
+ return `<span class="sc-badge ${room.realm_locked?'warn':'ok'}">${escT(L('需','Needs '))}${rawSpan(room.realm_req_name)}</span>`;
+}
 
 function durText(units){
   const total=Math.max(0,Math.floor(n(units))),days=Math.floor(total/12),u=total%12;
@@ -45,10 +49,10 @@ function filteredRooms(r){
   const q=(ui.q||'').trim().toLowerCase();
   if(ui.tab==='exp'){
     const only=!!n(ui.exp_only);
-    return (r.explore_rooms||[]).filter(x=>(!only||x.remaining>0)&&(!q||String(x.search_all||'').toLowerCase().includes(q)));
+    return (r.explore_rooms||[]).filter(x=>(!only||x.remaining>0)&&(!n(ui.reachable)||!x.realm_locked)&&(!q||String(x.search_all||'').toLowerCase().includes(q)));
   }
   const only=!!n(ui.har_only);
-  return (r.harvest_rooms||[]).filter(x=>(!only||x.avail>0)&&(!q||String(x.search_all||'').toLowerCase().includes(q)));
+  return (r.harvest_rooms||[]).filter(x=>(!only||x.avail>0)&&(!n(ui.reachable)||!x.realm_locked)&&(!q||String(x.search_all||'').toLowerCase().includes(q)));
 }
 
 function buildGroups(rooms,tab){
@@ -63,15 +67,19 @@ function buildGroups(rooms,tab){
   });
   const arr=[...map.values()];
   arr.forEach(g=>{
+    const open=g.rooms.filter(r=>!r.realm_locked);
+    g.open=open.length>0;
+    g.locked=!g.open;
+    g.reqName=(g.rooms.find(r=>r.realm_locked)||{}).realm_req_name||'';
     if(tab==='exp'){
-      g.val=g.rooms.reduce((s,r)=>s+n(r.remaining),0);
+      g.val=open.reduce((s,r)=>s+n(r.remaining),0);
       g.total=g.rooms.reduce((s,r)=>s+n(r.total),0);
     }else{
-      g.val=g.rooms.reduce((s,r)=>s+n(r.avail),0);
+      g.val=open.reduce((s,r)=>s+n(r.avail),0);
       g.total=g.rooms.reduce((s,r)=>s+n(r.total),0);
     }
   });
-  arr.sort((a,b)=>(b.cur-a.cur)||((b.val>0)-(a.val>0))||(b.val-a.val)||String(a.label).localeCompare(String(b.label),'zh-CN'));
+  arr.sort((a,b)=>(b.cur-a.cur)||(b.open-a.open)||((b.val>0)-(a.val>0))||(b.val-a.val)||String(a.label).localeCompare(String(b.label),'zh-CN'));
   return arr;
 }
 
@@ -95,7 +103,7 @@ function expRow(room){
   const badge=room.remaining?`<span class="sc-badge ok">${escT(L('剩','Left'))} <span class="sc-num">${n(room.remaining)}</span>/${n(room.total)}</span>`:`<span class="sc-badge">${escT(L('已收完','All collected'))}</span>`;
   const nameHtml=room.name_raw?rawSpan(room.name):escT(room.name);
   return `<div class="sc-row${room.remaining?'':' off'}">
-    <div class="sc-r-name" title="${escT(room.path_text)}">${nameHtml}</div>
+    <div class="sc-r-name" title="${escT(room.path_text)}">${nameHtml}${realmBadge(room)}</div>
     <div class="sc-r-badge">${badge}</div>
     ${info}
   </div>`;
@@ -118,7 +126,7 @@ function harRow(room){
     :[room.stamina_text,room.cd_tip].filter(Boolean).join('\n'));
   const nameHtml=room.name_raw?rawSpan(room.name):escT(room.name);
   return `<div class="sc-row${room.avail?'':' off'}" title="${escT(tip)}">
-    <div class="sc-r-name" title="${escT(room.path_text||tip)}">${nameHtml}</div>
+    <div class="sc-r-name" title="${escT(room.path_text||tip)}">${nameHtml}${realmBadge(room)}</div>
     <div class="sc-r-badge"><span class="sc-badge${room.avail?' ok':''}"><span class="sc-num">${n(room.avail)}</span>/${n(room.total)}</span></div>
     <div class="sc-r-info">${slotMatches(room)}${gain}${free}${cd}</div>
   </div>`;
@@ -141,11 +149,12 @@ function slotMatches(room){
 function groupHtml(g,openSet,isSearching){
   const isOpen=isSearching||openSet.has(g.key);
   const curBadge=g.cur?`<em class="sc-badge here">${escT(L('当前所在','Current area'))}</em>`:'';
+  const lockBadge=g.locked&&g.reqName?realmBadge({realm_req_name:g.reqName,realm_locked:true}):'';
   const stat=ui.tab==='exp'
     ?`<span class="sc-g-stat"><em class="sc-badge${g.val?' ok':''}"><span>${escT(L('摆件未收','Ornaments left'))}</span> <span class="sc-num">${fmt(g.val)}</span></em><span><span class="sc-num">${g.rooms.length}</span> ${escT(L('间房','rooms'))}</span></span>`
     :`<span class="sc-g-stat"><em class="sc-badge${g.val?' ok':''}"><span>${escT(L('可收槽位','Ready slots'))}</span> <span class="sc-num">${fmt(g.val)}</span></em><span><span class="sc-num">${g.rooms.length}</span> <span>${escT(L('处场景 · 共','scenes · total'))}</span> <span class="sc-num">${fmt(g.total)}</span> <span>${escT(L('槽','slots'))}</span></span></span>`;
   return `<details class="sc-group" data-gk="${escT(g.key)}"${isOpen?' open':''}>
-    <summary><span class="sc-arrow">›</span><b class="sc-g-title" title="${escT(g.label)}">${g.labelRaw?rawSpan(g.label):escT(g.label)}</b>${curBadge}${stat}</summary>
+    <summary><span class="sc-arrow">›</span><b class="sc-g-title" title="${escT(g.label)}">${g.labelRaw?rawSpan(g.label):escT(g.label)}</b>${curBadge}${lockBadge}${stat}</summary>
     <div class="sc-rows">${g.rooms.map(ui.tab==='exp'?expRow:harRow).join('')}</div>
   </details>`;
 }
@@ -227,6 +236,8 @@ function renderSceneCollect(DATA){
       <span>${escT(L('摆件未收','Ornaments left'))} <b class="sc-hl">${hasSave?fmt(t.exp_remaining):escT(L('待识别','Unknown'))}</b>${hasSave?esc(L(' 处','')):''}</span>
       <span>${escT(L('采集可收','Harvest ready'))} <b class="sc-hl">${hasSave?fmt(t.harvest_avail):escT(L('待识别','Unknown'))}</b>${hasSave?esc(L(' 槽','')):''}</span>
       ${hasSave?`<span>${escT(L('当前精力','Current stamina'))} <b class="sc-num">${fmt(r.stamina_cur)}</b></span>`:''}
+      ${r.cur_realm_name?`<span>${escT(L('当前境界','Current realm'))} <b>${rawSpan(r.cur_realm_name)}</b></span>`:''}
+      ${n(r.realm_locked_rooms)?`<span>${escT(L('境界未到房间','Realm-locked rooms'))} <b class="sc-hl">${fmt(r.realm_locked_rooms)}</b></span>`:''}
     </div>`+warnHtml+
     `<div class="sc-controls">
       <div class="sc-seg">
@@ -236,6 +247,7 @@ function renderSceneCollect(DATA){
       <input id="sc-q" type="text" value="${escT(ui.q)}" placeholder="${escT(L('搜索地区 / 房间 / 摆件 / 材料','Search region / room / ornament / material'))}">
       <button type="button" id="sc-open-all" class="sc-tool">${escT(L('全部展开','Expand all'))}</button>
       <button type="button" id="sc-toggle" class="sc-tool${toggleOn?' on':''}">${escT(toggleLabel)}</button>
+      <button type="button" id="sc-reach" class="sc-tool${n(ui.reachable)?' on':''}">${escT(L('只看可达','Reachable'))}</button>
     </div>
     <div id="sc-count" class="sc-count"></div>
     <div id="sc-body"></div>`+rulesHtml(r);
@@ -265,6 +277,8 @@ function renderSceneCollect(DATA){
     if(ui.tab==='exp')ui.exp_only=n(ui.exp_only)?0:1;else ui.har_only=n(ui.har_only)?0:1;
     save();renderSceneCollect(DATA);
   };
+  const reach=panel.querySelector('#sc-reach');
+  if(reach)reach.onclick=function(){ui.reachable=n(ui.reachable)?0:1;save();renderSceneCollect(DATA)};
   const body=panel.querySelector('#sc-body');
   if(body)body.onclick=e=>{
     const button=e.target.closest('[data-material]');

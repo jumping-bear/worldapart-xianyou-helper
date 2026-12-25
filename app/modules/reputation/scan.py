@@ -10,6 +10,7 @@
 """
 import os
 
+from app.game_data.cultivation import current_realm_id
 from app.game_data.inventory import bag_slots, item_id as _entry_item_id
 from app.game_data.records import READY_TO_SUBMIT, integer_keys as _key_map
 
@@ -161,6 +162,15 @@ def scan(obj, meta_obj, state=None):
     now_time = obj.get("currentGameTime") or {}
     now_ym = (_int(now_time.get("year")), _int(now_time.get("month")))
     warnings = []
+    realm_names = meta_obj.get("realm_names") or {}
+    cur_realm_id = current_realm_id(obj, meta_obj.get("layer_realms"))
+    cur_realm_name = realm_names.get(str(cur_realm_id)) or ""
+    spaces = obj.get("spaces") if isinstance(obj.get("spaces"), dict) else {}
+    cur_rec = spaces.get(obj.get("currentSavedSpaceUuid")) if spaces else None
+    cur_space = _int((cur_rec or {}).get("spaceId")) if isinstance(cur_rec, dict) else 0
+    cur_town_id = _int((meta_obj.get("space_towns") or {}).get(str(cur_space))) if cur_space else 0
+    town_names = {_int(t.get("id")): t.get("name") or "" for t in meta_obj.get("towns") or []}
+    cur_town_name = town_names.get(cur_town_id) or ""
     known_towns = {_int(town.get("id")) for town in meta_obj.get("towns") or []}
     unknown_rep_count = sum(1 for town_id in city_reputes if town_id and town_id not in known_towns)
     if unknown_rep_count:
@@ -382,6 +392,11 @@ def scan(obj, meta_obj, state=None):
             "refresh_due": refresh_due,
             "scene_name": town.get("scene_name") or "",
             "entry_label": town.get("entry_label") or "委托",
+            "realm_req": _int(town.get("realm_req")) or None,
+            "realm_req_name": (realm_names.get(str(_int(town.get("realm_req"))))
+                               or ("未识别境界" if _int(town.get("realm_req")) else "")),
+            "realm_locked": bool(_int(town.get("realm_req")) and cur_realm_id
+                                 and _int(town.get("realm_req")) > cur_realm_id),
             "state": state_label,
         })
 
@@ -415,9 +430,13 @@ def scan(obj, meta_obj, state=None):
         "seen": len(seen_ids & known_towns),
         "highest": ({"name": highest["name"], "reputation": highest["reputation"]}
                     if highest else None),
+        "realm_locked": sum(1 for row in active if row["realm_locked"]),
+        "cur_realm_name": cur_realm_name,
     }
     return {"towns": rows, "totals": totals, "warnings": warnings,
             "seen": sorted(seen_ids),
+            "cur_realm_id": cur_realm_id, "cur_realm_name": cur_realm_name,
+            "cur_town_id": cur_town_id, "cur_town_name": cur_town_name,
             "stone_item": stone_item, "stone_name": stone_name, "stones": stones_balance}
 
 

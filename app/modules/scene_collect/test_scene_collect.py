@@ -231,7 +231,7 @@ def test_build_derives_free_gather_talents_from_config_not_hardcoded_ids():
     }
     snap = build(tables)
     assert snap["free_harvest_talents"] == [108020]
-    assert SCHEMA == 3  # 快照新增字段已递增模块缓存版本
+    assert SCHEMA == 5  # 快照新增境界门槛与当前地图分组字段已递增模块缓存版本
 
 
 def test_free_window_counted_only_when_kind70_talent_active():

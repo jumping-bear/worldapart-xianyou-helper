@@ -11,6 +11,7 @@
 掉落保留全部 variants（含境界层区间与 type=1/2/4/5 结构），由 scan 按玩家当前层选池。
 免费采集窗口效果（NpcTalentUtilityKind=70，FreeGatherAfterRefresh）从 NPC 天赋配置动态反查。
 """
+from app.game_data.cultivation import realm_maps
 from meta_update import SCHEMA, _int, _plain, _rows
 
 SUB_SPACE_TYPE = 2  # LubanDatas.SpaceType.SUB（SpaceType.cs）
@@ -80,8 +81,29 @@ def _space_tables(tables):
             "group_id": str(father_id) if father_id else str(sid),
             "path_text": " / ".join(path),
             "type": _int(raw_rows[sid].get("spaceType")),
+            "realm_req": _int(raw_rows[sid].get("realm_id")) or None,
         }
     return raw_rows, names, paths
+
+
+def _space_groups(raw_rows, space_meta):
+    """任意 space（含 type 3 内部场景）→ 最近 SUB 房间所属分组键（父地图 id）。"""
+    group_of_sub = {str(sid): str(info.get("group_id") or "")
+                    for sid, info in space_meta.items() if info.get("group_id")}
+    out = {}
+    for sid in raw_rows:
+        cur, seen = sid, set()
+        while cur and cur not in seen:
+            seen.add(cur)
+            key = group_of_sub.get(str(cur))
+            if key:
+                out[str(sid)] = key
+                break
+            father = raw_rows.get(cur, {}).get("fatherSpace")
+            if isinstance(father, dict):
+                father = father.get("id")
+            cur = _int(father)
+    return out
 
 
 def _always_true(expr):
@@ -127,6 +149,9 @@ def _variant(v):
 
 
 def build(tables):
+    realm_names, layer_realms = realm_maps(
+        _rows_of(tables, "tbcultivaterealm"), _rows_of(tables, "tbcultivatephase"),
+        _rows_of(tables, "tbcultivatelayer"), _clean_name)
     _raw_rows, space_names, space_meta = _space_tables(tables)
     spaces = {str(sid): info for sid, info in space_meta.items()
               if info["type"] == SUB_SPACE_TYPE}
@@ -234,9 +259,12 @@ def build(tables):
         "harvest_rooms": harvest_rooms,
         "spaces": spaces,
         "space_names": {str(sid): name for sid, name in space_names.items()},
+        "space_groups": _space_groups(_raw_rows, spaces),
         "drops": drops,
         "item_names": item_names,
         "month_days": month_days,
         "unit_names": unit_names,
         "free_harvest_talents": free_harvest_talents,
+        "realm_names": realm_names,
+        "layer_realms": layer_realms,
     }

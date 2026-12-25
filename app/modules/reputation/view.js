@@ -1,7 +1,7 @@
 ﻿/* 城镇声望：顺路委托、未解锁商店物品与货架定位。 */
 (function(){
 const REP_KEY='worldapart.reputation.ui.v2';
-const DEFAULTS={town:0,showAll:false,sort:'rep',query:'',onlyLocked:false,filter:'all',goodsOpen:false,highlight:0};
+const DEFAULTS={town:0,showAll:false,sort:'rep',query:'',onlyLocked:false,onlyReachable:false,filter:'all',goodsOpen:false,highlight:0};
 let ui=Object.assign({},DEFAULTS,store.get(REP_KEY,{}));
 ui.query=String(ui.query||'');
 ui.filter=['all','locked','cross','route'].includes(ui.filter)?ui.filter:'all';
@@ -15,6 +15,10 @@ function save(){store.set(REP_KEY,ui)}
 function n(v){const x=Number(v);return Number.isFinite(x)?x:0}
 function num(v){return n(v).toLocaleString('zh-CN')}
 function badge(text,cls){return `<span class="badge ${cls||''}">${esc(text)}</span>`}
+function realmBadge(row){
+ if(!row.realm_req_name)return '';
+ return `<span class="badge ${row.realm_locked?'warn':'ok'}">${esc(L('需','Needs '))}${rawSpan(row.realm_req_name)}</span>`;
+}
 function qualityClass(q){return qClass(q,'q')}
 function rawSpan(text){return `<span data-loc="raw">${esc(text)}</span>`}
 function cfgText(text,fallbackZh,fallbackEn,cls){
@@ -84,8 +88,12 @@ function townRouteCount(row){
 }
 
 function focusTown(){
- return activeTowns().slice().sort((a,b)=>
-  n((b.crossed||[]).length)-n((a.crossed||[]).length)
+ const list=activeTowns().slice();
+ const cur=list.find(r=>n(r.id)===n(view().rows.cur_town_id)&&!r.realm_locked);
+ if(cur)return cur;
+ return list.sort((a,b)=>
+  n(a.realm_locked)-n(b.realm_locked)
+  || n((b.crossed||[]).length)-n((a.crossed||[]).length)
   || n(b.goods_locked)-n(a.goods_locked)
   || n(b.available_gain)-n(a.available_gain))[0];
 }
@@ -112,12 +120,16 @@ function dashboardHtml(rows){
   ${totals.stones!=null?`<span>${cfgText(totals.stone_name,'灵石','Spirit stones')}<b>${num(totals.stones)}</b></span>`:''}
   <span>${esc(L('待提交委托','Ready to submit'))}<b>${num(pending)}</b></span>
   <span>${esc(L('未解锁商品城镇数','Towns with locked goods'))}<b>${num(towns.filter(r=>n(r.goods_locked)>0).length)}</b></span>
+  ${totals.cur_realm_name?`<span>${esc(L('当前境界','Current realm'))}<b>${rawSpan(totals.cur_realm_name)}</b></span>`:''}
+  ${rows.cur_town_name?`<span>${esc(L('当前所在','Current town'))}<b>${rawSpan(rows.cur_town_name)}</b></span>`:''}
+  ${totals.realm_locked?`<span>${esc(L('境界未到城镇','Realm-locked towns'))}<b>${num(totals.realm_locked)}</b></span>`:''}
  </div>`;
 }
 
 function townRows(){
  const v=view();
  let list=(v.rows.towns||[]).filter(row=>ui.showAll||row.active);
+ if(ui.onlyReachable)list=list.filter(row=>!row.realm_locked);
  if(ui.filter==='locked')list=list.filter(row=>n(row.goods_locked)>0);
  else if(ui.filter==='cross')list=list.filter(row=>(row.crossed||[]).length);
  else if(ui.filter==='route')list=list.filter(row=>townRouteCount(row)>0);
@@ -131,7 +143,7 @@ function chips(){
   || n(b.goods_locked)-n(a.goods_locked)
   || n(b.available_gain)-n(a.available_gain));
  return `<div class="rep-chips">${sorted.map(row=>`<button type="button" class="rep-chip${n(ui.town)===n(row.id)?' on':''}${row.active?'':' off'}" data-town="${n(row.id)}">
-  ${cfgText(row.name,'未识别城镇','Unknown town')}<i>${num(row.reputation)}</i>${(row.crossed||[]).length?`<em>${esc(L('跨档','Cross'))}</em>`:(n(row.goods_locked)?`<em class="lock">${esc(L('未解锁 '+n(row.goods_locked),'Locked '+n(row.goods_locked)))}</em>`:'')}</button>`).join('')}</div>`;
+  ${cfgText(row.name,'未识别城镇','Unknown town')}<i>${num(row.reputation)}</i>${realmBadge(row)}${(row.crossed||[]).length?`<em>${esc(L('跨档','Cross'))}</em>`:(n(row.goods_locked)?`<em class="lock">${esc(L('未解锁 '+n(row.goods_locked),'Locked '+n(row.goods_locked)))}</em>`:'')}</button>`).join('')}</div>`;
 }
 
 function tierHtml(tier,reputation,town){
@@ -267,7 +279,7 @@ function townHeaderHtml(row){
  const scene=row.scene_name||((view().configTowns[n(row.id)]||{}).scene_name)||'';
   const entryHtml=row.entry_label?rawSpan(row.entry_label):`<span>${esc(L('委托','Commission'))}</span>`;
   return `<div class="rep-town-head">
-   <div class="rep-town-title">${cfgText(row.name,'未识别城镇','Unknown town')}${row.title&&row.title!=='尚无称号'?rawSpan(row.title):badge(L('尚无称号','No title'),'')}${row.active?'':badge(L('未开放','Closed'),'off')}${cross}${maybe}${row.refresh_due?badge(L('已跨月待刷新','Refresh due'),'warn'):''}</div>
+   <div class="rep-town-title">${cfgText(row.name,'未识别城镇','Unknown town')}${row.title&&row.title!=='尚无称号'?rawSpan(row.title):badge(L('尚无称号','No title'),'')}${row.active?'':badge(L('未开放','Closed'),'off')}${realmBadge(row)}${cross}${maybe}${row.refresh_due?badge(L('已跨月待刷新','Refresh due'),'warn'):''}</div>
    <div class="rep-town-stats">
     <span>${esc(L('当前','Now'))} <b>${num(row.reputation)}</b></span>
     <span>${esc(L('保底完成后','After tasks'))} <b>${num(row.after)}</b></span>
@@ -354,7 +366,7 @@ function townTable(){
   const offers=row.state==='本期未刷新'?`<span class="rep-muted">${esc(L('本期未刷新','Not refreshed'))}</span>`
    :`${num(row.available)} ${esc(L('可接','open'))}${row.pending?` · ${esc(L('待交 '+row.pending,'ready '+row.pending))}`:''} · +${num(row.available_gain)} ${esc(L('声望','rep'))}`;
   return `<div class="rep-tr${on?' on':''}${row.active?'':' off'}${(row.crossed||[]).length?' crossable':''}" data-town="${n(row.id)}">
-   <span class="rep-town-name">${cfgText(row.name,'未识别城镇','Unknown town')}${row.active?'':badge(L('未开放','Closed'),'off')}${row.refresh_due?badge(L('待刷新','Due'),'warn'):''}</span>
+   <span class="rep-town-name">${cfgText(row.name,'未识别城镇','Unknown town')}${row.active?'':badge(L('未开放','Closed'),'off')}${realmBadge(row)}${row.refresh_due?badge(L('待刷新','Due'),'warn'):''}</span>
    <span class="rep-rep">${num(row.reputation)}</span>
    ${cfgText(row.title,'尚无称号','No title')}
    <span class="rep-offers">${offers}</span>
@@ -401,7 +413,7 @@ function render(){
  const v=view(),rows=v.rows,box=$('reputation');
  if(!box)return;
  const towns=v.rows.towns||[];
- if(!ui.town||!v.states[n(ui.town)]||(!ui.showAll&&ui.filter==='all'&&!v.states[n(ui.town)].active)){
+ if(!ui.town||!v.states[n(ui.town)]||(!ui.showAll&&ui.filter==='all'&&(!v.states[n(ui.town)].active||v.states[n(ui.town)].realm_locked))||(ui.onlyReachable&&v.states[n(ui.town)].realm_locked)){
   const list=townRows();
   const first=focusTown()||list[0]||towns[0];
   ui.town=first?n(first.id):0;save();
@@ -424,6 +436,7 @@ function render(){
      </select>
      <label class="rep-check"><input type="checkbox" id="reponlylock"${ui.onlyLocked?' checked':''}>${esc(L('只看未解锁商品','Only locked items'))}</label>
      <label class="rep-check"><input type="checkbox" id="repall"${ui.showAll?' checked':''}>${esc(L('未开放城镇','Inactive towns'))}</label>
+     <label class="rep-check"><input type="checkbox" id="repreach"${ui.onlyReachable?' checked':''}>${esc(L('只看当前可达','Only reachable'))}</label>
     </div>`
   +chips()
   +(row?townHeaderHtml(row)
@@ -446,6 +459,8 @@ function bind(){
  if(!box)return;
  const all=$('repall');
  if(all)all.onchange=()=>{ui.showAll=!!all.checked;save();render()};
+ const reach=$('repreach');
+ if(reach)reach.onchange=()=>{ui.onlyReachable=!!reach.checked;save();render()};
  const onlyLock=$('reponlylock');
  if(onlyLock)onlyLock.onchange=()=>{ui.onlyLocked=!!onlyLock.checked;ui.goodsOpen=true;save();render()};
  const filter=$('repfilter');
@@ -502,8 +517,11 @@ window.PROGRESS_GOTO_reputation=function(needle){
  const v=view();
  if(text==='委托'){
   const current=v.states[n(ui.town)];
-  const candidates=activeTowns().filter(row=>n(row.available)>0);
-  if(candidates.length&&(!current||!current.active||n(current.available)===0)){
+  const curId=n(v.rows.cur_town_id);
+  const candidates=activeTowns().filter(row=>n(row.available)>0&&!row.realm_locked);
+  const curTown=candidates.find(row=>n(row.id)===curId);
+  if(curTown&&n(ui.town)!==curId){ui.town=curId;save();render();}
+  else if(candidates.length&&(!current||!current.active||n(current.available)===0||current.realm_locked)){
    ui.town=n(candidates[0].id);save();render();
   }
   const block=$('town-commission');
