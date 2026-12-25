@@ -264,6 +264,43 @@ def _internal_only_cond(cond):
     return not re.search(r"(等级|灵石|层|境界|时辰|声望|好感)\s*[><=≥≤]", text)
 
 
+_OP_COMPLEMENTS = {(">=", "<"), ("<", ">="), (">", "<="), ("<=", ">"), ("==", "!="), ("!=", "==")}
+
+
+def _dedupe_conds(conds):
+    """检查项相同的条件只保留一条（同一选项可能同时带“选项门槛”和“分支路由条件”）。"""
+    out, index = [], {}
+    for cond in conds or []:
+        checks = cond.get("checks") or []
+        key = (json.dumps(checks, ensure_ascii=False, sort_keys=True) if checks
+               else "t:" + str(cond.get("text") or ""))
+        if key in index:
+            slot = index[key]
+            if cond.get("from_gate") and not out[slot].get("from_gate"):
+                out[slot] = cond
+            continue
+        index[key] = len(out)
+        out.append(cond)
+    return out
+
+
+def _complementary_attr_conds(conds_a, conds_b):
+    """两组条件是否恰好互为补集（同一属性同一阈值、比较符相反）。"""
+    def signature(conds):
+        out = set()
+        for cond in conds or []:
+            for check in cond.get("checks") or []:
+                if (isinstance(check, dict) and check.get("t") == "attr"
+                        and check.get("op") in (">=", "<", ">", "<=", "==", "!=")):
+                    out.add((str(check.get("a")), check.get("op"), check.get("v")))
+        return out
+    sa, sb = signature(conds_a), signature(conds_b)
+    if len(sa) != 1 or len(sb) != 1:
+        return False
+    (a1, o1, v1), (a2, o2, v2) = next(iter(sa)), next(iter(sb))
+    return a1 == a2 and v1 == v2 and (o1, o2) in _OP_COMPLEMENTS
+
+
 def _lines(value):
     """把“善恶值 +10|好感度 -10”这类多段文案拆成列表。"""
     return [part.strip() for part in re.split(r"[|\n]", _text(value)) if part.strip()]
@@ -364,8 +401,57 @@ def _load_path_notes():
 PATH_NOTES = _load_path_notes()
 
 
-def _ending_path(ending_id, title, note):
-    """结局达成路径：优先 notes.json 人工注解（标题优先、id 兜底），对不上回退策划备注。"""
+def _tree_ending_paths(tree):
+    """从剧情树反推每个结局的达成路径（真实选项文本序列）。
+
+    配置备注缺「路径：」标注时兜底；只取树中真实存在的选项，不编造步骤。
+    同一结局有多条走法时选最短的一条，便于浮窗展示。
+    """
+    nodes = (tree or {}).get("nodes") or {}
+    root = (tree or {}).get("root") or ""
+    if not nodes or root not in nodes:
+        return {}
+    paths = {}
+
+    def record(ending_id, steps):
+        if steps:
+            paths.setdefault(str(ending_id), set()).add(tuple(steps))
+
+    def walk(node_id, acc, seen, depth):
+        if depth > 12 or node_id in seen:
+            return
+        node = nodes.get(node_id)
+        if not isinstance(node, dict):
+            return
+        seen = seen | {node_id}
+        for option in node.get("options") or []:
+            label = _polish_path_step(_plain(option.get("t") or ""))
+            step = acc + ([label] if label else [])
+            branches = [(option.get("to") or "", option.get("after") or [], step)]
+            for alt in option.get("alts") or []:
+                branches.append((alt.get("to") or "", alt.get("after") or [], step))
+            for target, after, cur in branches:
+                target = str(target)
+                if target.startswith("e:"):
+                    record(target[2:], cur)
+                elif target.startswith("d:"):
+                    walk(target, cur, seen, depth + 1)
+                for tail in after:
+                    tail = str(tail)
+                    if tail.startswith("e:"):
+                        record(tail[2:], cur)
+
+    walk(root, [], set(), 0)
+    return {eid: list(sorted(seqs, key=lambda s: (len(s), sum(len(x) for x in s), s))[0])
+            for eid, seqs in paths.items()}
+
+
+_STATE_HINT_RE = re.compile(
+    r"首次|再次|检定|成功|失败|仅|只有|若|如果|否则|随机|概率|前置|需|≥|>|[0-9]+级|且|不触发|引出|已|未")
+
+
+def _manual_ending_path(ending_id, title, note):
+    """notes.json 人工注解（标题优先、id 兜底），无则回退策划备注「路径：」。"""
     matched = next((item for item in PATH_NOTES
                     if item["title"] and _text(title).strip() == item["title"]), None)
     if matched is None:
@@ -374,6 +460,36 @@ def _ending_path(ending_id, title, note):
     if matched:
         return list(matched["path"])
     return _designer_path(note)
+
+
+def _path_notes(ending_id, title, note, path):
+    """从人工注解/策划备注中提取路径骨架之外的状态前提与检定结果。"""
+    candidates = []
+    for item in PATH_NOTES:
+        if ((item["title"] and _text(title).strip() == item["title"])
+                or (item["id"] and _int(ending_id) == item["id"])):
+            candidates.extend(item["path"])
+    candidates.extend(_designer_path(note))
+    path_norm = [_norm_match(step) for step in (path or [])]
+    out = []
+    for step in candidates:
+        norm = _norm_match(step)
+        if any(_match_score(norm, item) >= 0.55 for item in path_norm):
+            continue
+        if _STATE_HINT_RE.search(step) and step not in out:
+            out.append(step)
+    return out
+
+
+def _ending_path_detail(ending_id, title, note, tree_paths=None):
+    """结局达成路径：(真实选项文本骨架, 状态前提/检定结果补充说明)。
+
+    剧情树可达时以玩家可见的真实选项文本为骨架；不可达时回退人工注解/策划备注速记。
+    补充说明只提取路径骨架表达不了的条件语义，不重复、不编造步骤。
+    """
+    real = list((tree_paths or {}).get(str(_int(ending_id))) or [])
+    path = real or _manual_ending_path(ending_id, title, note)
+    return path, _path_notes(ending_id, title, note, path)
 
 
 def _designer_path(note):
@@ -501,7 +617,7 @@ def _min_attr_threshold(records, attr_id):
     return min(values) if values else None
 
 
-def _align_path_step(step, records, attrs, items, currency):
+def _align_path_step(step, records, attrs, items, currency, keep_on_miss=False):
     """把单条路径步骤里的“（需X≥N）”“（X≥N）”“（需X N 级）”阈值对齐到剧情树的真实选项条件。"""
     # 策划备注里的「【医术1级 ✓】」会随版本过期（实际选项可能已要求 4 级），
     # 先剥掉旧标注，再按真实选项条件重算，避免同一结局出现两个不同等级。
@@ -538,17 +654,20 @@ def _align_path_step(step, records, attrs, items, currency):
         threshold = _min_attr_threshold(records, attr_id) if attr_id else None
         if threshold:
             return "%s（需%s≥%s）" % (core, verdict.group(1), threshold)
+    if keep_on_miss:
+        return core if match else step
     if "（以实际选项为准）" in step:
         return step
     return "%s（以实际选项为准）" % step
 
 
-def _align_path(path, tree, attrs, items, currency):
+def _align_path(path, tree, attrs, items, currency, keep_on_miss=False):
     """把整条达成路径的阈值对齐到剧情树。"""
     records = _tree_option_checks(tree)
     if not records:
         return list(path)
-    return [_align_path_step(step, records, attrs, items, currency) for step in (path or [])]
+    return [_align_path_step(step, records, attrs, items, currency, keep_on_miss)
+            for step in (path or [])]
 
 
 def _node_args(node, args):
@@ -930,17 +1049,18 @@ def _compact_linear(nodes):
         inbound = {}
         for node in nodes.values():
             for option in node.get("options") or []:
-                to = option.get("to") or ""
-                if to.startswith("d:"):
-                    target = key_of(to)
-                    if target:
-                        inbound[target] = inbound.get(target, 0) + 1
+                for item in [option] + (option.get("alts") or []):
+                    to = item.get("to") or ""
+                    if to.startswith("d:"):
+                        target = key_of(to)
+                        if target:
+                            inbound[target] = inbound.get(target, 0) + 1
         for key, node in list(nodes.items()):
             options = node.get("options") or []
             if len(options) != 1:
                 continue
             option = options[0]
-            if option.get("t") or option.get("after"):
+            if option.get("t") or option.get("after") or option.get("alts"):
                 continue
             to = option.get("to") or ""
             if not to.startswith("d:"):
@@ -1018,31 +1138,26 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
                     entry["hide_on_fail"] = True
                 tail_ids, tail_endings = [], []
 
-                def collect_tail(items):
+                def collect_tail(items, source_id=None):
+                    """收集 after 中的后续对白与结局，并记下“源对白 → 后续对白”的连边（含条件分支）。"""
                     for item in items:
                         if not isinstance(item, dict):
                             continue
                         if item.get("kind") == "jump":
-                            tail_ids.append(_int(item.get("id")))
+                            jid = _int(item.get("id"))
+                            tail_ids.append(jid)
+                            if source_id and jid and source_id != quest_id:
+                                flow_links.setdefault((source_id, jid), [])
+                                flow_links[(source_id, jid)].extend(item.get("conds") or [])
+                            collect_tail(item.get("after") or [], jid)
                         elif item.get("kind") == "ending":
                             tail_endings.append(_int(item.get("id")))
-                        collect_tail(item.get("after") or [])
-
-                def linear_chain(items):
-                    """随机事件流程把后续对白串在 after 里；只有单链时才逐段接“继续”。"""
-                    out = []
-                    while (isinstance(items, list) and len(items) == 1
-                           and isinstance(items[0], dict) and items[0].get("kind") == "jump"):
-                        item = items[0]
-                        out.append(_int(item.get("id")))
-                        items = item.get("after") or []
-                    return out
+                            collect_tail(item.get("after") or [], source_id)
 
                 if action["kind"] == "jump":
                     target = entry_key(action["id"], action.get("sub") or 0)
                     entry["to"] = "d:%s:%s" % target
-                    collect_tail(action.get("after") or [])
-                    chain = linear_chain(action.get("after") or [])
+                    collect_tail(action.get("after") or [], _int(action["id"]))
                     for dialogue_id in dict.fromkeys(tail_ids):
                         if not dialogue_id:
                             continue
@@ -1053,13 +1168,6 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
                         unique_endings = list(dict.fromkeys(tail_endings))
                         entry["after"] = ["e:%s" % eid for eid in unique_endings]
                         endings.update(unique_endings)
-                    # 单链：动作目标 → 后续对白逐段续接，避免中间旁白变成孤立节点。
-                    if chain:
-                        previous = _int(action["id"])
-                        for dialogue_id in chain:
-                            if dialogue_id and previous != quest_id:
-                                flow_links[previous] = dialogue_id
-                            previous = dialogue_id
                     if target in dialogues and target not in nodes:
                         queue.append(target)
                 elif action["kind"] == "ending":
@@ -1171,8 +1279,11 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
         # 只由「奇遇进行中 / 已接取 / 已提交」这类内部状态组成的条件，玩家在选项上看不到，
         # 也不影响能不能选；全部过滤掉，避免把自检当成门槛展示。
         for option in node["options"]:
-            option["conds"] = [cond for cond in (option.get("conds") or [])
-                               if cond.get("from_gate") or not _internal_only_cond(cond)]
+            option["conds"] = _dedupe_conds(
+                [cond for cond in (option.get("conds") or [])
+                 if cond.get("from_gate") or not _internal_only_cond(cond)])
+            for alt in option.get("alts") or []:
+                alt["conds"] = _dedupe_conds(alt.get("conds") or [])
         # 同文案的“条件成功 / 条件不足”两段剧情，在游戏里始终只显示一个选项：
         # 条件只决定走哪段结果，不是“能不能选”。这里合成一条，条件改成结果提示。
         by_label = {}
@@ -1186,6 +1297,37 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
             conditioned = [item for item in group if item.get("conds")]
             plain = [item for item in group if not item.get("conds")]
             if len(conditioned) != 1 or len(plain) != 1:
+                # 两条互斥条件（如「灵机≥2」与「灵机<2」）在游戏里同样只显示一个选项，
+                # 条件只决定走哪段结果：合成一条，两条分支都挂在 alts 上。
+                if (not plain and len(conditioned) == 2
+                        and _complementary_attr_conds(conditioned[0].get("conds"),
+                                                      conditioned[1].get("conds"))):
+                    first, second = conditioned
+                    if (first.get("to") == second.get("to")
+                            and (first.get("after") or []) == (second.get("after") or [])):
+                        # 两条互斥条件通向同一结果：等价于无条件，直接合成一条。
+                        main = {"t": label, "eff": first.get("eff") or [], "conds": [],
+                                "to": first.get("to") or ""}
+                        if first.get("after"):
+                            main["after"] = first.get("after")
+                    else:
+                        notes = []
+                        for cond in first.get("conds") or []:
+                            for check in cond.get("checks") or []:
+                                if check.get("t") != "attr":
+                                    continue
+                                info = attrs.get(str(check.get("a"))) or {}
+                                name = info.get("name") or "未识别属性"
+                                text = "%s %s %s" % (name, check.get("op"), check.get("v"))
+                                if text not in notes:
+                                    notes.append(text)
+                        main = {"t": label, "eff": first.get("eff") or [], "conds": [], "to": "",
+                                "alts": [{"conds": item.get("conds") or [], "to": item.get("to") or "",
+                                          "after": item.get("after") or []} for item in (first, second)]}
+                        if notes:
+                            main["note"] = "满足 %s 时另有结果" % " 且 ".join(notes)
+                    node["options"] = [item for item in node["options"]
+                                       if all(item is not g for g in group)] + [main]
                 continue
             main, alt = plain[0], conditioned[0]
             notes = []
@@ -1224,14 +1366,37 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
             node["options"].append({"t": "", "eff": [], "conds": [], "to": "",
                                     "after": ["e:%s" % eid for eid in flow_endings]})
             endings.update(flow_endings)
-    # 选项跳转后的单链对白：目标节点没有真实选项时补“继续”，走到链尾再结算结局。
-    for source_id, next_id in flow_links.items():
-        node = nodes.get(entry_key(source_id, 0))
+    # 选项跳转后的流程链：目标节点没有真实选项时补“继续”，走到链尾再结算结局。
+    # 同一源对白可能因条件分流到不同后续（如检定成功/失败各接一段），全部保留为分支。
+    links_by_source = {}
+    for (source_id, next_id), conds in flow_links.items():
         next_key = entry_key(next_id, 0)
-        if not node or node.get("options") or next_key not in nodes:
+        if next_key not in nodes:
             continue
-        node["options"].append({"t": "", "eff": [], "conds": [],
-                                "to": "d:%s:%s" % next_key})
+        # 同一连边可能被多条流程重复记录，条件合并后必须去重，否则「继续」分支会重复展示同一条件。
+        links_by_source.setdefault(source_id, []).append(
+            ("d:%s:%s" % next_key, _dedupe_conds(conds or [])))
+    for source_id, items in links_by_source.items():
+        node = nodes.get(entry_key(source_id, 0))
+        if not node or node.get("options"):
+            continue
+        seen_items = set()
+        unique_items = []
+        for to, conds in items:
+            sig = (to, json.dumps(conds, ensure_ascii=False, sort_keys=True))
+            if sig in seen_items:
+                continue
+            seen_items.add(sig)
+            unique_items.append((to, conds))
+        items = unique_items
+        main_idx = next((i for i, (_, conds) in enumerate(items) if not conds), 0)
+        main_to, _ = items[main_idx]
+        option = {"t": "", "eff": [], "conds": [], "to": main_to}
+        rest = [{"conds": conds, "to": to, "after": []}
+                for i, (to, conds) in enumerate(items) if i != main_idx]
+        if rest:
+            option["alts"] = rest
+        node["options"].append(option)
     _compact_linear(nodes)
     if not nodes:
         return None
@@ -1257,14 +1422,12 @@ def _ending_requirements(tree):
     paths = {}
 
     def record(ending_id, conds):
-        cleaned, seen = [], set()
-        for cond in conds:
-            key = json.dumps(cond, ensure_ascii=False, sort_keys=True)
-            if key in seen:
-                continue
-            seen.add(key)
-            cleaned.append(cond)
-        paths.setdefault(str(ending_id), {})[tuple(sorted(seen))] = cleaned
+        cleaned = _dedupe_conds(conds)
+        keys = tuple(sorted(
+            (json.dumps(cond.get("checks") or [], ensure_ascii=False, sort_keys=True)
+             if cond.get("checks") else "t:" + str(cond.get("text") or ""))
+            for cond in cleaned))
+        paths.setdefault(str(ending_id), {})[keys] = cleaned
 
     def walk(node_id, acc, seen, depth):
         if depth > 12 or node_id in seen:
@@ -1298,6 +1461,46 @@ def _ending_requirements(tree):
         # 同一结局可能有多条走法：短的排前面，最多留 4 条，够玩家判断。
         out[ending_id] = sorted(group.values(), key=lambda conds: len(conds))[:4]
     return out
+
+
+def _path_ending_requirements(path, tree):
+    """结局在剧情树里连不到时，按达成路径的选项文本回查这些选项的真实门槛。
+
+    仅作为没有树内走法时的兜底：步骤匹配不到选项就跳过，不编造条件。
+    """
+    nodes = (tree or {}).get("nodes") or {}
+    if not nodes or not path:
+        return []
+    records = []
+    for node in nodes.values():
+        for option in node.get("options") or []:
+            text = _norm_match(option.get("t") or "")
+            if not text:
+                continue
+            conds = list(option.get("conds") or [])
+            for alt in option.get("alts") or []:
+                conds.extend(alt.get("conds") or [])
+            conds = [cond for cond in _dedupe_conds(conds)
+                     if cond.get("checks") or cond.get("text")]
+            records.append((text, conds))
+    merged = []
+    for step in path:
+        core = _BRACKET_RE.sub("", step)
+        core = re.sub(r"（[^（）]*）\s*$", "", core).strip()
+        if not core or core in ("结束", "继续"):
+            continue
+        norm = _norm_match(core)
+        if not norm:
+            continue
+        scored = [(_match_score(norm, opt_norm), conds) for opt_norm, conds in records]
+        best = max((score for score, _ in scored), default=0.0)
+        if best < 0.75:
+            continue
+        for score, conds in scored:
+            if score >= best - 0.001:
+                merged.extend(conds)
+    merged = _dedupe_conds(merged)
+    return [merged] if merged else []
 
 
 def _longest_common(a, b):
@@ -1780,19 +1983,28 @@ def _event_build_rows(attrs, cond_exprs, currency, dialogue_texts, dialogues, di
         narration_only = bool(tree) and not any(
             node.get("options") for node in (tree or {}).get("nodes", {}).values())
         endings = []
+        tree_paths = _tree_ending_paths(tree)
         for row in sorted(rows, key=lambda r: (_int(r.get("grade")), _int(r.get("id")))):
             drop_id = _int(row.get("reward_drop_id"))
             rewards, reward_mode = ending_rewards(drop_id) if drop_id else (None, "all")
             grade = _int(row.get("grade"))
-            path = _ending_path(row.get("id"), row.get("title"), row.get("designer_note"))
+            path, path_note = _ending_path_detail(
+                row.get("id"), row.get("title"), row.get("designer_note"), tree_paths)
             path = _align_path(path, tree, attrs, items, currency)
+            # 策划备注里的阈值会过期（如「仔细观察（神识≥2）」实际要求神识≥7），说明文字同样按树对齐。
+            path_note = _align_path(path_note, tree, attrs, items, currency, keep_on_miss=True)
+            ending_id_key = str(_int(row.get("id")))
+            reqs = ending_reqs.get(ending_id_key) or []
+            # 树里没有到该结局的走法时，按达成路径的选项文本回查门槛，保证「获取条件」不缺项。
+            if not reqs and path and ending_id_key not in tree_paths:
+                reqs = _path_ending_requirements(path, tree)
             endings.append({
                 "id": _int(row.get("id")), "title": _plain(row.get("title"))
                 or "未记录结局", "summary": _plain(row.get("summary")),
                 "detail": _lines(row.get("detail_lines")), "grade": grade,
                 "grade_name": EVENT_GRADE_NAMES.get(grade, "第%s档" % grade),
-                "path": path,
-                "reqs": ending_reqs.get(str(_int(row.get("id")))) or [],
+                "path": path, "path_note": path_note,
+                "reqs": reqs,
                 "rewards": rewards or [], "reward_mode": reward_mode,
                 "reward_ok": True if not drop_id else rewards is not None,
             })

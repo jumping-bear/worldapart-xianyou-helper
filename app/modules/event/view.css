@@ -34,6 +34,17 @@
 .evprereq-obtain{color:var(--text-soft);font-size:12px;line-height:1.7;margin-top:3px}
 .evprereq-warn{color:var(--warn-text);font-size:12px;line-height:1.7;margin-top:2px}
 
+/* 结局获取条件：每条走法一行，条件逐个带 ✓/✗，走法之间用「或」分隔 */
+.ereq{margin:0 0 7px}
+.ereq>b{display:block;font-size:12px;color:var(--text-soft);margin-bottom:3px}
+.ereq-routes{display:flex;flex-direction:column;gap:4px}
+.ereq-route{display:flex;flex-wrap:wrap;align-items:center;gap:4px 5px}
+.ereq-idx{flex:none;width:16px;height:16px;line-height:15px;text-align:center;border-radius:50%;
+  background:var(--surface-sunken);border:1px solid var(--border);color:var(--text-muted);font-size:10px}
+.ereq-and,.ereq-or{color:var(--text-faint);font-size:11px;flex:none}
+.ereq-or{padding-left:3px}
+.ereq-more{color:var(--text-muted);font-size:12px;padding-left:2px}
+
 /* 未开启时逐项对照存档，直接回答“为什么没触发” */
 .evwhy{margin:4px 0 8px}
 .evwhy>summary{cursor:pointer;color:var(--text-muted);font-size:12px;line-height:1.8}
@@ -60,3 +71,7 @@
 .ev-adv{margin:8px 0 10px}
 .ev-adv .event-chips{margin:6px 0 0}
 .ev-legends{display:flex;flex-wrap:wrap;gap:4px 18px;margin:8px 0 0}
+
+/* 达成路径补充说明：策划备注里的状态前提/检定结果，与真实选项文本分开显示 */
+.pnotes{margin:5px 0 0 2px;font-size:12px;line-height:1.65;color:var(--text-dim)}
+.pnotes .psep{color:var(--text-faint);margin:0 4px}
