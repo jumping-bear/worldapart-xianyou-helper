@@ -14,7 +14,7 @@ from .scan import enrich, meta, post, prepare, scan, summary
 # ORDER=95，避开 quest=70 / talent=20 / memoria=80 / hongchen=90
 KEY, LABEL = "rolebook", "人物图鉴"
 KEY, LABEL_EN = "rolebook", "Character Gallery"
-ORDER, SELECT, SCHEMA = 10, "latest", 15  # 模块自有缓存版本，改数据结构时只递增这里
+ORDER, SELECT, SCHEMA = 10, "latest", 16  # 模块自有缓存版本，改数据结构时只递增这里
 SNAPSHOT = "rolebook_meta.json"
 TABLES = frozenset({
     "tbnpcbasecfg",            # NPC 主表：基础字段、身份称号、性格/善恶/声望/魅力/悟性原始值、能力标记
@@ -27,8 +27,11 @@ TABLES = frozenset({
     "tbnpctalent",             # 天赋：资质槽固定天赋名
     "tbnpcinteractgameentry",  # NPC 互动入口：本月特殊互动的 subId → 按钮名/状态标签
     "tbmemoriaentry",          # 留影条目：npc_id 关联
-    "tbnpctopicchat",          # 可聊话题：npcId
+    "tbnpctopicchat",          # 可聊话题：npcId / topicName / topicGoal / completeEffect / unlockCondition
     "tbnpcpersuadetopic",      # 说服话题：npcId
+    "tbnpcmood",               # NPC 心情：moodName / moodTagDesc / rewardDropId
+    "tbrewarddrop",            # 心情奖励掉落：variants[].dropList[]
+    "tbitem",                  # 奖励物品名（亲密度）
     # 12-23 实际击杀结算走 ReputationManager.ApplyNpcChangeRule(KILL_NPC=2) →
     # tbreputationchangerule（按 behavior_rule_group_id + 配置 propEvil 匹配），
     # 旧 tbalignmentattackgain / tbalignmenttitle 在现行 ISIL 中无引用，停用。

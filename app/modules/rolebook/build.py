@@ -11,10 +11,14 @@ NPC 自带 layerZeroShowText 或 tbstrconfig.DEFAULT_NPC_PROP_LAYTER_NAME，不�
 位置不在构建期推断：tbspace 只导出 id → "父地点 / 子地点" 的路径表，
 真正的"当前所在"由 scan 期用存档 spaces[].spaceId 查这张表得出。
 """
+import json
+
 from meta_update import SCHEMA, _int, _plain, _rows, _text, build_spaces
 
 _SEX = {1: "男", 2: "女", 3: "其他", 0: "未知"}
 _CN = "零一二三四五六七八九"
+_MOOD_SETTLE_EXPR = "结算当前NPC心情"
+_MOOD_GATE_EXPR = "当前心情为"
 
 
 def _evil_pos(evil, lo, hi):
@@ -67,6 +71,65 @@ def _default_layer_name(tables):
             if text:
                 return text
     return "凡人"
+
+
+def _mood_rewards(tables):
+    """心情 id → 名称/标签/奖励文本，全部从配置动态派生。
+
+    链路：tbnpcmood.rewardDropId → tbrewarddrop.variants[].dropList[] → tbitem.itemName。
+    新增心情或改动奖励数量后无需改代码，重导快照即生效。
+    """
+    item_names = _name_map(tables.get("tbitem"), "itemName")
+    drops = {}
+    for row in _rows(tables.get("tbrewarddrop")):
+        if not isinstance(row, dict) or row.get("id") is None:
+            continue
+        parts = []
+        for variant in _rows(row.get("variants")):
+            if not isinstance(variant, dict):
+                continue
+            for entry in _rows(variant.get("dropList")):
+                if not isinstance(entry, dict):
+                    continue
+                name = item_names.get(str(entry.get("itemId")))
+                if not name:
+                    continue
+                lo = _int(entry.get("itemCountMin"), 0)
+                hi = _int(entry.get("itemCountMax"), lo)
+                count = lo or hi
+                parts.append(("%s +%d" % (name, count)) if count else name)
+        drops[str(row["id"])] = "、".join(parts)
+    out = {}
+    for row in _rows(tables.get("tbnpcmood")):
+        if not isinstance(row, dict) or row.get("id") is None:
+            continue
+        out[str(row["id"])] = {
+            "name": _text(row.get("moodName")),
+            "desc": _text(row.get("moodTagDesc")),
+            "reward": drops.get(str(row.get("rewardDropId")), ""),
+        }
+    return out
+
+
+def _expr_mood_ids(expr):
+    """从话题解锁表达式里取「当前心情为」的参数，不写死具体心情编号。"""
+    out = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("name") == _MOOD_GATE_EXPR:
+                for arg in node.get("arguments") or []:
+                    if (isinstance(arg, list) and len(arg) > 1
+                            and isinstance(arg[1], dict) and "value" in arg[1]):
+                        out.append(str(arg[1]["value"]))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(expr)
+    return out
 
 
 def _cultivation(tables):
@@ -329,10 +392,27 @@ def build(tables):
             memoria.setdefault(key, []).append(_text(row.get("title")))
         elif category == 2:
             bond_anim.setdefault(key, []).append(_text(row.get("title")))
+    moods = _mood_rewards(tables)
     topics = {}
     for row in _rows(tables.get("tbnpctopicchat")):
-        if isinstance(row, dict) and row.get("npcId") is not None:
-            topics.setdefault(str(row["npcId"]), []).append(_text(row.get("topicName")))
+        if not isinstance(row, dict) or row.get("npcId") is None:
+            continue
+        name = _text(row.get("topicName"))
+        if not name:
+            continue
+        item = {"name": name, "goal": _text(row.get("topicGoal"))}
+        if _MOOD_SETTLE_EXPR in json.dumps(row.get("completeEffect") or {}, ensure_ascii=False):
+            item["mood_topic"] = 1
+            for mid in _expr_mood_ids(row.get("unlockCondition")):
+                info = moods.get(mid)
+                if info:
+                    item["mood"] = info["name"]
+                    if info["desc"]:
+                        item["mood_desc"] = info["desc"]
+                    if info["reward"]:
+                        item["reward"] = info["reward"]
+                    break
+        topics.setdefault(str(row["npcId"]), []).append(item)
     persuade = {}
     for row in _rows(tables.get("tbnpcpersuadetopic")):
         if isinstance(row, dict) and row.get("npcId") is not None:
@@ -487,7 +567,8 @@ def build(tables):
 
         mem_titles = memoria.get(str(npc_id)) or []
         bond_titles = bond_anim.get(str(npc_id)) or []
-        topic_titles = topics.get(str(npc_id)) or []
+        topic_items = topics.get(str(npc_id)) or []
+        topic_titles = [x["name"] for x in topic_items]
         pers_titles = persuade.get(str(npc_id)) or []
 
         evil_pos = _evil_pos(evil, evil_lo, evil_hi)
@@ -522,7 +603,8 @@ def build(tables):
             "slots": len(row.get("talent_slots") or []), "talents": fixed_talents,
             "memoria": len(mem_titles), "memoria_titles": mem_titles[:6],
             "bond_anim": len(bond_titles), "bond_anim_titles": bond_titles[:6],
-            "topics": len(topic_titles), "topic_titles": topic_titles[:6],
+            "topics": len(topic_items), "topic_titles": topic_titles,
+            "topic_items": topic_items,
             "persuade": len(pers_titles),
             "kill_rule": kill_rule,
             "death": _first_text(row.get("death_narrative_text"), 80),
