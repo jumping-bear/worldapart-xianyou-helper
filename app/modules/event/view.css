@@ -75,3 +75,65 @@
 /* 达成路径补充说明：策划备注里的状态前提/检定结果，与真实选项文本分开显示 */
 .pnotes{margin:5px 0 0 2px;font-size:12px;line-height:1.65;color:var(--text-dim)}
 .pnotes .psep{color:var(--text-faint);margin:0 4px}
+
+/* 收起剧情原文，先让选项、对应检定和奖励同屏。 */
+#event .ev-search{padding:0;background:none;border:none;margin:6px 0 9px}
+#event .ev-search .search-field>span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#event .ev-search input{height:32px}
+#evlocation select{max-width:145px}
+#evlist .ev-steps{margin:5px 0 8px;padding:0;list-style:none;counter-reset:evstep}
+#evlist .ev-steps li{display:flex;align-items:flex-start;gap:9px;padding:4px 0;counter-increment:evstep;line-height:21px}
+#evlist .ev-steps li:before{content:counter(evstep);font-size:12px;font-weight:600;flex:none;text-align:center;border-radius:50%;width:21px;background:var(--surface-raised);color:var(--text-soft)}
+#evlist .ev-steps li>div{display:flex;flex-wrap:wrap;align-items:center;gap:5px 9px;min-width:0;overflow-wrap:anywhere}
+#evlist .cchip{max-width:100%;white-space:normal;flex-wrap:wrap;overflow-wrap:anywhere}
+#evlist .ev-other{margin-bottom:8px;font-size:12px;color:var(--text-soft)}
+#evlist .ev-other summary{cursor:pointer}
+#evlist .ev-other .ev-steps{border-top:1px solid var(--border-subtle);padding-top:4px}
+
+#evlist .ev-outcome{color:var(--info-text);background:var(--info-bg);border-color:var(--info-border)}
+#evlist .ev-reference{font-size:12px;color:var(--text-muted);margin-bottom:5px}
+
+#evready{font:inherit;color:inherit;background:transparent;border:0;padding:0;cursor:pointer}
+#evready:hover,#evready.on{color:var(--text);text-decoration:underline;text-underline-offset:3px}
+
+/* 浮窗工具栏与折叠摘要 */
+#event .ev-stats{margin:6px 0;gap:2px 14px}
+.ev-toolbar,.ev-tools,.ev-heading,.ev-meta,#evactive{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#event .ev-toolbar .ev-search{flex:1 1 220px;margin:0}
+.ev-toolbar .chip{padding:5px 9px}
+.ev-toolbar .ev-line{gap:6px 10px}
+#event .ev-tools{margin:5px 0 0;padding-left:105px;min-height:30px;font-size:12px;color:var(--text-muted)}
+#event .ev-adv{margin:-30px 0 0;border:0;background:none;padding:0;pointer-events:none}
+#event .ev-adv>summary{padding:6px 0;width:100px;box-sizing:border-box;height:30px;color:var(--info-text)}
+#event .ev-adv>*{pointer-events:auto}
+#event .ev-adv[open]{padding-bottom:8px}
+#evcount{margin-left:auto}
+#evactive span{color:var(--gold-soft);padding:2px 6px;background:var(--surface-raised);border-radius:5px}
+#evback[hidden]{display:none}
+#evlist .evgroup{margin:7px 2px 5px}
+#evlist .ev{margin-bottom:5px;border-radius:9px}
+#evlist .ev>summary{padding:8px 11px;gap:6px 9px}
+#evlist .ev>summary:hover{background:var(--surface-soft)}
+#evlist .ev:not([open]) summary:before{transform:none}
+#evlist .ev-progress,#evlist .ev-hints{font-size:12px;color:var(--text-muted)}
+#evlist .evloc{color:var(--info-text);overflow-wrap:anywhere}
+#evlist .ev-meta{margin-bottom:8px}
+#evlist .ev-heading{justify-content:space-between;margin:10px 0 5px}
+#evlist .ev-hints{margin-left:auto;display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap}
+#evlist .eend[open]>.eend-head .ev-hints{display:none}
+#evlist .ev-roll,#evlist .ev-cost{color:var(--gold-soft)}
+#evlist .ev-short{color:var(--danger-strong)}
+#evlist .ev-met{color:var(--ok)}
+#evlist .ev-return{float:right;margin-left:8px}
+#evlist .eend.flash{border-color:var(--gold-strong);box-shadow:inset 3px 0 var(--gold-strong)}
+#evlist .ev-log>summary{font-size:12px;padding:4px 0}
+#evlist .ev-log:not([open])>summary:before{transform:none}
+@media(max-width:760px){.ev-toolbar .ev-line{width:100%}#evlist .evloc{margin-left:0}}
+
+#event .ev-tools .jumpbtn:after,#evlist [data-expand]:after,#evlist [data-return]:after{content:none}
+#evlist details:not([open])>summary:before{transform:none}
+#evlist .eend>.eend-head{padding:5px 9px}
+#evlist .eend:not([open]){padding-block:2px}
+#evlist .ev-meta:empty,#evactive:empty{display:none}
+#event #evreset{color:var(--text-muted);background:none;border-color:var(--border-subtle)}
+#event #evreset:hover{background:var(--surface-raised);color:var(--text)}

@@ -276,7 +276,9 @@ def _dedupe_conds(conds):
                else "t:" + str(cond.get("text") or ""))
         if key in index:
             slot = index[key]
-            if cond.get("from_gate") and not out[slot].get("from_gate"):
+            if cond.get("cost") or out[slot].get("cost"):
+                out[slot] = dict(out[slot], cost=True)
+            elif cond.get("from_gate") and not out[slot].get("from_gate"):
                 out[slot] = cond
             continue
         index[key] = len(out)
@@ -401,49 +403,91 @@ def _load_path_notes():
 PATH_NOTES = _load_path_notes()
 
 
-def _tree_ending_paths(tree):
-    """从剧情树反推每个结局的达成路径（真实选项文本序列）。
+def _ending_routes(tree):
+    """同一次遍历保留选项、该步条件与结局，自动续接的条件随上一步展示。"""
+    nodes = (tree or {}).get("nodes", {})
+    routes = {}
 
-    配置备注缺「路径：」标注时兜底；只取树中真实存在的选项，不编造步骤。
-    同一结局有多条走法时选最短的一条，便于浮窗展示。
-    """
-    nodes = (tree or {}).get("nodes") or {}
-    root = (tree or {}).get("root") or ""
-    if not nodes or root not in nodes:
-        return {}
+    def cosmetic(c):
+        return c.get("event_flag") and not c.get("from_gate")
+
+    def guard(branch):
+        return tuple(json.dumps(c, sort_keys=True) for c in branch.get("conds", []) if not cosmetic(c))
+
+    def outcomes(target, seen):
+        # 只穿过自动旁白，比较后续的条件序列和结局，避免合并胜负相反的路线。
+        if target.startswith("e:"):
+            return {(target,)}
+        if target in seen or target not in nodes or len(seen) >= 32:
+            return None
+        ends = set()
+        for option in nodes[target].get("options", []):
+            if option.get("t"):
+                return None
+            for branch in [option, *option.get("alts", [])]:
+                for dest in [branch.get("to"), *branch.get("after", [])]:
+                    if not dest:
+                        continue
+                    child = outcomes(dest, seen | {target})
+                    if not child:
+                        return None
+                    ends.update(guard(branch) + item for item in child)
+        return ends or None
+
+    def walk(key, steps, seen):
+        if key in seen or key not in nodes or len(seen) >= 32:
+            return
+        for opt in nodes[key].get("options", []):
+            label = _polish_path_step(_plain(opt.get("t") or ""))
+            branches = [opt, *opt.get("alts", [])]
+            # 在同一结果组内比较。胜利和失败可能各自包含两段不同旁白。
+            equivalent = set()
+            if len(branches) > 1 and any(cosmetic(c) for b in branches for c in b.get("conds", [])):
+                groups = {}
+                for branch in branches:
+                    groups.setdefault(guard(branch), []).append(branch)
+                for group in groups.values():
+                    if len(group) < 2 or any(b.get("after") for b in group):
+                        continue
+                    targets = [outcomes(b.get("to", ""), set()) for b in group]
+                    if targets[0] and all(t == targets[0] for t in targets):
+                        equivalent.update(id(b) for b in group)
+            for branch in branches:
+                path = list(steps)
+                conds = [c for c in branch.get("conds", [])
+                         if id(branch) not in equivalent or not cosmetic(c)]
+                if label or (conds and not path):
+                    path.append({"text": label, "conds": _dedupe_conds(conds)})
+                elif conds:
+                    prev = path[-1]
+                    path[-1] = dict(prev, conds=_dedupe_conds(prev["conds"] + conds))
+                for target in [branch.get("to") or "", *branch.get("after", [])]:
+                    if target.startswith("e:"):
+                        group = routes.setdefault(target[2:], [])
+                        if path not in group:
+                            group.append(path)
+                    elif target.startswith("d:"):
+                        walk(target, path, seen | {key})
+
+    walk((tree or {}).get("root"), [], set())
+    for group in routes.values():
+        group.sort(key=lambda path: (sum(bool(s["text"]) for s in path),
+                                     sum(len(s["text"]) for s in path),
+                                     tuple(s["text"] for s in path),
+                                     sum(len(s["conds"]) for s in path)))
+    return routes
+
+
+def _tree_ending_paths(tree, routes=None):
+    routes = _ending_routes(tree) if routes is None else routes
     paths = {}
-
-    def record(ending_id, steps):
-        if steps:
-            paths.setdefault(str(ending_id), set()).add(tuple(steps))
-
-    def walk(node_id, acc, seen, depth):
-        if depth > 12 or node_id in seen:
-            return
-        node = nodes.get(node_id)
-        if not isinstance(node, dict):
-            return
-        seen = seen | {node_id}
-        for option in node.get("options") or []:
-            label = _polish_path_step(_plain(option.get("t") or ""))
-            step = acc + ([label] if label else [])
-            branches = [(option.get("to") or "", option.get("after") or [], step)]
-            for alt in option.get("alts") or []:
-                branches.append((alt.get("to") or "", alt.get("after") or [], step))
-            for target, after, cur in branches:
-                target = str(target)
-                if target.startswith("e:"):
-                    record(target[2:], cur)
-                elif target.startswith("d:"):
-                    walk(target, cur, seen, depth + 1)
-                for tail in after:
-                    tail = str(tail)
-                    if tail.startswith("e:"):
-                        record(tail[2:], cur)
-
-    walk(root, [], set(), 0)
-    return {eid: list(sorted(seqs, key=lambda s: (len(s), sum(len(x) for x in s), s))[0])
-            for eid, seqs in paths.items()}
+    for eid, group in routes.items():
+        for path in group:
+            labels = [s["text"] for s in path if s["text"]]
+            if labels:
+                paths[eid] = labels
+                break
+    return paths
 
 
 _STATE_HINT_RE = re.compile(
@@ -755,6 +799,8 @@ def _quest_check_text(mode, name):
 def _negate_condition(sub):
     sub = sub or {}
     text = sub.get("text") or "条件"
+    if sub.get("event_flag"):
+        return dict(sub, text="非（%s）" % text, neg=True)
     checks = sub.get("checks") or []
     if len(checks) == 1:
         check = dict(checks[0])
@@ -791,6 +837,8 @@ def _condition(node, attrs, quest_names=None, quest_checks=False):
     if not_op:
         return _negate_condition(_condition(args[0], attrs, quest_names, quest_checks)
                                  if args else {})
+    if (name, index) == ("随机事件", "有标记"):
+        return {"text": "随机事件标记待确认", "event_flag": True, "exact": False, "checks": []}
     if index == "检定探索属性等级" or name == "检定探索属性等级":
         values = _const_args(args) or _expr_ints(args)
         attr_id = _int(values[0]) if values else 0
@@ -906,25 +954,59 @@ def _option_effects(expr, attrs):
     return out
 
 
-def _option_actions(expr, flows, attrs, quest_names=None):
+def _flow_successors(flow):
+    """按 EmitRow 的原始槽位分派，合流去重只能放在结果映射之后。"""
+    ids = flow.get("nextIds") or []
+    if not ids:
+        return []
+    name, index, _ = _call_parts(flow.get("action"))
+    battle = ((name == "流程" and index in ("进入战斗", "进入战斗不可逃跑", "进入随机NPC追杀战斗"))
+              or (name, index) == ("随机事件", "雾墙战斗"))
+    if battle:
+        outcomes = ["胜利", "失败"]
+        if index != "进入战斗不可逃跑":
+            outcomes.append("放弃")
+        groups = {}
+        for pos, outcome in enumerate(outcomes):
+            nxt = ids[min(pos, len(ids)-1)]
+            if isinstance(nxt, int) and nxt:
+                groups.setdefault(nxt, []).append(outcome)
+        return [(nxt, [] if len(labels) == len(outcomes) else
+                 [{"text": "战斗" + "或".join(labels), "battle": labels, "checks": [], "exact": False}])
+                for nxt, labels in groups.items()]
+    # 非战斗枚举按词表逐槽匹配，不适用战斗的末槽回退。
+    labels = {("流程", "打开丢弃面板"): ("丢弃物品", "取消丢弃"),
+              ("随机事件", "结算祭坛选择"): ("祭坛平安", "祭坛遇袭", "祭坛拒绝")}.get((name, index))
+    if labels and len(ids) == len(labels):
+        return [(nxt, [{"text": label, "outcome": True, "checks": [], "exact": False}])
+                for nxt, label in zip(ids, labels) if isinstance(nxt, int) and nxt]
+    targets = list(dict.fromkeys(i for i in ids if isinstance(i, int) and i))
+    pending = [{"text": "流程分支待确认", "checks": [], "exact": False, "pending": True}]
+    return [(nxt, pending if len(targets) > 1 else []) for nxt in targets]
+
+
+_SETTLE = {"完整奖励结局", "随机事件结局", "付费完整奖励结局", "付费结局", "祭坛奖励结局"}
+
+
+def _option_actions(expr, flows, attrs, quest_names=None, *, choices=(), submits=None, dialogue_site=None):
     """把选项/流程解析成“跳到哪个对话 / 触发哪个结局”的分支列表。"""
     out = []
 
     def resolve_flow(flow_id, conds, depth, seen, sink=None):
         sink = out if sink is None else sink
-        if depth > 12 or flow_id in seen:
+        if len(seen) >= 40 or flow_id in seen:
             return
-        seen.add(flow_id)
+        seen = seen | {flow_id}
         flow = flows.get(flow_id)
         if not isinstance(flow, dict):
             return
         start = len(sink)
-        resolve(flow.get("action"), conds, depth + 1, seen, sink)
+        # 表达式嵌套与流程长度是两个维度。每个新流程从自己的表达式根开始。
+        resolve(flow.get("action"), conds, 0, seen, sink)
         produced = sink[start:]
         tail = []
-        for nxt in flow.get("nextIds") or []:
-            if isinstance(nxt, int):
-                resolve_flow(nxt, conds, depth + 1, seen, tail)
+        for nxt, extra in _flow_successors(flow):
+            resolve_flow(nxt, conds + extra, depth + 1, seen, tail)
         if produced and tail:
             for action in produced:
                 if action.get("kind") == "jump":
@@ -942,7 +1024,28 @@ def _option_actions(expr, flows, attrs, quest_names=None):
         if isinstance(node, (list, tuple)) and len(node) == 2 and isinstance(node[0], str) and isinstance(node[1], dict):
             tag, payload = node
             if tag == "conditional":
+                # 结算调用本身也能作为布尔判定。成功时已结算，不能只读随后的跳转。
+                owner, verb, _ = _call_parts(payload.get("condition"))
+                if owner == "随机事件" and verb in _SETTLE:
+                    paid = []
+                    resolve(payload["condition"], conds, depth + 1, seen, paid)
+                    sink.extend(paid)
+                    # 付费记账与后续正式结局可以是两次不同的结算。
+                    success = paid[0]["conds"] if paid else conds
+                    resolve(payload.get("trueExpression"), success, depth + 1, seen, sink)
+                    resolve(payload.get("falseExpression"), conds, depth + 1, seen, sink)
+                    return
                 condition = _condition(payload.get("condition"), attrs, quest_names)
+                # 只有选项表达式本身处在 EvaluateChoice 的对话作用域中。
+                # 执行流程后的检定不能借用发起选项的记录。
+                if dialogue_site and not seen:
+                    for check in condition.get("checks", []):
+                        if check.get("t") == "check":
+                            check["site"] = dialogue_site
+                if (owner, verb) == ("条件", "任务提交"):
+                    refs = _const_args(_call_parts(payload.get("condition"))[2])
+                    if refs:
+                        condition["submitted_quest"] = refs[0]
                 resolve(payload.get("trueExpression"), conds + [dict(condition)], depth + 1, seen, sink)
                 resolve(payload.get("falseExpression"), conds + [_negate_condition(condition)], depth + 1, seen, sink)
                 return
@@ -966,9 +1069,35 @@ def _option_actions(expr, flows, attrs, quest_names=None):
                 if values:
                     resolve_flow(values[0], conds, depth + 1, set(seen), sink)
                 return
-            if name == "随机事件" and index in ("完整奖励结局", "随机事件结局"):
+            if name == "流程选项":
+                values = _const_args(args)
+                if values and isinstance(values[0], int) and 0 < values[0] <= len(choices):
+                    resolve_flow(choices[values[0]-1], conds, depth + 1, seen, sink)
+                return
+            if submits and (name, index) == ("玩家", "接取任务"):
+                values = _const_args(args)
+                if values and values[0] in submits:
+                    submit_id, main_quest = submits[values[0]]
+                    # 只取本次接取触发的提交结算。结算脚本里的任务状态自检不属于选项要求。
+                    settlement = []
+                    resolve_flow(submit_id, [], depth + 1, seen, settlement)
+                    for a in settlement:
+                        if a["kind"] == "ending":
+                            extra = [c for c in a["conds"] if c.get("submitted_quest") != main_quest]
+                            sink.append(dict(a, conds=conds + extra))
+                return
+            if name == "随机事件" and index in _SETTLE:
                 values = _const_args(args) or _expr_ints(args)
                 if values:
+                    if index in ("付费结局", "付费完整奖励结局") and len(values) >= 3:
+                        item, count = values[1:3]
+                        money = item in _CURRENCY
+                        label = "灵石" if money else _ITEM_NAMES.get(item) or "未识别物品"
+                        check = {"t": "money" if money else "item", "op": ">=", "v": count}
+                        if not money:
+                            check.update(i=item, n=label)
+                        conds = conds + [{"text": "消耗%s ×%s" % (label, count),
+                                          "checks": [check], "cost": True, "exact": True}]
                     sink.append({"kind": "ending", "id": values[0], "conds": conds})
                 return
             for child in args:
@@ -1060,7 +1189,7 @@ def _compact_linear(nodes):
             if len(options) != 1:
                 continue
             option = options[0]
-            if option.get("t") or option.get("after") or option.get("alts"):
+            if option.get("t") or option.get("after") or option.get("alts") or option.get("conds"):
                 continue
             to = option.get("to") or ""
             if not to.startswith("d:"):
@@ -1077,7 +1206,18 @@ def _compact_linear(nodes):
     return nodes
 
 
-def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=160, cond_exprs=None):
+def _submission_index(quests, flows, attrs, quest_names):
+    by_ending = {}
+    for qid, quest in quests.items():
+        fid = quest.get("questSubmitFlowId")
+        if fid:
+            for action in _flow_actions(fid, flows, attrs, quest_names):
+                if action["kind"] == "ending":
+                    by_ending.setdefault(action["id"], {})[qid] = fid
+    return by_ending
+
+
+def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=160, cond_exprs=None, quests=None, ending_ids=None, submit_index=None):
     """从奇遇入口对话展开选项树；结局作为叶节点。"""
     keys = sorted(key for key in dialogues if key[0] == quest_id)
     if not keys:
@@ -1108,13 +1248,71 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
                 texts.append(text)
         return _clip("\n".join(texts), 200)
 
+    # 只沿本奇遇能结算的提交链反查，排除普通支线与其它奇遇。
+    quests = quests or {}
+    submits = {}
+    if ending_ids:
+        if submit_index is None:
+            submit_index = _submission_index(quests, flows, attrs, quest_names)
+        for eid in ending_ids:
+            submits.update({qid: (fid, quest_id) for qid, fid in submit_index.get(eid, {}).items()})
+    choices_by_dialogue = {}
+    terminal_flows = {}
+    for objective in quests.get(quest_id, {}).get("objectives", []):
+        flow = flows.get(objective.get("activeFlowId")) or {}
+        owner, verb, args = _call_parts(flow.get("action"))
+        values = _const_args(args)
+        if (owner, verb) == ("流程", "播放剧情") and values:
+            choices_by_dialogue[values[0]] = flow.get("nextIds") or []
+        if (owner, verb) == ("任务目标", "指定场景播放剧情") and len(values) >= 2:
+            # 单一必达对白完成后才进入目标的后继流程，不能把最终结局直接挂到起始对白。
+            required = _expr_ints(args[2:]) if len(args) == 3 else []
+            if len(required) == 1 and len(flow.get("nextIds") or []) == 1:
+                terminal_flows[required[0]] = flow["nextIds"][0]
+
     root = entry_key(quest_id, 0)
     nodes, endings, queue = {}, set(), [root]
     # 随机事件（如“新挂的招工牌”）：入口对白只有旁白，选项在流程后续对白里，
     # 先把整条流程链上的对白加入待处理队列，再在无选项的节点上补“继续”。
     flow_chain, flow_endings = _flow_entries(quest_id, flows, attrs, quest_names)
+    if choices_by_dialogue.get(quest_id):
+        # 流程选项的多个出口互斥，不能把它们按表序串成一条路线。
+        flow_chain, flow_endings = [], []
     flow_keys = {}
     flow_links = {}
+    continuations = {}
+
+    def bind_flow(action, inherited):
+        """相同旁白可以由不同流程调用。把续接关系留在调用处，避免按对白合并。"""
+        conds = action.get("conds", [])
+        # 仅移除调用者传入的前缀；不同标记可能有相同的展示文字。
+        if conds[:len(inherited)] == inherited:
+            conds = conds[len(inherited):]
+        if action["kind"] == "ending":
+            endings.add(action["id"])
+            return {"to": "e:%s" % action["id"], "conds": conds}
+        target = entry_key(action["id"], action.get("sub") or 0)
+        tail = action.get("after") or []
+        if not tail or dialogues.get(target, {}).get("options"):
+            if target in dialogues and target not in nodes:
+                queue.append(target)
+            return {"to": "d:%s:%s" % target, "conds": conds}
+        branches = []
+        for child in tail:
+            branch = bind_flow(child, action.get("conds", []))
+            if branch not in branches:
+                branches.append(branch)
+        sig = (target, json.dumps(branches, sort_keys=True))
+        if sig not in continuations:
+            # 负的子序号只作树内引用，不改变配置或存档。
+            key = (target[0], -len(continuations)-1)
+            continuations[sig] = key
+            option = {"t": "", "eff": [], **branches[0]}
+            if len(branches) > 1:
+                option["alts"] = branches[1:]
+            nodes[key] = {"text": node_text(target[0], target), "options": [option]}
+        return {"to": "d:%s:%s" % continuations[sig], "conds": conds}
+
     for dialogue_id in ([quest_id] + [cid for cid in flow_chain if cid != quest_id]):
         key = entry_key(dialogue_id, 0)
         flow_keys[dialogue_id] = key
@@ -1132,6 +1330,8 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
         def add(option_text, effects, actions, gate_cond=None, hide_on_fail=False):
             entries, seen_sigs = [], set()
             for action in actions:
+                if action["kind"] == "ending" and ending_ids is not None and action["id"] not in ending_ids:
+                    continue
                 conds = ([gate_cond] if gate_cond else []) + list(action.get("conds") or [])
                 entry = {"t": option_text, "eff": effects, "conds": conds}
                 if gate_cond and hide_on_fail:
@@ -1154,7 +1354,10 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
                             tail_endings.append(_int(item.get("id")))
                             collect_tail(item.get("after") or [], source_id)
 
-                if action["kind"] == "jump":
+                if (action["kind"] == "jump" and action.get("after")
+                        and not dialogues.get(entry_key(action["id"], action.get("sub")), {}).get("options")):
+                    entry["to"] = bind_flow(action, [])["to"]
+                elif action["kind"] == "jump":
                     target = entry_key(action["id"], action.get("sub") or 0)
                     entry["to"] = "d:%s:%s" % target
                     collect_tail(action.get("after") or [], _int(action["id"]))
@@ -1234,7 +1437,7 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
                     main["multi"] = True
                 node["options"].append(main)
 
-        for option in row.get("options") or []:
+        for number, option in enumerate(row.get("options") or [], start=1):
             if not isinstance(option, dict):
                 continue
             label = _clip(_plain(option.get("optionText")), 80)
@@ -1259,7 +1462,9 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
                     # 其它值（1）不加入列表（隐藏）。
                     hide_on_fail = _int(option.get("optionCondFailType"), 1) != 2
             effects = _option_effects(option.get("optionExpr"), attrs)
-            actions = _option_actions(option.get("optionExpr"), flows, attrs, quest_names)
+            actions = _option_actions(option.get("optionExpr"), flows, attrs, quest_names,
+                                      choices=choices_by_dialogue.get(key[0], ()), submits=submits,
+                                      dialogue_site=f"D:{key[0]}.{key[1]}.{number}")
             if actions:
                 add(label, effects, actions, gate_cond, hide_on_fail)
             else:
@@ -1269,6 +1474,14 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
                     entry["hide_on_fail"] = True
                 node["options"].append(entry)
         add("", [], _option_actions(row.get("actionOnEnd"), flows, attrs, quest_names))
+        if not node["options"] and len(by_id.get(key[0], [])) > 1:
+            # nextPlotId 常在纯旁白的最后一行，入口则指向第一行。
+            last = dialogues[max(by_id[key[0]])]
+            if not row.get("nextPlotId") and last.get("nextPlotId"):
+                row = last
+        if ending_ids and not node["options"] and key[0] in terminal_flows:
+            actions = _flow_actions(terminal_flows[key[0]], flows, attrs, quest_names)
+            add("", [], [a for a in actions if a["kind"] == "ending" and a["id"] in ending_ids])
         next_plot = _int(row.get("nextPlotId"))
         if next_plot:
             target = entry_key(next_plot, 0)
@@ -1402,6 +1615,8 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
         return None
     prefix_keys = [key for key in keys if key != root and (dialogues[key].get("text") or "")]
     intro = _clip(_plain(dialogues[prefix_keys[0]].get("text")), 120) if prefix_keys else ""
+    if ending_ids is not None:
+        endings.intersection_update(ending_ids)
     return {
         "root": "d:%s:%s" % root,
         "intro": intro,
@@ -1410,97 +1625,21 @@ def _build_tree(quest_id, dialogues, flows, attrs, quest_names=None, max_nodes=1
     }
 
 
-def _ending_requirements(tree):
-    """反推每个结局的获取条件（只统计“所有走法都带条件”的硬门槛）。
-
-    返回 {结局id: [[条件, ...], ...]}：外层每条是一种走法（或），内层是必须同时满足的条件（且）。
-    """
-    nodes = (tree or {}).get("nodes") or {}
-    root = (tree or {}).get("root") or ""
-    if not nodes or root not in nodes:
-        return {}
-    paths = {}
-
-    def record(ending_id, conds):
-        cleaned = _dedupe_conds(conds)
-        keys = tuple(sorted(
-            (json.dumps(cond.get("checks") or [], ensure_ascii=False, sort_keys=True)
-             if cond.get("checks") else "t:" + str(cond.get("text") or ""))
-            for cond in cleaned))
-        paths.setdefault(str(ending_id), {})[keys] = cleaned
-
-    def walk(node_id, acc, seen, depth):
-        if depth > 12 or node_id in seen:
-            return
-        node = nodes.get(node_id)
-        if not isinstance(node, dict):
-            return
-        seen = seen | {node_id}
-        for option in node.get("options") or []:
-            base = list(acc) + list(option.get("conds") or [])
-            branches = [(option.get("to") or "", option.get("after") or [], base)]
-            for alt in option.get("alts") or []:
-                branches.append((alt.get("to") or "", alt.get("after") or [],
-                                 list(acc) + list(alt.get("conds") or [])))
-            for target, after, conds in branches:
-                target = str(target)
-                if target.startswith("e:"):
-                    record(target[2:], conds)
-                elif target.startswith("d:"):
-                    walk(target, conds, seen, depth + 1)
-                for tail in after:
-                    tail = str(tail)
-                    if tail.startswith("e:"):
-                        record(tail[2:], conds)
-
-    walk(root, [], set(), 0)
-    out = {}
-    for ending_id, group in paths.items():
-        if not group or not all(conds for conds in group.values()):
-            continue
-        # 同一结局可能有多条走法：短的排前面，最多留 4 条，够玩家判断。
-        out[ending_id] = sorted(group.values(), key=lambda conds: len(conds))[:4]
-    return out
-
-
-def _path_ending_requirements(path, tree):
-    """结局在剧情树里连不到时，按达成路径的选项文本回查这些选项的真实门槛。
-
-    仅作为没有树内走法时的兜底：步骤匹配不到选项就跳过，不编造条件。
-    """
-    nodes = (tree or {}).get("nodes") or {}
-    if not nodes or not path:
-        return []
-    records = []
-    for node in nodes.values():
-        for option in node.get("options") or []:
-            text = _norm_match(option.get("t") or "")
-            if not text:
-                continue
-            conds = list(option.get("conds") or [])
-            for alt in option.get("alts") or []:
-                conds.extend(alt.get("conds") or [])
-            conds = [cond for cond in _dedupe_conds(conds)
-                     if cond.get("checks") or cond.get("text")]
-            records.append((text, conds))
-    merged = []
-    for step in path:
-        core = _BRACKET_RE.sub("", step)
-        core = re.sub(r"（[^（）]*）\s*$", "", core).strip()
-        if not core or core in ("结束", "继续"):
-            continue
-        norm = _norm_match(core)
-        if not norm:
-            continue
-        scored = [(_match_score(norm, opt_norm), conds) for opt_norm, conds in records]
-        best = max((score for score, _ in scored), default=0.0)
-        if best < 0.75:
-            continue
-        for score, conds in scored:
-            if score >= best - 0.001:
-                merged.extend(conds)
-    merged = _dedupe_conds(merged)
-    return [merged] if merged else []
+def _ending_requirements(tree, routes=None):
+    routes = _ending_routes(tree) if routes is None else routes
+    result = {}
+    for eid, group in routes.items():
+        choices = []
+        for path in group:
+            conds = _dedupe_conds([c for step in path for c in step["conds"]])
+            if not conds:
+                break
+            if conds not in choices:
+                choices.append(conds)
+        else:
+            if choices:
+                result[eid] = sorted(choices, key=len)[:4]
+    return result
 
 
 def _longest_common(a, b):
@@ -1948,6 +2087,45 @@ def _event_dialogue_and_rewards(dialogues, drops, items, prefixes):
     return dialogue_texts, ending_rewards
 
 
+def _detached_choices(dialogues, quests, flows, attrs, quest_names):
+    """找出可追溯到结局的独立选项，只作线索，不冒充入口完整的路线。"""
+    # 对话 → 执行流程 → 接取任务 → 目标流程 → 结局。只接受明确的调用链。
+    accepts = {}
+    for fid, flow in flows.items():
+        name, verb, args = _call_parts(flow.get("action"))
+        if (name, verb) == ("玩家", "接取任务"):
+            ids = _const_args(args)
+            if ids and ids[0] in quests:
+                accepts[fid] = ids[0]
+    results = {}
+    for row in dialogues.values():
+        for opt in row.get("options") or []:
+            if not isinstance(opt, dict):
+                continue
+            label = _plain(opt.get("optionText"))
+            if not label:
+                continue
+            for node in _walk_expr(opt.get("optionExpr")):
+                name, _, args = _call_parts(node)
+                if name != "执行流程":
+                    continue
+                ids = _const_args(args)
+                if not ids or ids[0] not in accepts:
+                    continue
+                quest = quests[accepts[ids[0]]]
+                for objective in quest.get("objectives") or []:
+                    fid = objective.get("activeFlowId")
+                    if not fid:
+                        continue
+                    actions = _flow_actions(fid, flows, attrs, quest_names)
+                    while actions:
+                        action = actions.pop()
+                        actions.extend(action.get("after", []))
+                        if action["kind"] == "ending":
+                            results.setdefault(action["id"], set()).add(label)
+    return results
+
+
 def _event_build_rows(attrs, cond_exprs, currency, dialogue_texts, dialogues, direct_location, ending_rewards, event_open, events, flows, items, names, parents, quest_names, quests, tables):
     result, stats = [], {"exact": 0, "inferred": 0, "unknown": 0}
     # 忆海「奇遇留影」条目 id：存档 memoria.unlocked 里有它，说明玩家回忆里已收录，
@@ -1962,7 +2140,9 @@ def _event_build_rows(attrs, cond_exprs, currency, dialogue_texts, dialogues, di
     resolved = {}
     hidden_settlements = 0
     hidden_outcomes = {}
+    detached = _detached_choices(dialogues, quests, flows, attrs, quest_names)
     dialogue_ids = {key[0] for key in dialogues}
+    submit_index = _submission_index(quests, flows, attrs, quest_names)
     for quest_id in sorted(events):
         rows = events[quest_id]
         quest = quests.get(quest_id) or {}
@@ -1972,8 +2152,11 @@ def _event_build_rows(attrs, cond_exprs, currency, dialogue_texts, dialogues, di
         objective_text = "\n".join(_plain(obj.get("description")) for obj in (quest.get("objectives") or [])
                                    if isinstance(obj, dict))
         location = direct_location(quest_id, stage_ids, desc + "\n" + objective_text)
-        tree = _build_tree(quest_id, dialogues, flows, attrs, quest_names, cond_exprs=cond_exprs)
-        ending_reqs = _ending_requirements(tree)
+        tree = _build_tree(quest_id, dialogues, flows, attrs, quest_names, cond_exprs=cond_exprs,
+                           quests=quests, ending_ids={_int(row.get("id")) for row in rows},
+                           submit_index=submit_index)
+        routes = _ending_routes(tree)
+        ending_reqs = _ending_requirements(tree, routes)
         # 委托类（type=3）且完全没有对话的条目是付款/领取后的记账记录，不作为奇遇展示。
         if not tree and quest_id not in dialogue_ids and _int(quest.get("type")) == 3:
             hidden_settlements += 1
@@ -1983,7 +2166,7 @@ def _event_build_rows(attrs, cond_exprs, currency, dialogue_texts, dialogues, di
         narration_only = bool(tree) and not any(
             node.get("options") for node in (tree or {}).get("nodes", {}).values())
         endings = []
-        tree_paths = _tree_ending_paths(tree)
+        tree_paths = _tree_ending_paths(tree, routes)
         for row in sorted(rows, key=lambda r: (_int(r.get("grade")), _int(r.get("id")))):
             drop_id = _int(row.get("reward_drop_id"))
             rewards, reward_mode = ending_rewards(drop_id) if drop_id else (None, "all")
@@ -1995,10 +2178,21 @@ def _event_build_rows(attrs, cond_exprs, currency, dialogue_texts, dialogues, di
             path_note = _align_path(path_note, tree, attrs, items, currency, keep_on_miss=True)
             ending_id_key = str(_int(row.get("id")))
             reqs = ending_reqs.get(ending_id_key) or []
-            # 树里没有到该结局的走法时，按达成路径的选项文本回查门槛，保证「获取条件」不缺项。
-            if not reqs and path and ending_id_key not in tree_paths:
-                reqs = _path_ending_requirements(path, tree)
+            # 仅有备注时不通过相似选项反推硬门槛，避免把无关分支拼成必要条件。
+            candidates_for_path = routes.get(ending_id_key, [])
+            # 同样的选项文字也可能对应不同结果条件，不能仅按文字合并。
+            examples = [route for route in candidates_for_path if any(step["text"] for step in route)]
+            selected = next((route for route in examples
+                             if [step["text"] for step in route if step["text"]] == path), [])
+            if examples and not selected and not path_note:
+                selected = examples[0]
+                path = [step["text"] for step in selected if step["text"]]
             endings.append({
+                "steps": selected,
+                "route_source": ("tree" if selected else "note" if path else
+                                 "automatic" if [] in candidates_for_path else "unresolved"),
+                "choice_hints": sorted(detached.get(_int(row.get("id")), ())) if not path else [],
+                "other_routes": [r for r in examples if r != selected] if selected else [],
                 "id": _int(row.get("id")), "title": _plain(row.get("title"))
                 or "未记录结局", "summary": _plain(row.get("summary")),
                 "detail": _lines(row.get("detail_lines")), "grade": grade,
@@ -2310,7 +2504,12 @@ def build_event(tables):
     stats["with_conditions"] = sum(1 for event in result if event["has_conditions"])
     stats["endings_with_path"] = sum(
         1 for event in result for ending in event["endings"] if ending["path"])
-    stats["tree_endings"] = sum(len((event.get("tree") or {}).get("endings") or []) for event in result)
+    stats["route_warnings"] = sum(
+        1 for event in result for e in event["endings"]
+        if e.get("route_source") in ("note", "unresolved") or any(c.get("pending") for route in [e.get("steps", []), *e.get("other_routes", [])]
+                                for step in route for c in step["conds"]))
+    stats["tree_endings"] = sum(e.get("route_source") in ("tree", "automatic")
+                                for event in result for e in event["endings"])
     stats["narration_only"] = sum(1 for event in result if event["narration_only"])
     stats["prereq_events"] = sum(1 for event in result if (event.get("open") or {}).get("prereqs"))
     stats["prereq_unresolved"] = sum(
