@@ -7,7 +7,7 @@ from .scan import enrich, meta, post, prepare, scan, summary
 
 KEY, LABEL = "event", "奇遇"
 KEY, LABEL_EN = "event", "Encounters"
-ORDER, SELECT, SCHEMA = 40, "latest", 60  # 模块自有缓存版本，数据结构或统计口径变化时递增
+ORDER, SELECT, SCHEMA = 40, "latest", 70  # 模块自有缓存版本，数据结构或统计口径变化时递增
 SNAPSHOT = "event_meta.json"
 # rows.character 是全局角色摘要（页面顶栏/导航使用），由共享层按声明提取。
 PROFILE = "character"
