@@ -499,3 +499,57 @@ def test_view_js_offline_harness_and_css_scope(tmp_path):
         sel = chunk.split('{', 1)[0].strip()
         if sel and not sel.startswith('@'):
             assert all('rolebook' in part for part in sel.split(',')), sel
+
+
+def test_topic_attributes_dynamic():
+    """话题达成条件与心情奖励从配置动态派生；新增配置不改代码即生效。"""
+    tables = _tables(n=1)
+    tables['tbitem'] = [{'id': 11, 'itemName': {'zh-Hans': '亲密度'}}]
+    tables['tbrewarddrop'] = [{'id': 900001, 'variants': [
+        {'type': 1, 'dropList': [{'itemId': 11, 'itemCountMin': 5, 'itemCountMax': 5}]}]}]
+    tables['tbnpcmood'] = [{'id': 900001, 'moodName': {'zh-Hans': '心绪郁结'},
+                            'moodTagDesc': {'zh-Hans': '心绪郁结，似乎需要有人倾听。'},
+                            'rewardDropId': 900001}]
+
+    def mood_gate(mid):
+        return {'func': ['call', {'location': {}, 'name': '当前心情为',
+                'arguments': [['int', {'location': {}, 'value': mid}]]}], 'args': []}
+
+    def settle_mood():
+        return {'func': ['call', {'location': {}, 'name': '结算当前NPC心情'}], 'args': []}
+
+    tables['tbnpctopicchat'] = [
+        {'npcId': 100001, 'topicName': {'zh-Hans': '兵器放下看看'},
+         'topicGoal': {'zh-Hans': '具体回应，不要求奉承'}, 'completeEffect': {'func': '', 'args': []}},
+        {'npcId': 100001, 'topicName': {'zh-Hans': '旧锤换了柄'},
+         'topicGoal': {'zh-Hans': '回应喜事'}, 'unlockCondition': mood_gate(900001),
+         'completeEffect': settle_mood()},
+    ]
+    data = build(tables)
+    card = next(c for c in data['npcs'] if c['id'] == 100001)
+    assert card['topics'] == 2
+    assert card['topic_titles'] == ['兵器放下看看', '旧锤换了柄']
+    items = card['topic_items']
+    assert items[0]['goal'] == '具体回应，不要求奉承'
+    assert 'mood_topic' not in items[0]
+    assert items[1]['mood_topic'] == 1
+    assert items[1]['mood'] == '心绪郁结'
+    assert items[1]['reward'] == '亲密度 +5'
+
+    tables['tbnpcmood'].append({'id': 900002, 'moodName': {'zh-Hans': '神采飞扬'},
+                                'moodTagDesc': {'zh-Hans': '神采飞扬，正适合聊些开心事。'},
+                                'rewardDropId': 900002})
+    tables['tbrewarddrop'].append({'id': 900002, 'variants': [
+        {'type': 1, 'dropList': [{'itemId': 11, 'itemCountMin': 10, 'itemCountMax': 10}]}]})
+    tables['tbnpctopicchat'].append({'npcId': 100001, 'topicName': {'zh-Hans': '新话题'},
+                                     'topicGoal': {'zh-Hans': '新条件'},
+                                     'unlockCondition': mood_gate(900002),
+                                     'completeEffect': settle_mood()})
+    card2 = next(c for c in build(tables)['npcs'] if c['id'] == 100001)
+    assert card2['topics'] == 3
+    assert card2['topic_items'][2]['mood'] == '神采飞扬'
+    assert card2['topic_items'][2]['reward'] == '亲密度 +10'
+
+    js = open(os.path.join(os.path.dirname(__file__), 'view.js'), encoding='utf-8').read()
+    assert 'topic_items' in js and '达成条件' in js and '完成奖励' in js
+

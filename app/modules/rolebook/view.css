@@ -298,3 +298,21 @@ body.xy-overlay .rolebook-drawer{top:46px}
   .rolebook-filters-main{grid-template-columns:1fr}
   .rolebook-adv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* 可聊话题：全部展示，点开看达成条件与心情奖励 */
+.rolebook-topic{font-family:inherit;cursor:pointer;line-height:1.5;text-align:left}
+.rolebook-topic:hover{border-color:var(--info-strong)}
+.rolebook-topic.on{background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok-pale)}
+.rolebook-topic-mood{border-color:var(--gold-line);color:var(--gold-soft)}
+.rolebook-topic-mood::after{content:'◆';margin-left:5px;font-size:10px}
+.rolebook-topic-detail{margin-top:8px;padding:10px 12px;border:1px solid var(--border-subtle);
+  border-radius:8px;background:var(--surface-soft);max-height:220px;overflow:auto}
+.rolebook-topic-detail:empty{display:none}
+.rolebook-topic-detail-head{color:var(--text);font-size:13px;font-weight:600;margin-bottom:6px}
+.rolebook-topic-badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:5px;
+  background:var(--danger-bg);border:1px solid var(--gold-line);color:var(--gold-soft);margin-bottom:6px}
+.rolebook-topic-row{display:flex;gap:8px;align-items:baseline;font-size:12px;line-height:1.7;color:var(--text-soft)}
+.rolebook-topic-row>span:first-child{color:var(--text-dim);flex:0 0 auto}
+.rolebook-topic-goal{margin-top:8px;padding-top:8px;border-top:1px solid var(--border-subtle)}
+.rolebook-topic-goal-label{color:var(--text-dim);font-size:12px;margin-bottom:3px}
+.rolebook-topic-goal-text{color:var(--text-soft);font-size:12px;line-height:1.75}

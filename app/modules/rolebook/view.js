@@ -22,6 +22,25 @@
     return enMode ? (en || zh) : zh;
   }
   function rawSpan(s) { return s ? '<span data-loc="raw">' + esc(s) + '</span>' : ''; }
+  function topicDetailHtml(item) {
+    if (!item) return '';
+    var rows = [];
+    if (item.mood_topic) rows.push('<div class="rolebook-topic-badge">' +
+      esc(t('心情话题', 'Mood topic')) + '</div>');
+    if (item.mood) rows.push('<div class="rolebook-topic-row"><span>' +
+      esc(t('触发心情', 'Mood')) + '</span>' + rawSpan(item.mood) + '</div>');
+    if (item.mood_desc) rows.push('<div class="rolebook-topic-row"><span>' +
+      esc(t('心情说明', 'Mood note')) + '</span>' + rawSpan(item.mood_desc) + '</div>');
+    if (item.reward) rows.push('<div class="rolebook-topic-row"><span>' +
+      esc(t('完成奖励', 'Reward')) + '</span>' + rawSpan(item.reward) + '</div>');
+    if (item.goal) rows.push('<div class="rolebook-topic-goal"><div class="rolebook-topic-goal-label">' +
+      esc(t('达成条件', 'Goal')) + '</div><div class="rolebook-topic-goal-text" data-loc="raw">' +
+      esc(item.goal) + '</div></div>');
+    if (!rows.length) rows.push('<p class="rolebook-note">' +
+      esc(t('暂无话题详情。', 'No topic details.')) + '</p>');
+    return '<div class="rolebook-topic-detail-head" data-loc="raw">' + esc(item.name) + '</div>' +
+      rows.join('');
+  }
   function isFallbackText(s) {
     return !s || s === '未识别角色' || s === '未识别天赋' || s === '无门无派' || s === '未知门派' || s === '未知';
   }
@@ -741,9 +760,14 @@
     if (c.bond_anim_titles && c.bond_anim_titles.length)
       rel.push('<div class="rolebook-rel-label">' + esc(t('结缘动画', 'Bond animation') + '（' + c.bond_anim + '）') + '</div><div class="rolebook-tags">' +
         c.bond_anim_titles.map(function (x) { return '<span class="rolebook-tag rolebook-tag-gold" data-loc="raw">' + esc(x) + '</span>'; }).join('') + '</div>');
-    if (c.topic_titles && c.topic_titles.length)
-      rel.push('<div class="rolebook-rel-label">' + esc(t('可聊话题', 'Chat topics') + '（' + c.topics + '）') + '</div><div class="rolebook-tags">' +
-        c.topic_titles.map(function (x) { return '<span class="rolebook-tag rolebook-tag-blue" data-loc="raw">' + esc(x) + '</span>'; }).join('') + '</div>');
+    if (c.topic_items && c.topic_items.length)
+      rel.push('<div class="rolebook-rel-label">' + esc(t('可聊话题', 'Chat topics') + '（' + c.topics + '）') +
+        '</div><div class="rolebook-tags" data-role="topic-tags">' +
+        c.topic_items.map(function (x, i) {
+          var cls = 'rolebook-tag rolebook-tag-blue rolebook-topic' + (x.mood_topic ? ' rolebook-topic-mood' : '');
+          return '<button type="button" class="' + cls + '" data-loc="raw" data-topic-index="' + i + '">' +
+            esc(x.name) + '</button>';
+        }).join('') + '</div><div class="rolebook-topic-detail" data-role="topic-detail"></div>');
     if (c.persuade) rel.push('<div class="rolebook-rel-label">' + esc(t('可说服话题', 'Persuasion topics')) + '</div><p class="rolebook-note">' + esc(c.persuade) + '</p>');
     if (c.death) rel.push('<div class="rolebook-rel-label">' + esc(t('退场叙事', 'Exit narrative')) + '</div><p class="rolebook-note" data-loc="raw">' + esc(c.death) + '</p>');
     html += section(t('履历', 'Records'), rel.length ? rel.join('') : '<p class="rolebook-note">' + esc(t('暂无留影、结缘动画、话题或剧情记录。', 'No memoria, bond animation, topic or story records.')) + '</p>');
@@ -755,6 +779,23 @@
     if (mask) mask.classList.add('show');
     relocate(drawer);
     drawer.querySelector('.rolebook-close').onclick = closeDrawer;
+    var topicBox = drawer.querySelector('[data-role="topic-tags"]');
+    var topicDetail = drawer.querySelector('[data-role="topic-detail"]');
+    if (topicBox && topicDetail && c.topic_items) {
+      topicBox.addEventListener('click', function (ev) {
+        var btn = ev.target.closest ? ev.target.closest('[data-topic-index]') : null;
+        if (!btn) return;
+        var idx = Number(btn.getAttribute('data-topic-index'));
+        if (btn.classList.contains('on')) {
+          btn.classList.remove('on');
+          topicDetail.innerHTML = '';
+          return;
+        }
+        topicBox.querySelectorAll('[data-topic-index]').forEach(function (b) { b.classList.remove('on'); });
+        btn.classList.add('on');
+        topicDetail.innerHTML = topicDetailHtml(c.topic_items[idx]);
+      });
+    }
   }
 
   function closeDrawer() {
