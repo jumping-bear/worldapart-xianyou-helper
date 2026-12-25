@@ -253,6 +253,8 @@ def clean_private_artifacts():
         path = os.path.join(APP_DIR, name)
         if os.path.isfile(path):
             os.remove(path)
+    for path in glob.glob(os.path.join(APP_DIR, "data_*.js")):
+        os.remove(path)
 
 
 def make_zip(staging, version):
