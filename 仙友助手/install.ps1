@@ -108,7 +108,7 @@ Say '  游戏未运行，可以安装' '  Game is not running — ready to insta
 $game = Find-GameDir($passArgs[0])
 while (-not $game) {
     Say '  没有自动找到游戏目录' '  Could not locate the game folder automatically' 'Yellow'
-    Say '  请把游戏文件夹（A1，里面有 WorldApart.exe）拖到这个窗口，然后回车：' '  Drag the A1 folder (containing WorldApart.exe) into this window and press Enter:' 'Yellow'
+    Say '  请把游戏文件夹（A1，里面有 WorldApart.exe）拖到这个窗口，或直接粘贴/输入路径，然后回车：' '  Drag the A1 folder (containing WorldApart.exe) into this window, or type/paste its path, then press Enter:' 'Yellow'
     $in = Read-Host '  路径 / Path'
     $in = $in.Trim().Trim('"').Trim("'")
     if (Test-GameDir $in) { $game = $in }
