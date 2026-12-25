@@ -1,13 +1,13 @@
-[b]INSTALL · Xianyou Helper v3.0.1[/b]
+[b]INSTALL · Xianyou Helper v3.1.0[/b]
 1. Subscribe, wait for the download, then [b]close the game completely[/b].
 2. Open the folder below, run [b]一键安装.bat[/b] and confirm the game folder. Wait for the checks to finish.
 Steam library\steamapps\workshop\content\4209920\3839624741
 3. Launch the game, load a save and save once. Press [b]F3[/b] to open or hide the guide.
 
-[b]Can't find the folder?[/b] Right-click the game in Steam, then choose Manage → Browse local files. Go back up to steamapps and follow the workshop path above. If the installer cannot locate the game, drag the A1 game folder into its window and press Enter.
+[b]Can't find the folder?[/b] Right-click the game in Steam, then choose Manage → Browse local files. Go back up to steamapps and follow the workshop path above. If the installer cannot locate the game, pick the A1 folder in the dialog, or drag it into the window and press Enter (you can also paste its path).
 
 [h2]Before you advance time[/h2]
-Open This Cycle to pick up an active quest. Enter the number of days you plan to advance or select the next scheduled change to see which activities end and which commissions refresh.
+Open Right Now. The top section gathers quests, encounters, gathering, exploration, monsters, characters and romance available around your current location. Below it, enter the number of days you plan to advance or select the next scheduled change to see which activities end and which commissions refresh.
 
 [h2]From a quest to a gathering spot[/h2]
 [list]
@@ -21,7 +21,8 @@ Open This Cycle to pick up an active quest. Enter the number of days you plan to
 [*][b]Commissions[/b] groups tasks by location or quest line. Check current listings, accepted tasks, objectives and possible rewards. Expand upstream commissions in a side quest to trace its prerequisites.
 [*][b]Compare artifacts[/b] in Side Quests to see growth paths, refinement conditions and effects.
 [*]Check breakthrough requirements, find materials, explore the alchemy board and plan crafting.
-[*]Look up characters, talents, NPC inventories, encounters, romance, pets and memories.
+[*]Look up characters, topic requirements and mood rewards, talents, NPC inventories, encounter ending routes and attribute checks, romance, pets and memories.
+[*]Reputation and scene collection show realm gates and prioritize your current map and town.
 [/list]
 Use Search / All features to pin your favorite tabs or look up a character, item or quest.
 

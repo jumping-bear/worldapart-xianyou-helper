@@ -1,6 +1,7 @@
-仙友助手 v3.0.1 · 修复更新后配置回退 / Xianyou Helper v3.0.1
-• 修复游戏更新后「境界修为」「NPC物品」读取当前配置失败、回退内置快照的问题。
-• 补回概率换算，偷窃来源的基础成功率正常显示。
-• 补充对应单测，避免后续重构再次遗漏。
+仙友助手 v3.1.0 · 此刻指引与奇遇路线 / Xianyou Helper v3.1.0
+• 「此刻指引」按当前所在地区汇总可做的支线、奇遇、采集、探索、妖兽、人物与红尘，并重排页签布局。
+• 奇遇关联结局路线与选项检定，统一结局达成路径与获取条件，修复奖励定位并精简浮窗。
+• 人物图鉴展示话题达成条件与心情奖励；声望与场景收集标注境界门槛。
+• 安装器可从创意工坊位置与 appmanifest 自动定位游戏目录，支持文件夹选择与粘贴路径。
 
-Fix the realm and NPC items pages falling back to the built-in snapshot after a game update. Restore the steal-rate percentage and add regression tests.
+See what you can do around your current location in Right Now: side quests, encounters, gathering, exploration, monsters, characters and romance. Encounter endings now link routes and attribute checks with clearer rewards. Character topics show requirements and mood rewards, reputation and scene collection mark realm gates, and the installer finds your game folder more reliably.
