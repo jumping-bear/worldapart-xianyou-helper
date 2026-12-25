@@ -2,12 +2,14 @@
 
 from app.game_data.cultivation import layer_maps
 from app.tablekit import _int, _plain, _rows
+from meta_update import build_spaces
 
 TABLES = frozenset({
     "tblimitedgameplayinteract", "tbtournament", "tbstage", "tbhometopic",
     "tbgametimemonth", "tbgametimeunit", "tbcultivatelayer", "tbcultivatephase",
     "tbcultivaterealm", "tbcommissionforce", "tbcommissionforcetaskrefresh",
     "tbcommissiontaskpool", "tbconstants", "tbconstants.housing", "tbconstants.ainpc",
+    "tbspace",
 })
 
 CONSTANTS = (
@@ -22,6 +24,26 @@ PREVIEW_ALERT_DAYS = 14
 TOURNAMENT, AUCTION, WORLD_BOSS, ROGUELIKE = 1, 2, 3, 4
 FESTIVAL = 1
 TOWN, SECT = 1, 2
+
+
+def _space_index(tables):
+    """地点 id -> 名称/地区/路径/顶层地区 id，供存档当前场景定位用。"""
+    raw = build_spaces(tables)
+    out = {}
+    for space_id, info in raw.items():
+        root, cur, seen = space_id, space_id, set()
+        while cur in raw and cur not in seen:
+            seen.add(cur)
+            root = cur
+            cur = str(raw[cur].get("father_id") or "")
+        path = [part for part in (info.get("path") or []) if part]
+        out[str(space_id)] = {
+            "name": info.get("name") or "未识别地点",
+            "region": info.get("region") or (path[0] if path else ""),
+            "path": path,
+            "group": root,
+        }
+    return out
 
 
 def build(tables):
@@ -76,11 +98,11 @@ def build(tables):
             force["pool"][str(row["id"])] = [row["quest_id"], row.get("sect_position_id") or []]
 
     return {
-        "schema": 1,
+        "schema": 2,
         "month_days": {str(row["id"]): _int(row.get("dayCnt")) for row in rows("tbgametimemonth")},
         "unit_count": len(rows("tbgametimeunit")),
         "preview_alert_days": PREVIEW_ALERT_DAYS,
         "layer_realms": layer_realms, "realms": realms, "constants": constants,
         "activities": activities, "tournaments": tournaments, "festivals": festivals,
-        "commission": commission, "missing": len(missing),
+        "commission": commission, "spaces": _space_index(tables), "missing": len(missing),
     }

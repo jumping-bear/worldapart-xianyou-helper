@@ -222,7 +222,7 @@ def _festivals(player, data, cal, now, warnings):
     active, preview, reminders, completed = [], [], [], []
     if running:
         start, end, edition, row = running
-        # 本期安排回答「还能做几天」：取名义结束前、today 之后最近的下一开幕日（接替即换页），
+        # 此刻指引回答「还能做几天」：取名义结束前、today 之后最近的下一开幕日（接替即换页），
         # 避免短节结束长节恢复后仍拿已过去的旧 next_start 截出负天数。
         cutoff = min([end] + [w[0] for w in windows if today < w[0] < end])
         name = row["name"] or "未识别节日"
@@ -372,9 +372,32 @@ def meta(metadata):
     return metadata.get("routine") or {}
 
 
+def _current_place(obj, data):
+    """存档当前场景：spaces[currentSavedSpaceUuid].spaceId -> 地点名/地区/路径。"""
+    spaces_meta = _dict(data.get("spaces"))
+    save_spaces = obj.get("spaces") if isinstance(obj.get("spaces"), dict) else {}
+    uuid = obj.get("currentSavedSpaceUuid")
+    record = None
+    if uuid is not None:
+        record = save_spaces.get(uuid)
+        if not isinstance(record, dict):
+            record = save_spaces.get(str(uuid))
+    space_id = _int((record or {}).get("spaceId")) if isinstance(record, dict) else 0
+    info = spaces_meta.get(str(space_id)) if space_id else None
+    path = [str(part) for part in ((info or {}).get("path") or []) if part] if isinstance(info, dict) else []
+    if not space_id or not isinstance(info, dict) or not path:
+        return {"known": False, "space": space_id, "group": 0, "name": "", "region": "", "path": []}
+    return {
+        "known": True, "space": space_id, "group": _int(info.get("group")) or space_id,
+        "name": str(info.get("name") or path[-1]), "region": str(info.get("region") or path[0]),
+        "path": path,
+    }
+
+
 def builtin_ok(data):
-    return (isinstance(data, dict) and data.get("schema") == 1
+    return (isinstance(data, dict) and data.get("schema") == 2
             and isinstance(data.get("month_days"), dict) and bool(data.get("month_days"))
+            and isinstance(data.get("spaces"), dict) and bool(data.get("spaces"))
             and _int(data.get("unit_count")) > 0 and not data.get("missing")
             and all(isinstance(data.get(key), list) for key in ("activities", "festivals"))
             and all(isinstance(data.get(key), dict)
@@ -412,6 +435,7 @@ def scan(obj, data, state=None):
         "profile": hashlib.sha256(str(player["entityId"]).encode()).hexdigest()[:24]
         if player.get("entityId") else "",
         "date": {key: clock[key] for key in ("year", "month", "day")},
+        "place": _current_place(obj, data),
         "actions": sorted(
             festivals + active + [row for row in commission if row["actionable"]],
             key=lambda item: item.get("days") != 1,
@@ -428,5 +452,5 @@ def scan(obj, data, state=None):
 def summary(module):
     rows = module.get("rows") or {}
     if not rows.get("available"):
-        return "本期安排：暂无可用存档"
-    return f"本期安排：{len(rows['actions'])} 项可行动"
+        return "此刻指引：暂无可用存档"
+    return f"此刻指引：{len(rows['actions'])} 项可行动"

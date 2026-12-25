@@ -288,8 +288,13 @@ function renderSceneCollect(DATA){
 }
 
 window.PROGRESS_GOTO_scene_collect=function(name){
-  if(!name||typeof name!=='string')return false;
-  ui.q=name;ui.tab='har';ui.har_only=0;
+  if(!name)return false;
+  if(typeof name==='object'){
+    ui.q=String(name.q||'');ui.tab=name.tab==='har'?'har':'exp';
+    if(ui.tab==='har')ui.har_only=0;else ui.exp_only=1;
+  }else if(typeof name==='string'){
+    ui.q=name;ui.tab='har';ui.har_only=0;
+  }else return false;
   const r=DATA.modules.scene_collect.rows;
   searchOpen=new Set(buildGroups(filteredRooms(r)).map(g=>g.key));
   renderSceneCollect(DATA);

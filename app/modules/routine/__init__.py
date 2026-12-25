@@ -1,8 +1,8 @@
-"""本期必做：从只读存档汇总可行动的周期事项。"""
+"""此刻指引：当前所在地区可做事项与本期周期安排。"""
 
 from .build import TABLES, build
 from .scan import builtin_ok, empty, meta, scan, summary
 
-KEY, LABEL, LABEL_EN = "routine", "本期安排", "This Cycle"
-ORDER, SELECT, SCHEMA = 0, "latest", 1
+KEY, LABEL, LABEL_EN = "routine", "此刻指引", "Right Now"
+ORDER, SELECT, SCHEMA = 0, "latest", 2
 SNAPSHOT = "routine_meta.json"

@@ -180,12 +180,26 @@ class RoutineTests(unittest.TestCase):
         rows = scan({"playerModel": "bad", "currentGameTime": "bad"}, self.data)
         self.assertFalse(rows["available"])
 
-    def test_builtin_ok_requires_complete_schema1_shape(self):
+    def test_builtin_ok_requires_complete_schema2_shape(self):
         self.assertTrue(builtin_ok(self.data))
-        for key in ("activities", "constants", "tournaments", "layer_realms"):
+        for key in ("activities", "constants", "tournaments", "layer_realms", "spaces"):
             bad = {**self.data, key: None}
             self.assertFalse(builtin_ok(bad), key)
         self.assertFalse(builtin_ok({**self.data, "missing": 1}))
+
+    def test_current_place_from_save_space(self):
+        space_id = next(iter(self.data["spaces"]))
+        info = self.data["spaces"][space_id]
+        obj = save(1, 10)
+        self.assertFalse(scan(obj, self.data)["place"]["known"])
+        obj["currentSavedSpaceUuid"] = "u1"
+        obj["spaces"] = {"u1": {"spaceId": int(space_id)}}
+        place = scan(obj, self.data)["place"]
+        self.assertTrue(place["known"])
+        self.assertEqual((place["name"], place["region"], place["path"], place["group"]),
+                         (info["name"], info["region"], info["path"], int(info["group"])))
+        obj["spaces"]["u1"]["spaceId"] = 99999999
+        self.assertFalse(scan(obj, self.data)["place"]["known"])
 
     def test_preview_end_in_supports_missed_window_check(self):
         # 5/20 unit 1 -> 6/1 unit 1 is 12 days; 30-day window closes 42 days from now.
@@ -260,7 +274,7 @@ const input={value:'',valueAsNumber:NaN,validity:{valid:true}};
 const output={hidden:true,_t:'',_h:'',
   set textContent(v){this._t=String(v);this._h='';},get textContent(){return this._t;},
   set innerHTML(v){this._h=String(v);this._t='';},get innerHTML(){return this._h;}};
-const goal={open:false,isConnected:true,addEventListener:()=>{}};
+const goal={open:false,isConnected:true,addEventListener:()=>{},querySelector:()=>null};
 panel.querySelector=(sel)=>sel==='#rt-days'?input:sel==='#rt-check'?output:sel==='.rt-goal'?goal:null;
 const store={get:(k,d)=>d,set:()=>{}};
 const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
